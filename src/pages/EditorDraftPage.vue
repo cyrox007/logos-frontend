@@ -57,24 +57,60 @@
         <form v-if="draft" class="draft-grid" @submit.prevent="save">
             <section class="draft-panel draft-fields" aria-label="Содержимое черновика">
                 <label for="editor-title">Заголовок</label>
-                <input id="editor-title" v-model="title" type="text" required maxlength="255" />
+                <input
+                    id="editor-title"
+                    v-model="title"
+                    type="text"
+                    required
+                    maxlength="255"
+                    :readonly="publishing || publishedVersion !== null"
+                />
                 <label for="editor-body">Текст</label>
-                <textarea id="editor-body" v-model="content" rows="14"></textarea>
+                <textarea
+                    id="editor-body"
+                    v-model="content"
+                    rows="14"
+                    :readonly="publishing || publishedVersion !== null"
+                ></textarea>
             </section>
             <aside class="draft-panel draft-actions">
                 <p class="draft-label">Статус</p>
                 <p role="status" aria-live="polite">{{ status }}</p>
-                <p class="muted">Сохранение не публикует материал.</p>
+                <p v-if="publishedVersion === null" class="muted">
+                    Сохранение не публикует материал.
+                </p>
                 <button
                     class="button button--primary"
+                    v-if="publishedVersion === null"
                     type="submit"
-                    :disabled="busy || !dirty || !authorized || conflict !== null"
+                    :disabled="
+                        busy || !dirty || !authorized || conflict !== null || publicationUnknown
+                    "
                 >
-                    {{ busy && authorized ? 'Сохраняем…' : 'Сохранить черновик' }}
+                    {{ busy && dirty && authorized ? 'Сохраняем…' : 'Сохранить черновик' }}
+                </button>
+                <button
+                    v-if="publishedVersion === null"
+                    class="button button--outline"
+                    type="button"
+                    :disabled="!canPublish"
+                    @click="publish"
+                >
+                    {{ publishing ? 'Публикуем…' : 'Опубликовать' }}
+                </button>
+                <button
+                    v-if="publicationUnknown && authorized"
+                    class="button button--outline"
+                    type="button"
+                    :disabled="busy"
+                    @click="refresh"
+                >
+                    Проверить состояние черновика
                 </button>
                 <template v-if="conflict !== null">
                     <p role="alert">
-                        На сервере версия {{ conflict }}. Ваши правки остались в форме.
+                        На сервере версия {{ conflict }}.
+                        <span v-if="dirty">Ваши правки остались в форме.</span>
                     </p>
                     <button
                         class="button button--outline"
@@ -94,7 +130,7 @@
                             :disabled="busy"
                             @click="useServer"
                         >
-                            Отбросить мои правки
+                            {{ dirty ? 'Отбросить мои правки' : 'Принять версию сервера' }}
                         </button>
                     </details>
                 </template>
@@ -122,6 +158,9 @@ const draft = ref(null);
 const serverDraft = ref(null);
 const conflict = ref(null);
 const busy = ref(false);
+const publishing = ref(false);
+const publishedVersion = ref(null);
+const publicationUnknown = ref(false);
 const needsLogin = ref(false);
 const authorized = ref(false);
 const error = ref('');
@@ -132,11 +171,24 @@ const dirty = computed(
         draft.value !== null &&
         (title.value !== draft.value.title || content.value !== draft.value.content)
 );
-const status = computed(() =>
-    dirty.value
-        ? 'Есть несохранённые изменения'
-        : 'Черновик сохранён · версия ' + draft.value?.version
+const canPublish = computed(
+    () =>
+        authorized.value &&
+        !busy.value &&
+        draft.value !== null &&
+        !dirty.value &&
+        conflict.value === null &&
+        publishedVersion.value === null &&
+        !publicationUnknown.value
 );
+const status = computed(() => {
+    if (publishedVersion.value !== null)
+        return 'Материал опубликован · версия ' + publishedVersion.value;
+    if (publicationUnknown.value) return 'Результат публикации пока не подтверждён';
+    return dirty.value
+        ? 'Есть несохранённые изменения'
+        : 'Черновик сохранён · версия ' + draft.value?.version;
+});
 
 async function request(path, method = 'GET', payload) {
     const response = await fetch(path, {
@@ -204,6 +256,7 @@ async function openDraft() {
         );
     }
     const current = readResult(result);
+    publicationUnknown.value = false;
     needsLogin.value = false;
     authorized.value = true;
     if (!dirty.value) accept(current);
@@ -235,7 +288,14 @@ const login = () =>
 
 const save = () =>
     execute(async () => {
-        if (!authorized.value || !dirty.value || conflict.value !== null) return;
+        if (
+            !authorized.value ||
+            !dirty.value ||
+            conflict.value !== null ||
+            publishedVersion.value !== null ||
+            publicationUnknown.value
+        )
+            return;
         const submitted = {
             expected_version: draft.value.version,
             title: title.value,
@@ -264,6 +324,46 @@ const save = () =>
         if (textUnchanged) content.value = current.content;
     });
 
+function publish() {
+    if (!canPublish.value) return;
+    const version = draft.value.version;
+    if (
+        !window.confirm(
+            'Опубликовать сохранённую версию ' + version + '? Материал станет публичным.'
+        )
+    )
+        return;
+    return execute(async () => {
+        publishing.value = true;
+        publicationUnknown.value = true;
+        try {
+            const result = await request(draftPath + '/publish', 'POST', {
+                expected_version: version
+            });
+            if (result.status === 401) {
+                publicationUnknown.value = false;
+                await askForKey();
+                throw new Error('Сессия истекла. Войдите снова перед публикацией.');
+            }
+            if (result.status === 409 && Number.isInteger(result.body?.current_version)) {
+                publicationUnknown.value = false;
+                conflict.value = result.body.current_version;
+                return;
+            }
+            if (
+                result.status !== 200 ||
+                result.body?.publication_id !== props.uid.toLowerCase() ||
+                result.body?.version !== version
+            )
+                throw new Error('Исход публикации не подтверждён. Проверьте состояние черновика.');
+            publishedVersion.value = version;
+            publicationUnknown.value = false;
+        } finally {
+            publishing.value = false;
+        }
+    });
+}
+
 const compare = () =>
     execute(async () => {
         const result = await request(draftPath);
@@ -274,7 +374,7 @@ const compare = () =>
     });
 
 function useServer() {
-    if (serverDraft.value && window.confirm('Отбросить несохранённые изменения?'))
+    if (serverDraft.value && (!dirty.value || window.confirm('Отбросить несохранённые изменения?')))
         accept(serverDraft.value);
 }
 
@@ -284,6 +384,8 @@ const logout = () =>
         const result = await request(sessionPath, 'DELETE');
         if (result.status !== 204) throw new Error('Не удалось завершить сеанс.');
         draft.value = null;
+        publishedVersion.value = null;
+        publicationUnknown.value = false;
         title.value = '';
         content.value = '';
         serverDraft.value = null;
@@ -292,7 +394,7 @@ const logout = () =>
     });
 
 function beforeUnload(event) {
-    if (dirty.value) {
+    if (dirty.value || publishing.value) {
         event.preventDefault();
         event.returnValue = '';
     }
@@ -307,9 +409,11 @@ onMounted(() => {
     window.addEventListener('beforeunload', beforeUnload);
     refresh();
 });
-onBeforeRouteLeave(() => !dirty.value || window.confirm(exitWarning));
+onBeforeRouteLeave(() => !publishing.value && (!dirty.value || window.confirm(exitWarning)));
 onBeforeRouteUpdate(
-    (to, from) => to.path === from.path || !dirty.value || window.confirm(exitWarning)
+    (to, from) =>
+        to.path === from.path ||
+        (!publishing.value && (!dirty.value || window.confirm(exitWarning)))
 );
 onBeforeUnmount(() => {
     requests.abort();
