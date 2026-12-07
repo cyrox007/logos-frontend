@@ -63,14 +63,18 @@
                     type="text"
                     required
                     maxlength="255"
-                    :readonly="publishing || publishedVersion !== null"
+                    :readonly="
+                        publishing || restoring || restoreUnknown || publishedVersion !== null
+                    "
                 />
                 <label for="editor-body">Текст</label>
                 <textarea
                     id="editor-body"
                     v-model="content"
                     rows="14"
-                    :readonly="publishing || publishedVersion !== null"
+                    :readonly="
+                        publishing || restoring || restoreUnknown || publishedVersion !== null
+                    "
                 ></textarea>
             </section>
             <aside class="draft-panel draft-actions">
@@ -97,7 +101,7 @@
                     {{ publishing ? 'Публикуем…' : 'Опубликовать' }}
                 </button>
                 <button
-                    v-if="publicationUnknown && authorized"
+                    v-if="(publicationUnknown || restoreUnknown) && authorized"
                     class="button button--outline"
                     type="button"
                     :disabled="busy"
@@ -146,6 +150,7 @@
                 type="button"
                 class="button button--outline"
                 aria-controls="editor-history"
+                ref="historyToggle"
                 :aria-expanded="historyOpen"
                 @click="toggleHistory"
             >
@@ -206,6 +211,15 @@
                         Версия {{ revision.version }} · {{ revision.title }}
                     </h3>
                     <pre>{{ revision.content }}</pre>
+                    <p v-if="dirty" class="muted">Сначала сохраните или отмените свои правки.</p>
+                    <button
+                        class="button button--outline"
+                        type="button"
+                        :disabled="!canRestore"
+                        @click="restoreRevision"
+                    >
+                        {{ restoring ? 'Восстанавливаем…' : 'Восстановить как новую версию' }}
+                    </button>
                 </section>
             </div>
         </section>
@@ -232,6 +246,8 @@ const serverDraft = ref(null);
 const conflict = ref(null);
 const busy = ref(false);
 const saving = ref(false);
+const restoring = ref(false);
+const restoreUnknown = ref(false);
 const autosavePaused = ref(false);
 const publishing = ref(false);
 const publishedVersion = ref(null);
@@ -254,7 +270,8 @@ const canSave = computed(
         !!title.value.trim() &&
         conflict.value === null &&
         publishedVersion.value === null &&
-        !publicationUnknown.value
+        !publicationUnknown.value &&
+        !restoreUnknown.value
 );
 const canAutosave = computed(() => canSave.value && !busy.value && !autosavePaused.value);
 const canPublish = computed(
@@ -265,12 +282,15 @@ const canPublish = computed(
         !dirty.value &&
         conflict.value === null &&
         publishedVersion.value === null &&
-        !publicationUnknown.value
+        !publicationUnknown.value &&
+        !restoreUnknown.value
 );
 const status = computed(() => {
     if (publishedVersion.value !== null)
         return 'Материал опубликован · версия ' + publishedVersion.value;
     if (publicationUnknown.value) return 'Результат публикации пока не подтверждён';
+    if (restoring.value) return 'Восстанавливаем версию…';
+    if (restoreUnknown.value) return 'Результат восстановления пока не подтверждён';
     if (saving.value) return 'Сохраняем черновик…';
     if (dirty.value && autosavePaused.value) return 'Автосохранение приостановлено';
     return dirty.value
@@ -346,6 +366,7 @@ async function openDraft() {
     }
     const current = readResult(result);
     publicationUnknown.value = false;
+    restoreUnknown.value = false;
     needsLogin.value = false;
     authorized.value = true;
     if (!dirty.value) accept(current);
@@ -378,44 +399,78 @@ const login = () =>
 const save = () =>
     execute(async () => {
         if (!canSave.value) return;
-        const submitted = {
+        return writeDraft({
             expected_version: draft.value.version,
             title: title.value,
             content: content.value
-        };
-        saving.value = true;
-        try {
-            const result = await request(draftPath, 'PUT', submitted);
-            if (result.status === 401) {
-                await askForKey();
-                throw new Error('Сессия истекла. Войдите снова: правки остались в форме.');
-            }
-            if (result.status === 409 && Number.isInteger(result.body?.current_version)) {
-                conflict.value = result.body.current_version;
-                return;
-            }
-            if (result.status !== 200) {
-                throw new Error(
-                    'Черновик не сохранён. Проверьте заголовок и объём текста, затем повторите.'
-                );
-            }
+        });
+    });
+
+async function writeDraft(submitted, restore = false) {
+    saving.value = true;
+    restoring.value = restore;
+    if (restore) restoreUnknown.value = true;
+    try {
+        const result = await request(draftPath, 'PUT', submitted);
+        if (result.status === 401) {
+            if (restore) restoreUnknown.value = false;
+            await askForKey();
+            throw new Error(
+                restore
+                    ? 'Сессия истекла. Войдите снова перед восстановлением.'
+                    : 'Сессия истекла. Войдите снова: правки остались в форме.'
+            );
+        }
+        if (result.status === 409 && Number.isInteger(result.body?.current_version)) {
+            if (restore) restoreUnknown.value = false;
+            conflict.value = result.body.current_version;
+            return;
+        }
+        if (restore) {
+            if (
+                result.status !== 200 ||
+                result.body?.version !== submitted.expected_version + 1 ||
+                result.body?.title !== submitted.title ||
+                result.body?.content !== submitted.content
+            )
+                throw new Error('Восстановление не подтверждено.');
             const current = readResult(result);
-            // Не теряем текст, введённый в процессе сохранения.
-            const titleUnchanged = title.value === submitted.title;
-            const textUnchanged = content.value === submitted.content;
-            draft.value = current;
-            if (titleUnchanged) title.value = current.title;
-            if (textUnchanged) content.value = current.content;
-            autosavePaused.value = false;
-        } catch (failure) {
+            accept(current);
+            restoreUnknown.value = false;
+            closeHistory();
+            await nextTick();
+            historyToggle.value?.focus();
+            return;
+        }
+        if (result.status !== 200) {
+            throw new Error(
+                'Черновик не сохранён. Проверьте заголовок и объём текста, затем повторите.'
+            );
+        }
+        const current = readResult(result);
+        // Не теряем текст, введённый в процессе сохранения.
+        const titleUnchanged = title.value === submitted.title;
+        const textUnchanged = content.value === submitted.content;
+        draft.value = current;
+        if (titleUnchanged) title.value = current.title;
+        if (textUnchanged) content.value = current.content;
+        autosavePaused.value = false;
+    } catch (failure) {
+        if (restore && restoreUnknown.value)
+            throw new Error(
+                'Результат восстановления не подтверждён. Проверьте состояние черновика.'
+            );
+        if (!restore) {
             autosavePaused.value = true;
             if (failure instanceof TypeError)
                 throw new Error('Нет подтверждения сохранения. Правки остались в форме.');
-            throw failure;
-        } finally {
-            saving.value = false;
         }
-    });
+        throw failure;
+    } finally {
+        restoring.value = false;
+        saving.value = false;
+    }
+}
 
 watch([title, content, canAutosave], (_values, _previous, onCleanup) => {
     if (!canAutosave.value) return;
@@ -487,6 +542,7 @@ const logout = () =>
         draft.value = null;
         publishedVersion.value = null;
         publicationUnknown.value = false;
+        restoreUnknown.value = false;
         title.value = '';
         content.value = '';
         serverDraft.value = null;
@@ -495,6 +551,7 @@ const logout = () =>
     });
 
 const historyOpen = ref(false);
+const historyToggle = ref(null);
 const historyRows = ref([]);
 const historyBefore = ref(null);
 const historyLoaded = ref(false);
@@ -513,6 +570,40 @@ const canReadHistory = computed(
         publishedVersion.value === null &&
         !publicationUnknown.value
 );
+const canRestore = computed(
+    () =>
+        canReadHistory.value &&
+        canPublish.value &&
+        revision.value !== null &&
+        revision.value.version < draft.value.version &&
+        (revision.value.title !== draft.value.title ||
+            revision.value.content !== draft.value.content)
+);
+
+function restoreRevision() {
+    if (!canRestore.value) return;
+    const source = revision.value;
+    const currentVersion = draft.value.version;
+    if (
+        !window.confirm(
+            'Восстановить версию ' +
+                source.version +
+                ' как новую версию черновика? Текущая версия останется в истории.'
+        )
+    )
+        return;
+    return execute(() =>
+        writeDraft(
+            {
+                expected_version: currentVersion,
+                title: source.title,
+                content: source.content
+            },
+            true
+        )
+    );
+}
+
 const versionDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
 const formatDate = value => versionDate.format(new Date(value));
 let listRequest;
