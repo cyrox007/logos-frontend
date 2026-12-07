@@ -87,6 +87,38 @@
             <p id="create-slug-help" class="muted">
                 Латинские строчные буквы, цифры и дефисы. Например, pervaya-statya.
             </p>
+            <label for="create-category">Категория (необязательно)</label>
+            <select
+                id="create-category"
+                v-model="createCategory"
+                :disabled="busy || categoriesLoading || !!categoriesError"
+            >
+                <option value="">Без категории</option>
+                <option v-for="category in categoryOptions" :key="category.id" :value="category.id">
+                    {{ category.label }}
+                </option>
+            </select>
+            <p v-if="categoriesLoading" class="muted" role="status">Загружаем категории…</p>
+            <p v-else-if="!categoriesError && !categoryOptions.length" class="muted" role="status">
+                Категорий пока нет.
+            </p>
+            <AsyncState
+                v-if="categoriesError"
+                type="error"
+                title="Категории недоступны"
+                :message="categoriesError"
+                action-label="Повторить загрузку категорий"
+                @action="loadCategories"
+            />
+            <button
+                v-else-if="categoryRejected"
+                type="button"
+                class="button button--outline"
+                :disabled="busy"
+                @click="loadCategories"
+            >
+                Обновить категории
+            </button>
             <button type="submit" class="button button--primary" :disabled="busy || !canCreate">
                 {{ creating ? 'Создаём…' : 'Создать черновик' }}
             </button>
@@ -311,6 +343,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
+import PublicContentService from '@/API/PublicContentService';
 
 const props = defineProps({ uid: { type: String, default: null } });
 const uidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -325,6 +358,11 @@ const draftBefore = ref(null);
 const draftListLoaded = ref(false);
 const createTitle = ref('');
 const createSlug = ref('');
+const createCategory = ref('');
+const categoryOptions = ref([]);
+const categoriesLoading = ref(false);
+const categoriesError = ref('');
+const categoryRejected = ref(false);
 const creating = ref(false);
 const creationUnknown = ref(false);
 const canCreate = computed(
@@ -520,6 +558,58 @@ async function openDraftList(before = null) {
     authorized.value = true;
 }
 
+async function loadCategories() {
+    if (!authorized.value || categoriesLoading.value) return;
+    categoriesLoading.value = true;
+    categoriesError.value = '';
+    try {
+        const response = await PublicContentService.getCategories();
+        if (requests.signal.aborted || !authorized.value) return;
+        const items = response.data?.items;
+        if (
+            !Array.isArray(items) ||
+            items.some(
+                row =>
+                    typeof row?.id !== 'string' ||
+                    !uidPattern.test(row.id) ||
+                    typeof row.title !== 'string' ||
+                    (row.parent_id !== null &&
+                        (typeof row.parent_id !== 'string' || !uidPattern.test(row.parent_id)))
+            )
+        )
+            throw new Error('Invalid category list');
+
+        const byId = new Map(items.map(row => [row.id, row]));
+        if (byId.size !== items.length) throw new Error('Duplicate category');
+        categoryOptions.value = items
+            .map(row => {
+                const seen = new Set([row.id]);
+                const parts = [row.title];
+                let parent = byId.get(row.parent_id);
+                while (parent && !seen.has(parent.id)) {
+                    seen.add(parent.id);
+                    parts.push(parent.title);
+                    parent = byId.get(parent.parent_id);
+                }
+                return { id: row.id, label: parts.reverse().join(' › ') };
+            })
+            .sort((a, b) => a.label.localeCompare(b.label, 'ru'));
+        if (!byId.has(createCategory.value)) createCategory.value = '';
+        categoryRejected.value = false;
+    } catch {
+        if (requests.signal.aborted || !authorized.value) return;
+        categoryOptions.value = [];
+        createCategory.value = '';
+        categoriesError.value = 'Можно создать черновик без категории или повторить загрузку.';
+    } finally {
+        categoriesLoading.value = false;
+    }
+}
+
+watch(authorized, value => {
+    if (value && listMode) loadCategories();
+});
+
 const openWorkspace = listMode ? openDraftList : openDraft;
 const refresh = () => execute(openWorkspace);
 const loadMoreDrafts = () => execute(() => openDraftList(draftBefore.value));
@@ -538,7 +628,8 @@ const createDraft = () =>
         try {
             result = await request(draftListPath, 'POST', {
                 title: createTitle.value.trim(),
-                slug: createSlug.value
+                slug: createSlug.value,
+                ...(createCategory.value ? { category_id: createCategory.value } : {})
             });
         } catch {
             if (!requests.signal.aborted) creationUnknown.value = true;
@@ -552,8 +643,15 @@ const createDraft = () =>
         }
         if (result.status === 409)
             throw new Error('Этот короткий адрес уже занят. Выберите другой.');
-        if (result.status === 422)
+        if (result.status === 422) {
+            if (createCategory.value) {
+                categoryRejected.value = true;
+                throw new Error(
+                    'Проверьте заголовок, адрес и категорию. Если категория удалена, обновите список.'
+                );
+            }
             throw new Error('Проверьте заголовок и короткий адрес черновика.');
+        }
         if (result.status === 403 || result.status === 413)
             throw new Error('Сервер отклонил запрос создания черновика.');
 
@@ -567,7 +665,7 @@ const createDraft = () =>
             creationUnknown.value = true;
             return;
         }
-        createTitle.value = createSlug.value = '';
+        createTitle.value = createSlug.value = createCategory.value = '';
         await router.push({ name: 'editor-draft', params: { uid } });
     });
 
@@ -739,7 +837,7 @@ const logout = () =>
         restoreUnknown.value = false;
         title.value = '';
         content.value = '';
-        createTitle.value = createSlug.value = '';
+        createTitle.value = createSlug.value = createCategory.value = '';
         creationUnknown.value = false;
         serverDraft.value = null;
         conflict.value = null;
@@ -1028,7 +1126,8 @@ onBeforeUnmount(() => {
     margin: 0;
 }
 .draft-panel input,
-.draft-panel textarea {
+.draft-panel textarea,
+.draft-panel select {
     width: 100%;
     max-width: 100%;
     border: 1px solid var(--color-border);
