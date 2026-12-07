@@ -134,6 +134,81 @@
                 </template>
             </aside>
         </form>
+
+        <section
+            v-if="canReadHistory"
+            class="draft-panel draft-history"
+            aria-labelledby="history-heading"
+        >
+            <h2 id="history-heading">История версий</h2>
+            <p class="muted">Просмотр версии не изменяет и не публикует черновик.</p>
+            <button
+                type="button"
+                class="button button--outline"
+                aria-controls="editor-history"
+                :aria-expanded="historyOpen"
+                @click="toggleHistory"
+            >
+                {{ historyOpen ? 'Скрыть историю' : 'Показать историю' }}
+            </button>
+            <div v-if="historyOpen" id="editor-history" class="history-body">
+                <LoadingSkeleton
+                    v-if="historyLoading"
+                    variant="article"
+                    label="Загружаем историю…"
+                />
+                <AsyncState
+                    v-if="historyError"
+                    type="error"
+                    title="Не удалось загрузить версии"
+                    action-label="Повторить загрузку"
+                    @action="loadHistory"
+                />
+                <AsyncState
+                    v-if="historyLoaded && !historyRows.length"
+                    title="Сохранённых версий пока нет"
+                />
+                <ul v-if="historyRows.length" class="history-list" aria-label="Сохранённые версии">
+                    <li v-for="row in historyRows" :key="row.version">
+                        <button
+                            class="button button--outline"
+                            type="button"
+                            :aria-pressed="selectedVersion === row.version"
+                            @click="loadRevision(row.version)"
+                        >
+                            Версия {{ row.version }} · {{ row.title }}
+                        </button>
+                        <time :datetime="row.created_at">{{ formatDate(row.created_at) }}</time>
+                    </li>
+                </ul>
+                <button
+                    v-if="historyBefore !== null && !historyLoading && !historyError"
+                    class="button button--outline"
+                    type="button"
+                    @click="loadHistory"
+                >
+                    Показать более ранние
+                </button>
+                <LoadingSkeleton
+                    v-if="revisionLoading"
+                    variant="article"
+                    label="Загружаем версию…"
+                />
+                <AsyncState
+                    v-if="revisionError"
+                    type="error"
+                    title="Не удалось открыть версию"
+                    action-label="Повторить открытие"
+                    @action="loadRevision(selectedVersion)"
+                />
+                <section v-if="revision" aria-labelledby="revision-heading">
+                    <h3 id="revision-heading">
+                        Версия {{ revision.version }} · {{ revision.title }}
+                    </h3>
+                    <pre>{{ revision.content }}</pre>
+                </section>
+            </div>
+        </section>
     </main>
 </template>
 
@@ -203,13 +278,13 @@ const status = computed(() => {
         : 'Черновик сохранён · версия ' + draft.value?.version;
 });
 
-async function request(path, method = 'GET', payload) {
+async function request(path, method = 'GET', payload, signal = requests.signal) {
     const response = await fetch(path, {
         method,
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',
-        signal: requests.signal,
+        signal,
         headers: payload ? { 'Content-Type': 'application/json' } : {},
         body: payload ? JSON.stringify(payload) : undefined
     });
@@ -419,6 +494,140 @@ const logout = () =>
         await askForKey();
     });
 
+const historyOpen = ref(false);
+const historyRows = ref([]);
+const historyBefore = ref(null);
+const historyLoaded = ref(false);
+const historyLoading = ref(false);
+const historyError = ref(false);
+const selectedVersion = ref(null);
+const revision = ref(null);
+const revisionLoading = ref(false);
+const revisionError = ref(false);
+const historyPath = draftPath + '/revisions';
+const canReadHistory = computed(
+    () =>
+        authorized.value &&
+        draft.value !== null &&
+        !publishing.value &&
+        publishedVersion.value === null &&
+        !publicationUnknown.value
+);
+const versionDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
+const formatDate = value => versionDate.format(new Date(value));
+let listRequest;
+let revisionRequest;
+
+function closeHistory() {
+    listRequest?.abort();
+    revisionRequest?.abort();
+    historyOpen.value = false;
+    historyRows.value = [];
+    historyBefore.value = null;
+    historyLoaded.value = historyLoading.value = historyError.value = false;
+    selectedVersion.value = revision.value = null;
+    revisionLoading.value = revisionError.value = false;
+}
+
+function toggleHistory() {
+    if (historyOpen.value) return closeHistory();
+    historyOpen.value = true;
+    return loadHistory();
+}
+
+function validVersion(item, upper) {
+    return (
+        Number.isSafeInteger(item?.version) &&
+        item.version >= 1 &&
+        item.version < upper &&
+        typeof item.title === 'string' &&
+        typeof item.created_at === 'string' &&
+        Number.isFinite(Date.parse(item.created_at))
+    );
+}
+
+async function loadHistory() {
+    if (!historyOpen.value || !canReadHistory.value || historyLoading.value) return;
+    const controller = new AbortController();
+    listRequest = controller;
+    const { signal } = controller;
+    const before = historyBefore.value;
+    historyLoading.value = true;
+    historyError.value = false;
+    try {
+        const { status, body } = await request(
+            historyPath + (before === null ? '' : '?before=' + before),
+            'GET',
+            undefined,
+            signal
+        );
+        if (signal.aborted) return;
+        if (status === 401) return askForKey();
+        if (
+            status !== 200 ||
+            body?.publication_id !== props.uid.toLowerCase() ||
+            !Array.isArray(body.items) ||
+            body.items.length > 20 ||
+            !Number.isSafeInteger(body.current_version) ||
+            body.current_version < 0 ||
+            !body.items.every(
+                (item, index, rows) =>
+                    validVersion(item, index ? rows[index - 1].version : before ?? Infinity) &&
+                    item.version <= body.current_version
+            ) ||
+            (body.next_before !== null &&
+                (body.items.length !== 20 || body.next_before !== body.items[19].version))
+        )
+            throw new Error('Некорректный список версий.');
+        historyRows.value = [...historyRows.value, ...body.items];
+        historyBefore.value = body.next_before;
+        historyLoaded.value = true;
+    } catch {
+        if (!signal.aborted) historyError.value = true;
+    } finally {
+        if (!signal.aborted) historyLoading.value = false;
+    }
+}
+
+async function loadRevision(version) {
+    if (
+        !historyOpen.value ||
+        !canReadHistory.value ||
+        !historyRows.value.some(row => row.version === version)
+    )
+        return;
+    revisionRequest?.abort();
+    const controller = new AbortController();
+    revisionRequest = controller;
+    const { signal } = controller;
+    selectedVersion.value = version;
+    revision.value = null;
+    revisionLoading.value = true;
+    revisionError.value = false;
+    try {
+        const result = await request(historyPath + '/' + version, 'GET', undefined, signal);
+        if (signal.aborted) return;
+        if (result.status === 401) return askForKey();
+        if (result.status !== 200) throw new Error('Версия недоступна.');
+        const item = readResult(result);
+        if (item.version !== version || !validVersion(item, Infinity))
+            throw new Error('Некорректная версия.');
+        revision.value = item;
+    } catch {
+        if (!signal.aborted) revisionError.value = true;
+    } finally {
+        if (!signal.aborted) revisionLoading.value = false;
+    }
+}
+
+watch(
+    canReadHistory,
+    allowed => {
+        if (!allowed) closeHistory();
+    },
+    { flush: 'sync' }
+);
+
 function beforeUnload(event) {
     if (mayLoseDraft.value || publishing.value) {
         event.preventDefault();
@@ -442,6 +651,7 @@ onBeforeRouteUpdate(
         (!publishing.value && (!mayLoseDraft.value || window.confirm(exitWarning)))
 );
 onBeforeUnmount(() => {
+    closeHistory();
     requests.abort();
     window.removeEventListener('beforeunload', beforeUnload);
     robots.remove();
@@ -485,6 +695,35 @@ onBeforeUnmount(() => {
     border-radius: 20px;
     background: var(--color-surface);
     padding: clamp(14px, 3vw, 24px);
+}
+.draft-history {
+    margin-top: 18px;
+}
+.draft-history h2,
+.draft-history h3 {
+    overflow-wrap: anywhere;
+    margin: 0;
+}
+.history-body,
+.history-list,
+.history-list li {
+    display: grid;
+    gap: 10px;
+}
+.history-list {
+    padding: 0;
+    list-style: none;
+}
+.history-list button {
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: left;
+}
+.history-list time {
+    color: var(--color-text-muted);
+}
+.history-list [aria-pressed='true'] {
+    font-weight: 700;
 }
 .draft-panel p {
     margin: 0;
