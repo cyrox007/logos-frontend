@@ -3,7 +3,10 @@
         <header class="draft-heading">
             <div>
                 <p class="draft-label">Логос · Редакция</p>
-                <h1>Черновик материала</h1>
+                <h1>{{ listMode ? 'Черновики редакции' : 'Черновик материала' }}</h1>
+                <RouterLink v-if="!listMode" :to="{ name: 'editor-drafts' }">
+                    Все черновики
+                </RouterLink>
             </div>
             <button
                 v-if="authorized"
@@ -40,19 +43,47 @@
         </form>
 
         <LoadingSkeleton
-            v-if="busy && !needsLogin && !draft"
+            v-if="busy && !needsLogin && !draft && !draftListLoaded"
             variant="article"
-            label="Открываем черновик…"
+            :label="listMode ? 'Загружаем черновики…' : 'Открываем черновик…'"
         />
         <AsyncState v-if="error" type="error" title="Операция не завершена" :message="error" />
         <button
-            v-if="!busy && !draft && !blocked && !needsLogin && error"
+            v-if="!busy && !draft && !draftListLoaded && !blocked && !needsLogin && error"
             class="button button--outline"
             type="button"
             @click="refresh"
         >
-            Повторить открытие
+            {{ listMode ? 'Повторить загрузку' : 'Повторить открытие' }}
         </button>
+
+        <section
+            v-if="listMode && authorized && draftListLoaded"
+            class="draft-panel"
+            aria-label="Список черновиков"
+        >
+            <AsyncState v-if="!draftRows.length" title="Черновиков пока нет" />
+            <ul v-else class="history-list draft-list" aria-label="Черновики">
+                <li v-for="row in draftRows" :key="row.publication_id">
+                    <RouterLink
+                        class="button button--outline"
+                        :to="{ name: 'editor-draft', params: { uid: row.publication_id } }"
+                    >
+                        {{ row.title || 'Без названия' }}
+                    </RouterLink>
+                    <time :datetime="row.updated_at">{{ formatDate(row.updated_at) }}</time>
+                </li>
+            </ul>
+            <button
+                v-if="draftBefore !== null"
+                class="button button--outline"
+                type="button"
+                :disabled="busy"
+                @click="loadMoreDrafts"
+            >
+                {{ busy ? 'Загружаем…' : error ? 'Повторить загрузку' : 'Показать ещё' }}
+            </button>
+        </section>
 
         <form v-if="draft" class="draft-grid" @submit.prevent="save">
             <section class="draft-panel draft-fields" aria-label="Содержимое черновика">
@@ -232,10 +263,15 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 
-const props = defineProps({ uid: { type: String, required: true } });
-const uidValid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(props.uid);
-const blocked = !uidValid || window.location.protocol !== 'https:';
-const draftPath = '/api/editor/drafts/' + encodeURIComponent(props.uid);
+const props = defineProps({ uid: { type: String, default: null } });
+const uidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const listMode = props.uid === null;
+const blocked = (!listMode && !uidPattern.test(props.uid)) || window.location.protocol !== 'https:';
+const draftListPath = '/api/editor/drafts';
+const draftPath = draftListPath + '/' + encodeURIComponent(props.uid);
+const draftRows = ref([]);
+const draftBefore = ref(null);
+const draftListLoaded = ref(false);
 const sessionPath = '/api/editor/session';
 const key = ref('');
 const keyInput = ref(null);
@@ -337,6 +373,9 @@ function readResult(result) {
 }
 
 async function askForKey() {
+    draftRows.value = [];
+    draftBefore.value = null;
+    draftListLoaded.value = false;
     needsLogin.value = true;
     authorized.value = false;
     await nextTick();
@@ -376,7 +415,51 @@ async function openDraft() {
     }
 }
 
-const refresh = () => execute(openDraft);
+async function openDraftList(before = null) {
+    const query = before === null ? '' : '?' + new URLSearchParams({ before });
+    const unavailable = 'Не удалось загрузить список черновиков.';
+    const result = await request(draftListPath + query).catch(() => {
+        throw new Error(unavailable);
+    });
+    if (result.status === 401) return askForKey();
+    const rows = result.body?.items;
+    const cursor = result.body?.next_before;
+    if (
+        result.status !== 200 ||
+        !Array.isArray(rows) ||
+        rows.length > 20 ||
+        (cursor !== null && (typeof cursor !== 'string' || !cursor || cursor.length > 100)) ||
+        (cursor !== null && (!rows.length || cursor === before)) ||
+        rows.some(
+            row =>
+                typeof row?.publication_id !== 'string' ||
+                !uidPattern.test(row.publication_id) ||
+                typeof row.title !== 'string' ||
+                !Number.isSafeInteger(row.version) ||
+                row.version < 0 ||
+                typeof row.updated_at !== 'string' ||
+                !Number.isFinite(Date.parse(row.updated_at))
+        )
+    ) {
+        throw new Error(unavailable);
+    }
+
+    const unique = new Map(
+        (before === null ? [] : draftRows.value).map(row => [row.publication_id, row])
+    );
+    for (const row of rows) {
+        if (!unique.has(row.publication_id)) unique.set(row.publication_id, row);
+    }
+    draftRows.value = [...unique.values()];
+    draftBefore.value = cursor;
+    draftListLoaded.value = true;
+    needsLogin.value = false;
+    authorized.value = true;
+}
+
+const openWorkspace = listMode ? openDraftList : openDraft;
+const refresh = () => execute(openWorkspace);
+const loadMoreDrafts = () => execute(() => openDraftList(draftBefore.value));
 const login = () =>
     execute(async () => {
         const access_key = key.value.trim();
@@ -393,7 +476,7 @@ const login = () =>
         }
         needsLogin.value = false;
         authorized.value = true;
-        await openDraft();
+        await openWorkspace();
     });
 
 const save = () =>
@@ -730,7 +813,7 @@ const robots = document.createElement('meta');
 robots.name = 'robots';
 robots.content = 'noindex, nofollow';
 onMounted(() => {
-    document.title = 'Черновик · Логос';
+    document.title = listMode ? 'Черновики редакции · Логос' : 'Черновик · Логос';
     document.head.appendChild(robots);
     window.addEventListener('beforeunload', beforeUnload);
     refresh();
@@ -805,7 +888,8 @@ onBeforeUnmount(() => {
     padding: 0;
     list-style: none;
 }
-.history-list button {
+.history-list button,
+.draft-list a {
     overflow-wrap: anywhere;
     white-space: normal;
     text-align: left;
