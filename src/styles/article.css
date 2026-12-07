@@ -301,3 +301,20 @@
     margin: 4px 0 0;
     color: var(--color-text-muted);
 }
+
+.article-sheet__content blockquote[data-logos-block='callout'] {
+    background: var(--color-accent-soft);
+    border-radius: 7px;
+    padding: 12px 16px;
+}
+.article-sheet__content blockquote[data-logos-block='callout'] p {
+    margin: 4px 0 0;
+}
+.article-sheet__content table[data-logos-block='table'] {
+    width: 100%;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+}
+.article-sheet__content table[data-logos-block='table'] th {
+    background: var(--color-surface-muted);
+}

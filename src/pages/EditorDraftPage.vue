@@ -188,17 +188,33 @@
                         publishing || restoring || restoreUnknown || publishedVersion !== null
                     "
                 ></textarea>
-                <FlowBlockEditor
-                    v-model="content"
-                    @editing-change="flowEditing = $event"
-                    :disabled="
-                        busy ||
-                        publishing ||
-                        restoring ||
-                        restoreUnknown ||
-                        publishedVersion !== null
-                    "
-                />
+                <details open class="draft-blocks">
+                    <summary>Вставить блок</summary>
+                    <FlowBlockEditor
+                        v-model="content"
+                        @editing-change="flowEditing = $event"
+                        v-if="!articleBlockEditing"
+                        :disabled="
+                            busy ||
+                            publishing ||
+                            restoring ||
+                            restoreUnknown ||
+                            publishedVersion !== null
+                        "
+                    />
+                    <ArticleBlockEditor
+                        v-model="content"
+                        @editing-change="articleBlockEditing = $event"
+                        v-if="!flowEditing"
+                        :disabled="
+                            busy ||
+                            publishing ||
+                            restoring ||
+                            restoreUnknown ||
+                            publishedVersion !== null
+                        "
+                    />
+                </details>
             </section>
             <aside class="draft-panel draft-actions">
                 <p class="draft-label">Статус</p>
@@ -353,6 +369,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
+import ArticleBlockEditor from '@/components/article/ArticleBlockEditor.vue';
 import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import PublicContentService from '@/API/PublicContentService';
@@ -391,6 +408,7 @@ const keyInput = ref(null);
 const title = ref('');
 const content = ref('');
 const flowEditing = ref(false);
+const articleBlockEditing = ref(false);
 const draft = ref(null);
 const serverDraft = ref(null);
 const conflict = ref(null);
@@ -412,11 +430,14 @@ const dirty = computed(
         draft.value !== null &&
         (title.value !== draft.value.title || content.value !== draft.value.content)
 );
-const mayLoseDraft = computed(() => dirty.value || saving.value || flowEditing.value);
+const mayLoseDraft = computed(
+    () => dirty.value || saving.value || flowEditing.value || articleBlockEditing.value
+);
 const canSave = computed(
     () =>
         authorized.value &&
         !flowEditing.value &&
+        !articleBlockEditing.value &&
         dirty.value &&
         !!title.value.trim() &&
         conflict.value === null &&
@@ -429,6 +450,7 @@ const canPublish = computed(
     () =>
         authorized.value &&
         !flowEditing.value &&
+        !articleBlockEditing.value &&
         !busy.value &&
         draft.value !== null &&
         !dirty.value &&
@@ -1103,6 +1125,9 @@ onBeforeUnmount(() => {
 }
 .draft-history {
     margin-top: 18px;
+}
+.draft-blocks > * + * {
+    margin-top: 12px;
 }
 .draft-create {
     margin-bottom: 18px;

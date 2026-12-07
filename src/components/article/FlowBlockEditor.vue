@@ -96,6 +96,10 @@
 
 <script setup>
 import { computed, nextTick, ref } from 'vue';
+import {
+    escapeBlockText as escapeText,
+    decodeBlockText as decodeText
+} from '@/domain/editor-blocks.mjs';
 
 const props = defineProps({
     modelValue: { type: String, required: true },
@@ -108,12 +112,6 @@ const active = ref(null);
 const error = ref('');
 let nextKey = 0;
 const withKey = (step = { title: '', description: '' }) => ({ ...step, key: ++nextKey });
-const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const escapeText = text => text.replace(/[&<>"']/g, char => entities[char]);
-const decodeText = text =>
-    text.replace(/&(amp|lt|gt|quot|#39);/g, entity =>
-        Object.keys(entities).find(char => entities[char] === entity)
-    );
 const blocks = computed(() => {
     const found = [];
     // Only round-trip markup written by the block editor, never arbitrary HTML.
