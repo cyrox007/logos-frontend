@@ -232,6 +232,18 @@
                 </button>
                 <button
                     v-if="publishedVersion === null"
+                    ref="previewToggle"
+                    class="button button--outline"
+                    type="button"
+                    :disabled="!canPublish"
+                    :aria-expanded="previewOpen"
+                    aria-controls="editor-preview"
+                    @click="togglePreview"
+                >
+                    {{ previewOpen ? 'Скрыть предпросмотр' : 'Предпросмотр статьи' }}
+                </button>
+                <button
+                    v-if="publishedVersion === null"
                     class="button button--outline"
                     type="button"
                     :disabled="!canPublish"
@@ -277,6 +289,43 @@
                 </template>
             </aside>
         </form>
+
+        <section
+            v-if="previewOpen && canPublish"
+            id="editor-preview"
+            class="draft-panel draft-preview"
+            aria-labelledby="preview-heading"
+        >
+            <h2 id="preview-heading" ref="previewHeading" tabindex="-1">Предпросмотр статьи</h2>
+            <p class="muted">Сохранённая версия {{ draft.version }}. Материал не опубликован.</p>
+            <button type="button" class="button button--outline" @click="dismissPreview">
+                Вернуться к редактору
+            </button>
+            <LoadingSkeleton
+                v-if="previewLoading"
+                variant="article"
+                label="Загружаем предпросмотр…"
+            />
+            <AsyncState
+                v-else-if="previewStale"
+                type="error"
+                title="На сервере другая версия черновика"
+                message="Обновите черновик, затем откройте предпросмотр снова."
+                action-label="Обновить черновик"
+                @action="refreshForPreview"
+            />
+            <AsyncState
+                v-else-if="previewError"
+                type="error"
+                title="Не удалось открыть предпросмотр"
+                action-label="Повторить предпросмотр"
+                @action="loadPreview"
+            />
+            <article v-else-if="preview" class="article-sheet" aria-labelledby="preview-title">
+                <h3 id="preview-title">{{ preview.title }}</h3>
+                <ArticleContent :html="preview.html" />
+            </article>
+        </section>
 
         <section
             v-if="canReadHistory"
@@ -369,6 +418,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
+import ArticleContent from '@/components/article/ArticleContent.vue';
 import ArticleBlockEditor from '@/components/article/ArticleBlockEditor.vue';
 import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
@@ -881,6 +931,87 @@ const logout = () =>
         await askForKey();
     });
 
+const previewOpen = ref(false);
+const previewToggle = ref(null);
+const previewHeading = ref(null);
+const preview = ref(null);
+const previewLoading = ref(false);
+const previewStale = ref(false);
+const previewError = ref(false);
+let previewRequest;
+
+function closePreview() {
+    previewRequest?.abort();
+    previewRequest = undefined;
+    previewOpen.value = previewLoading.value = previewStale.value = previewError.value = false;
+    preview.value = null;
+}
+
+function dismissPreview() {
+    closePreview();
+    previewToggle.value?.focus();
+}
+
+async function togglePreview() {
+    if (previewOpen.value) return dismissPreview();
+    if (!canPublish.value) return;
+    previewOpen.value = true;
+    const pending = loadPreview();
+    await nextTick();
+    previewHeading.value?.focus();
+    return pending;
+}
+
+async function refreshForPreview() {
+    closePreview();
+    await refresh();
+    previewToggle.value?.focus();
+}
+
+async function loadPreview() {
+    if (!previewOpen.value || !canPublish.value || previewLoading.value) return;
+    const expectedVersion = draft.value.version;
+    const { signal } = (previewRequest = new AbortController());
+    previewLoading.value = true;
+    previewStale.value = previewError.value = false;
+    preview.value = null;
+    try {
+        const { status, body } = await request(
+            draftPath + '?view=preview',
+            'GET',
+            undefined,
+            signal
+        );
+        if (signal.aborted || !canPublish.value || draft.value?.version !== expectedVersion) return;
+        if (status === 401) return askForKey();
+        if (status === 409) {
+            previewStale.value = true;
+            return;
+        }
+        if (
+            status !== 200 ||
+            body?.publication_id !== props.uid.toLowerCase() ||
+            !Number.isSafeInteger(body.version) ||
+            body.version < 0 ||
+            typeof body.title !== 'string' ||
+            typeof body.html !== 'string'
+        ) {
+            throw new Error('Предпросмотр недоступен.');
+        }
+        if (body.version !== expectedVersion) {
+            previewStale.value = true;
+            return;
+        }
+        preview.value = body;
+    } catch {
+        if (!signal.aborted) previewError.value = true;
+    } finally {
+        if (!signal.aborted) previewLoading.value = false;
+    }
+}
+
+watch([canPublish, () => draft.value?.version], closePreview, { flush: 'sync' });
+
 const historyOpen = ref(false);
 const historyToggle = ref(null);
 const historyRows = ref([]);
@@ -1066,18 +1197,17 @@ onMounted(() => {
     window.addEventListener('beforeunload', beforeUnload);
     refresh();
 });
-onBeforeRouteLeave(
-    () =>
-        !creating.value && !publishing.value && (!mayLoseDraft.value || window.confirm(exitWarning))
-);
-onBeforeRouteUpdate(
-    (to, from) =>
-        to.path === from.path ||
-        (!creating.value &&
-            !publishing.value &&
-            (!mayLoseDraft.value || window.confirm(exitWarning)))
-);
+function leaveDraft() {
+    if (creating.value || publishing.value || (mayLoseDraft.value && !window.confirm(exitWarning)))
+        return false;
+    closePreview();
+    return true;
+}
+
+onBeforeRouteLeave(leaveDraft);
+onBeforeRouteUpdate((to, from) => to.path === from.path || leaveDraft());
 onBeforeUnmount(() => {
+    closePreview();
     closeHistory();
     requests.abort();
     window.removeEventListener('beforeunload', beforeUnload);
@@ -1123,6 +1253,7 @@ onBeforeUnmount(() => {
     background: var(--color-surface);
     padding: clamp(14px, 3vw, 24px);
 }
+.draft-preview,
 .draft-history {
     margin-top: 18px;
 }
@@ -1135,6 +1266,8 @@ onBeforeUnmount(() => {
 .draft-create h2 {
     margin: 0;
 }
+.draft-preview h2,
+.draft-preview h3,
 .draft-history h2,
 .draft-history h3 {
     overflow-wrap: anywhere;
