@@ -9,7 +9,7 @@
                 v-if="authorized"
                 class="button button--outline"
                 type="button"
-                :disabled="busy || dirty"
+                :disabled="busy || mayLoseDraft"
                 @click="logout"
             >
                 Выйти
@@ -77,17 +77,15 @@
                 <p class="draft-label">Статус</p>
                 <p role="status" aria-live="polite">{{ status }}</p>
                 <p v-if="publishedVersion === null" class="muted">
-                    Сохранение не публикует материал.
+                    Черновик сохраняется после паузы в наборе. Сохранение не публикует материал.
                 </p>
                 <button
                     class="button button--primary"
                     v-if="publishedVersion === null"
                     type="submit"
-                    :disabled="
-                        busy || !dirty || !authorized || conflict !== null || publicationUnknown
-                    "
+                    :disabled="busy || !canSave"
                 >
-                    {{ busy && dirty && authorized ? 'Сохраняем…' : 'Сохранить черновик' }}
+                    {{ saving ? 'Сохраняем…' : 'Сохранить черновик' }}
                 </button>
                 <button
                     v-if="publishedVersion === null"
@@ -140,7 +138,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
@@ -158,6 +156,8 @@ const draft = ref(null);
 const serverDraft = ref(null);
 const conflict = ref(null);
 const busy = ref(false);
+const saving = ref(false);
+const autosavePaused = ref(false);
 const publishing = ref(false);
 const publishedVersion = ref(null);
 const publicationUnknown = ref(false);
@@ -171,6 +171,17 @@ const dirty = computed(
         draft.value !== null &&
         (title.value !== draft.value.title || content.value !== draft.value.content)
 );
+const mayLoseDraft = computed(() => dirty.value || saving.value);
+const canSave = computed(
+    () =>
+        authorized.value &&
+        dirty.value &&
+        !!title.value.trim() &&
+        conflict.value === null &&
+        publishedVersion.value === null &&
+        !publicationUnknown.value
+);
+const canAutosave = computed(() => canSave.value && !busy.value && !autosavePaused.value);
 const canPublish = computed(
     () =>
         authorized.value &&
@@ -185,6 +196,8 @@ const status = computed(() => {
     if (publishedVersion.value !== null)
         return 'Материал опубликован · версия ' + publishedVersion.value;
     if (publicationUnknown.value) return 'Результат публикации пока не подтверждён';
+    if (saving.value) return 'Сохраняем черновик…';
+    if (dirty.value && autosavePaused.value) return 'Автосохранение приостановлено';
     return dirty.value
         ? 'Есть несохранённые изменения'
         : 'Черновик сохранён · версия ' + draft.value?.version;
@@ -211,6 +224,7 @@ function accept(result) {
     content.value = result.content;
     conflict.value = null;
     serverDraft.value = null;
+    autosavePaused.value = false;
 }
 
 function readResult(result) {
@@ -288,41 +302,53 @@ const login = () =>
 
 const save = () =>
     execute(async () => {
-        if (
-            !authorized.value ||
-            !dirty.value ||
-            conflict.value !== null ||
-            publishedVersion.value !== null ||
-            publicationUnknown.value
-        )
-            return;
+        if (!canSave.value) return;
         const submitted = {
             expected_version: draft.value.version,
             title: title.value,
             content: content.value
         };
-        const result = await request(draftPath, 'PUT', submitted);
-        if (result.status === 401) {
-            await askForKey();
-            throw new Error('Сессия истекла. Войдите снова: правки остались в форме.');
+        saving.value = true;
+        try {
+            const result = await request(draftPath, 'PUT', submitted);
+            if (result.status === 401) {
+                await askForKey();
+                throw new Error('Сессия истекла. Войдите снова: правки остались в форме.');
+            }
+            if (result.status === 409 && Number.isInteger(result.body?.current_version)) {
+                conflict.value = result.body.current_version;
+                return;
+            }
+            if (result.status !== 200) {
+                throw new Error(
+                    'Черновик не сохранён. Проверьте заголовок и объём текста, затем повторите.'
+                );
+            }
+            const current = readResult(result);
+            // Не теряем текст, введённый в процессе сохранения.
+            const titleUnchanged = title.value === submitted.title;
+            const textUnchanged = content.value === submitted.content;
+            draft.value = current;
+            if (titleUnchanged) title.value = current.title;
+            if (textUnchanged) content.value = current.content;
+            autosavePaused.value = false;
+        } catch (failure) {
+            autosavePaused.value = true;
+            if (failure instanceof TypeError)
+                throw new Error('Нет подтверждения сохранения. Правки остались в форме.');
+            throw failure;
+        } finally {
+            saving.value = false;
         }
-        if (result.status === 409 && Number.isInteger(result.body?.current_version)) {
-            conflict.value = result.body.current_version;
-            return;
-        }
-        if (result.status !== 200) {
-            throw new Error(
-                'Черновик не сохранён. Проверьте заголовок и объём текста, затем повторите.'
-            );
-        }
-        const current = readResult(result);
-        // Не теряем текст, введённый в процессе сохранения.
-        const titleUnchanged = title.value === submitted.title;
-        const textUnchanged = content.value === submitted.content;
-        draft.value = current;
-        if (titleUnchanged) title.value = current.title;
-        if (textUnchanged) content.value = current.content;
     });
+
+watch([title, content, canAutosave], (_values, _previous, onCleanup) => {
+    if (!canAutosave.value) return;
+    const timeout = window.setTimeout(() => {
+        if (canAutosave.value) save();
+    }, 1400);
+    onCleanup(() => window.clearTimeout(timeout));
+});
 
 function publish() {
     if (!canPublish.value) return;
@@ -394,7 +420,7 @@ const logout = () =>
     });
 
 function beforeUnload(event) {
-    if (dirty.value || publishing.value) {
+    if (mayLoseDraft.value || publishing.value) {
         event.preventDefault();
         event.returnValue = '';
     }
@@ -409,11 +435,11 @@ onMounted(() => {
     window.addEventListener('beforeunload', beforeUnload);
     refresh();
 });
-onBeforeRouteLeave(() => !publishing.value && (!dirty.value || window.confirm(exitWarning)));
+onBeforeRouteLeave(() => !publishing.value && (!mayLoseDraft.value || window.confirm(exitWarning)));
 onBeforeRouteUpdate(
     (to, from) =>
         to.path === from.path ||
-        (!publishing.value && (!dirty.value || window.confirm(exitWarning)))
+        (!publishing.value && (!mayLoseDraft.value || window.confirm(exitWarning)))
 );
 onBeforeUnmount(() => {
     requests.abort();
