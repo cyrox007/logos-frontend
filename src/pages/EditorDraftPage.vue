@@ -57,6 +57,55 @@
             {{ listMode ? 'Повторить загрузку' : 'Повторить открытие' }}
         </button>
 
+        <form
+            v-if="listMode && authorized && draftListLoaded"
+            class="draft-panel draft-create"
+            aria-labelledby="create-heading"
+            @submit.prevent="createDraft"
+        >
+            <h2 id="create-heading">Новый черновик</h2>
+            <label for="create-title">Заголовок</label>
+            <input
+                id="create-title"
+                v-model="createTitle"
+                required
+                maxlength="255"
+                :readonly="busy"
+            />
+            <label for="create-slug">Короткий адрес материала</label>
+            <input
+                id="create-slug"
+                v-model="createSlug"
+                required
+                maxlength="255"
+                :pattern="slugPattern.source"
+                autocapitalize="none"
+                spellcheck="false"
+                aria-describedby="create-slug-help"
+                :readonly="busy"
+            />
+            <p id="create-slug-help" class="muted">
+                Латинские строчные буквы, цифры и дефисы. Например, pervaya-statya.
+            </p>
+            <button type="submit" class="button button--primary" :disabled="busy || !canCreate">
+                {{ creating ? 'Создаём…' : 'Создать черновик' }}
+            </button>
+            <div v-if="creationUnknown">
+                <p role="status">
+                    Не удалось подтвердить создание. Обновите список и найдите черновик по
+                    заголовку, прежде чем отправлять форму снова.
+                </p>
+                <button
+                    type="button"
+                    class="button button--outline"
+                    :disabled="busy"
+                    @click="checkCreation"
+                >
+                    Обновить список
+                </button>
+            </div>
+        </form>
+
         <section
             v-if="listMode && authorized && draftListLoaded"
             class="draft-panel"
@@ -259,12 +308,14 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 
 const props = defineProps({ uid: { type: String, default: null } });
 const uidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const router = useRouter();
+const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const listMode = props.uid === null;
 const blocked = (!listMode && !uidPattern.test(props.uid)) || window.location.protocol !== 'https:';
 const draftListPath = '/api/editor/drafts';
@@ -272,6 +323,18 @@ const draftPath = draftListPath + '/' + encodeURIComponent(props.uid);
 const draftRows = ref([]);
 const draftBefore = ref(null);
 const draftListLoaded = ref(false);
+const createTitle = ref('');
+const createSlug = ref('');
+const creating = ref(false);
+const creationUnknown = ref(false);
+const canCreate = computed(
+    () =>
+        !creationUnknown.value &&
+        !!createTitle.value.trim() &&
+        createTitle.value.length <= 255 &&
+        createSlug.value.length <= 255 &&
+        slugPattern.test(createSlug.value)
+);
 const sessionPath = '/api/editor/session';
 const key = ref('');
 const keyInput = ref(null);
@@ -345,7 +408,7 @@ async function request(path, method = 'GET', payload, signal = requests.signal) 
         body: payload ? JSON.stringify(payload) : undefined
     });
     let body;
-    if (response.status === 200 || response.status === 409) body = await response.json();
+    if ([200, 201, 409].includes(response.status)) body = await response.json();
     return { status: response.status, body };
 }
 
@@ -460,6 +523,54 @@ async function openDraftList(before = null) {
 const openWorkspace = listMode ? openDraftList : openDraft;
 const refresh = () => execute(openWorkspace);
 const loadMoreDrafts = () => execute(() => openDraftList(draftBefore.value));
+const checkCreation = () =>
+    execute(async () => {
+        await openDraftList();
+        if (!authorized.value) return;
+        creationUnknown.value = false;
+    });
+
+const createDraft = () =>
+    execute(async () => {
+        if (!listMode || !authorized.value || !canCreate.value) return;
+        creating.value = true;
+        let result;
+        try {
+            result = await request(draftListPath, 'POST', {
+                title: createTitle.value.trim(),
+                slug: createSlug.value
+            });
+        } catch {
+            if (!requests.signal.aborted) creationUnknown.value = true;
+            return;
+        } finally {
+            creating.value = false;
+        }
+        if (result.status === 401) {
+            await askForKey();
+            throw new Error('Сессия истекла. Войдите снова перед созданием черновика.');
+        }
+        if (result.status === 409)
+            throw new Error('Этот короткий адрес уже занят. Выберите другой.');
+        if (result.status === 422)
+            throw new Error('Проверьте заголовок и короткий адрес черновика.');
+        if (result.status === 403 || result.status === 413)
+            throw new Error('Сервер отклонил запрос создания черновика.');
+
+        const uid = result.body?.publication_id;
+        if (
+            result.status !== 201 ||
+            typeof uid !== 'string' ||
+            !uidPattern.test(uid) ||
+            result.body.version !== 0
+        ) {
+            creationUnknown.value = true;
+            return;
+        }
+        createTitle.value = createSlug.value = '';
+        await router.push({ name: 'editor-draft', params: { uid } });
+    });
+
 const login = () =>
     execute(async () => {
         const access_key = key.value.trim();
@@ -628,6 +739,8 @@ const logout = () =>
         restoreUnknown.value = false;
         title.value = '';
         content.value = '';
+        createTitle.value = createSlug.value = '';
+        creationUnknown.value = false;
         serverDraft.value = null;
         conflict.value = null;
         await askForKey();
@@ -803,7 +916,7 @@ watch(
 );
 
 function beforeUnload(event) {
-    if (mayLoseDraft.value || publishing.value) {
+    if (mayLoseDraft.value || publishing.value || creating.value) {
         event.preventDefault();
         event.returnValue = '';
     }
@@ -818,11 +931,16 @@ onMounted(() => {
     window.addEventListener('beforeunload', beforeUnload);
     refresh();
 });
-onBeforeRouteLeave(() => !publishing.value && (!mayLoseDraft.value || window.confirm(exitWarning)));
+onBeforeRouteLeave(
+    () =>
+        !creating.value && !publishing.value && (!mayLoseDraft.value || window.confirm(exitWarning))
+);
 onBeforeRouteUpdate(
     (to, from) =>
         to.path === from.path ||
-        (!publishing.value && (!mayLoseDraft.value || window.confirm(exitWarning)))
+        (!creating.value &&
+            !publishing.value &&
+            (!mayLoseDraft.value || window.confirm(exitWarning)))
 );
 onBeforeUnmount(() => {
     closeHistory();
@@ -872,6 +990,12 @@ onBeforeUnmount(() => {
 }
 .draft-history {
     margin-top: 18px;
+}
+.draft-create {
+    margin-bottom: 18px;
+}
+.draft-create h2 {
+    margin: 0;
 }
 .draft-history h2,
 .draft-history h3 {
