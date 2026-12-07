@@ -3,10 +3,7 @@
         <div class="container home-hero__layout">
             <div class="home-hero__content">
                 <span class="eyebrow">Православная библиотека</span>
-                <p>
-                    Статьи о православной вере,
-                    святых отцах, богослужении и церковной истории.
-                </p>
+                <p>Статьи о православной вере, святых отцах, богослужении и церковной истории.</p>
                 <div class="home-hero__actions">
                     <router-link class="button button--primary" :to="{ name: 'catalog' }"
                         >Открыть каталог <span aria-hidden="true">↗</span></router-link
