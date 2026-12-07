@@ -8,6 +8,29 @@ const text = value => escapeBlockText(value.replace(/\s+/g, ' ').trim());
 const rowHtml = (row, tag) =>
     '<tr>' + row.map(value => '<' + tag + '>' + text(value) + '</' + tag + '>').join('') + '</tr>';
 
+const draftImageId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const draftImageMarkup = /<img data-logos-editor-image="([0-9a-f-]+)" alt="[^"]*">/g;
+
+export const draftImageCount = value =>
+    [...value.matchAll(/<img\b[^<>]*\sdata-logos-editor-image\s*=/gi)].length;
+
+export function draftImageBlock(id, alt) {
+    if (
+        !draftImageId.test(id) ||
+        typeof alt !== 'string' ||
+        alt.includes('\0') ||
+        [...alt].length > 300
+    )
+        return null;
+    return `<img data-logos-editor-image="${id}" alt="${escapeBlockText(alt)}">`;
+}
+
+export const hasDraftImage = (value, id) =>
+    [...value.matchAll(draftImageMarkup)].some(([, uid]) => uid === id);
+
+export const removeDraftImage = (value, id) =>
+    value.replace(draftImageMarkup, (block, uid) => (uid === id ? '' : block));
+
 export function editableBlockHtml(block) {
     if (block.kind === 'table') {
         return (

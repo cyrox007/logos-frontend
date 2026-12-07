@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    draftImageBlock,
+    draftImageCount,
+    hasDraftImage,
+    removeDraftImage,
     editableBlockHtml,
     findEditableBlocks,
     readBlockSource
@@ -29,4 +33,20 @@ test('Линейный Mermaid даёт обычные карточки; неи�
     assert.equal(readBlockSource(code.replace('TD', 'LR')), null);
     assert.equal(readBlockSource(code.replace('B[Второй]', 'A[Второй]')), null);
     assert.equal(readBlockSource('<p>произвольная разметка</p>'), null);
+});
+
+test('Закрытое изображение хранит только ID и безопасный alt, удаление не меняет остальной текст', () => {
+    const uid = '5b82b7bf-0463-4f27-9c38-31cffc8dfcc1';
+    const image = draftImageBlock(uid, '"Кавычки" <схема> & знак');
+    assert.equal(
+        image,
+        '<img data-logos-editor-image="5b82b7bf-0463-4f27-9c38-31cffc8dfcc1" alt="&quot;Кавычки&quot; &lt;схема&gt; &amp; знак">'
+    );
+    const text = '<p>До</p>\n' + image + '\n<p>После</p>';
+    assert.equal(hasDraftImage(text, uid), true);
+    assert.equal(draftImageCount(text), 1);
+    assert.equal(draftImageCount('<img src="diagram.png" alt="схема">'), 0);
+    assert.equal(removeDraftImage(text, uid), '<p>До</p>\n\n<p>После</p>');
+    assert.equal(draftImageBlock(uid, 'ю'.repeat(301)), null);
+    assert.equal(draftImageBlock('not-an-id', ''), null);
 });

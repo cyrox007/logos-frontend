@@ -169,6 +169,10 @@
         <EditorMediaPanel
             v-if="draft && authorized"
             :request="request"
+            :draft-content="content"
+            :edit-disabled="!canEditImage"
+            @insert-image="insertImage"
+            @remove-image="removeImage"
             class="draft-panel"
             @session-expired="askForKey"
         />
@@ -242,7 +246,7 @@
                     ref="previewToggle"
                     class="button button--outline"
                     type="button"
-                    :disabled="!canPublish"
+                    :disabled="!canUseSavedVersion"
                     :aria-expanded="previewOpen"
                     aria-controls="editor-preview"
                     @click="togglePreview"
@@ -258,6 +262,9 @@
                 >
                     {{ publishing ? 'Публикуем…' : 'Опубликовать' }}
                 </button>
+                <p v-if="hasPrivateImages && publishedVersion === null" class="muted">
+                    Для публикации уберите закрытые изображения из черновика.
+                </p>
                 <button
                     v-if="(publicationUnknown || restoreUnknown) && authorized"
                     class="button button--outline"
@@ -298,7 +305,7 @@
         </form>
 
         <section
-            v-if="previewOpen && canPublish"
+            v-if="previewOpen && canUseSavedVersion"
             id="editor-preview"
             class="draft-panel draft-preview"
             aria-labelledby="preview-heading"
@@ -431,6 +438,12 @@ import EditorMediaPanel from '@/components/article/EditorMediaPanel.vue';
 import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import PublicContentService from '@/API/PublicContentService';
+import {
+    draftImageBlock,
+    draftImageCount,
+    hasDraftImage,
+    removeDraftImage
+} from '@/domain/editor-blocks.mjs';
 
 const props = defineProps({ uid: { type: String, default: null } });
 const uidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -504,7 +517,7 @@ const canSave = computed(
         !restoreUnknown.value
 );
 const canAutosave = computed(() => canSave.value && !busy.value && !autosavePaused.value);
-const canPublish = computed(
+const canUseSavedVersion = computed(
     () =>
         authorized.value &&
         !flowEditing.value &&
@@ -517,6 +530,36 @@ const canPublish = computed(
         !publicationUnknown.value &&
         !restoreUnknown.value
 );
+const canEditImage = computed(
+    () =>
+        authorized.value &&
+        !!draft.value &&
+        !flowEditing.value &&
+        !articleBlockEditing.value &&
+        !busy.value &&
+        conflict.value === null &&
+        publishedVersion.value === null &&
+        !publicationUnknown.value &&
+        !restoreUnknown.value
+);
+const hasPrivateImages = computed(() => draftImageCount(content.value) > 0);
+const canPublish = computed(() => canUseSavedVersion.value && !hasPrivateImages.value);
+
+function insertImage(id, alt) {
+    if (
+        !canEditImage.value ||
+        draftImageCount(content.value) >= 16 ||
+        hasDraftImage(content.value, id)
+    )
+        return;
+    const block = draftImageBlock(id, alt);
+    if (block) content.value += (content.value ? '\n\n' : '') + block;
+}
+
+function removeImage(id) {
+    if (canEditImage.value) content.value = removeDraftImage(content.value, id);
+}
+
 const status = computed(() => {
     if (publishedVersion.value !== null)
         return 'Материал опубликован · версия ' + publishedVersion.value;
@@ -970,7 +1013,7 @@ function dismissPreview() {
 
 async function togglePreview() {
     if (previewOpen.value) return dismissPreview();
-    if (!canPublish.value) return;
+    if (!canUseSavedVersion.value) return;
     previewOpen.value = true;
     const pending = loadPreview();
     await nextTick();
@@ -985,7 +1028,7 @@ async function refreshForPreview() {
 }
 
 async function loadPreview() {
-    if (!previewOpen.value || !canPublish.value || previewLoading.value) return;
+    if (!previewOpen.value || !canUseSavedVersion.value || previewLoading.value) return;
     const expectedVersion = draft.value.version;
     const { signal } = (previewRequest = new AbortController());
     previewLoading.value = true;
@@ -998,7 +1041,8 @@ async function loadPreview() {
             undefined,
             signal
         );
-        if (signal.aborted || !canPublish.value || draft.value?.version !== expectedVersion) return;
+        if (signal.aborted || !canUseSavedVersion.value || draft.value?.version !== expectedVersion)
+            return;
         if (status === 401) return askForKey();
         if (status === 409) {
             previewStale.value = true;
@@ -1026,7 +1070,7 @@ async function loadPreview() {
     }
 }
 
-watch([canPublish, () => draft.value?.version], closePreview, { flush: 'sync' });
+watch([canUseSavedVersion, () => draft.value?.version], closePreview, { flush: 'sync' });
 
 const historyOpen = ref(false);
 const historyToggle = ref(null);
@@ -1051,7 +1095,7 @@ const canReadHistory = computed(
 const canRestore = computed(
     () =>
         canReadHistory.value &&
-        canPublish.value &&
+        canUseSavedVersion.value &&
         revision.value !== null &&
         revision.value.version < draft.value.version &&
         (revision.value.title !== draft.value.title ||

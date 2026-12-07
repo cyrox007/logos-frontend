@@ -1,7 +1,7 @@
 <template>
     <section aria-labelledby="editor-media-title">
         <h2 id="editor-media-title">Медиатека</h2>
-        <p>Изображения здесь не прикрепляются к статье и не публикуются.</p>
+        <p>Изображения можно вставить в черновик. Видны только в закрытом предпросмотре.</p>
         <button
             type="button"
             class="button button--outline"
@@ -87,17 +87,39 @@
                 <img :src="imageUrl" :alt="selected.alt_text || ''" @error="imageFailed" />
                 <figcaption>{{ selected.name }}</figcaption>
             </figure>
+            <div v-if="imageUrl && selected" class="media-upload">
+                <template v-if="!imageAttached">
+                    <label for="editor-media-alt">Альтернативный текст</label>
+                    <input id="editor-media-alt" v-model="alt" maxlength="300" />
+                    <p v-if="imageLimitReached">В черновике не больше 16 изображений.</p>
+                </template>
+                <button
+                    type="button"
+                    class="button button--outline"
+                    :aria-disabled="editDisabled || (!imageAttached && imageLimitReached)"
+                    @click="toggleAttachment"
+                >
+                    {{ imageAttached ? 'Убрать из черновика' : 'Вставить в конец черновика' }}
+                </button>
+            </div>
         </div>
     </section>
 </template>
 
 <script setup>
-import { onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 
-const props = defineProps({ request: { type: Function, required: true } });
-const emit = defineEmits(['session-expired']);
+import { draftImageCount, hasDraftImage } from '@/domain/editor-blocks.mjs';
+
+const props = defineProps({
+    request: { type: Function, required: true },
+    draftContent: { type: String, required: true },
+    editDisabled: { type: Boolean, default: false }
+});
+const emit = defineEmits(['session-expired', 'insert-image', 'remove-image']);
+const alt = ref('');
 const mediaPath = '/api/editor/media';
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const maxBytes = 4 * 1024 * 1024;
@@ -141,6 +163,18 @@ const canPreview = row =>
     Number.isSafeInteger(row.size_bytes) &&
     row.size_bytes > 0 &&
     row.size_bytes <= maxBytes;
+
+const imageAttached = computed(
+    () => selected.value !== null && hasDraftImage(props.draftContent, selected.value.id)
+);
+const imageLimitReached = computed(() => draftImageCount(props.draftContent) >= 16);
+
+function toggleAttachment() {
+    if (!selected.value || props.editDisabled || (!imageAttached.value && imageLimitReached.value))
+        return;
+    if (imageAttached.value) emit('remove-image', selected.value.id);
+    else emit('insert-image', selected.value.id, alt.value);
+}
 
 function releaseImage() {
     imageController?.abort();
@@ -276,6 +310,7 @@ async function showImage(row) {
     if (!open.value || !row || !canPreview(row)) return;
     releaseImage();
     selected.value = row;
+    alt.value = typeof row.alt_text === 'string' ? row.alt_text : '';
     imageLoading.value = true;
     const { signal } = (imageController = new AbortController());
     try {
