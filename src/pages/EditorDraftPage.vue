@@ -166,6 +166,13 @@
             </button>
         </section>
 
+        <EditorMediaPanel
+            v-if="draft && authorized"
+            :request="request"
+            class="draft-panel"
+            @session-expired="askForKey"
+        />
+
         <form v-if="draft" class="draft-grid" @submit.prevent="save">
             <section class="draft-panel draft-fields" aria-label="Содержимое черновика">
                 <label for="editor-title">Заголовок</label>
@@ -420,6 +427,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import ArticleContent from '@/components/article/ArticleContent.vue';
 import ArticleBlockEditor from '@/components/article/ArticleBlockEditor.vue';
+import EditorMediaPanel from '@/components/article/EditorMediaPanel.vue';
 import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import PublicContentService from '@/API/PublicContentService';
@@ -522,7 +530,7 @@ const status = computed(() => {
         : 'Черновик сохранён · версия ' + draft.value?.version;
 });
 
-async function request(path, method = 'GET', payload, signal = requests.signal) {
+async function request(path, method = 'GET', payload, signal = requests.signal, read = null) {
     const response = await fetch(path, {
         method,
         credentials: 'same-origin',
@@ -533,7 +541,8 @@ async function request(path, method = 'GET', payload, signal = requests.signal) 
         body: payload ? JSON.stringify(payload) : undefined
     });
     let body;
-    if ([200, 201, 409].includes(response.status)) body = await response.json();
+    if (read && response.status === 200) body = await read(response);
+    else if (!read && [200, 201, 409].includes(response.status)) body = await response.json();
     return { status: response.status, body };
 }
 
