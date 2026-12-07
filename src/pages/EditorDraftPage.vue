@@ -188,6 +188,17 @@
                         publishing || restoring || restoreUnknown || publishedVersion !== null
                     "
                 ></textarea>
+                <FlowBlockEditor
+                    v-model="content"
+                    @editing-change="flowEditing = $event"
+                    :disabled="
+                        busy ||
+                        publishing ||
+                        restoring ||
+                        restoreUnknown ||
+                        publishedVersion !== null
+                    "
+                />
             </section>
             <aside class="draft-panel draft-actions">
                 <p class="draft-label">Статус</p>
@@ -342,6 +353,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
+import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import PublicContentService from '@/API/PublicContentService';
 
@@ -378,6 +390,7 @@ const key = ref('');
 const keyInput = ref(null);
 const title = ref('');
 const content = ref('');
+const flowEditing = ref(false);
 const draft = ref(null);
 const serverDraft = ref(null);
 const conflict = ref(null);
@@ -399,10 +412,11 @@ const dirty = computed(
         draft.value !== null &&
         (title.value !== draft.value.title || content.value !== draft.value.content)
 );
-const mayLoseDraft = computed(() => dirty.value || saving.value);
+const mayLoseDraft = computed(() => dirty.value || saving.value || flowEditing.value);
 const canSave = computed(
     () =>
         authorized.value &&
+        !flowEditing.value &&
         dirty.value &&
         !!title.value.trim() &&
         conflict.value === null &&
@@ -414,6 +428,7 @@ const canAutosave = computed(() => canSave.value && !busy.value && !autosavePaus
 const canPublish = computed(
     () =>
         authorized.value &&
+        !flowEditing.value &&
         !busy.value &&
         draft.value !== null &&
         !dirty.value &&
