@@ -530,15 +530,22 @@ const status = computed(() => {
         : 'Черновик сохранён · версия ' + draft.value?.version;
 });
 
-async function request(path, method = 'GET', payload, signal = requests.signal, read = null) {
+async function request(
+    path,
+    method = 'GET',
+    payload,
+    signal = requests.signal,
+    read = null,
+    rawHeaders = null
+) {
     const response = await fetch(path, {
         method,
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',
         signal,
-        headers: payload ? { 'Content-Type': 'application/json' } : {},
-        body: payload ? JSON.stringify(payload) : undefined
+        headers: rawHeaders || (payload ? { 'Content-Type': 'application/json' } : {}),
+        body: rawHeaders ? payload : payload ? JSON.stringify(payload) : undefined
     });
     let body;
     if (read && response.status === 200) body = await read(response);

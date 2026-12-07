@@ -7,11 +7,42 @@
             class="button button--outline"
             :aria-expanded="open"
             aria-controls="editor-media-content"
+            :aria-disabled="uploading"
             @click="toggle"
         >
             {{ open ? 'Скрыть медиатеку' : 'Открыть медиатеку' }}
         </button>
         <div v-if="open" id="editor-media-content">
+            <form class="media-upload" :aria-busy="uploading" @submit.prevent="uploadImage">
+                <label for="editor-media-file">Файл изображения</label>
+                <input
+                    id="editor-media-file"
+                    ref="fileInput"
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    aria-describedby="editor-media-upload-limit"
+                    :disabled="uploading || uploadUnknown"
+                    @change="chooseFile"
+                />
+                <p id="editor-media-upload-limit">Один PNG или JPEG, не больше 4 МиБ.</p>
+                <button
+                    class="button button--outline"
+                    type="submit"
+                    :aria-disabled="uploading || !file || uploadUnknown"
+                >
+                    Загрузить в медиатеку
+                </button>
+            </form>
+            <p v-if="uploading" role="status">Загружаем изображение…</p>
+            <p v-else-if="uploadNotice" role="status">{{ uploadNotice }}</p>
+            <AsyncState
+                v-if="uploadError"
+                type="error"
+                title="Загрузка не подтверждена"
+                :message="uploadError"
+                :action-label="uploadUnknown ? 'Обновить список файлов' : ''"
+                @action="refreshMediaList"
+            />
             <LoadingSkeleton v-if="loading && !rows.length" :rows="2" label="Загрузка медиатеки" />
             <AsyncState
                 v-if="listError"
@@ -70,6 +101,22 @@ const emit = defineEmits(['session-expired']);
 const mediaPath = '/api/editor/media';
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const maxBytes = 4 * 1024 * 1024;
+const imageTypes = ['image/png', 'image/jpeg'];
+const uploadErrors = {
+    403: 'Сейчас нет доступа к загрузке.',
+    409: 'Закрытая медиатека заполнена.',
+    413: 'Изображение превышает 4 МиБ.',
+    415: 'Допустимы только PNG и JPEG.',
+    422: 'Проверьте имя, формат и размеры изображения.',
+    429: 'Загрузка занята. Попробуйте позже.'
+};
+const fileInput = ref(null);
+const file = ref(null);
+const uploading = ref(false);
+const uploadError = ref('');
+const uploadNotice = ref('');
+const uploadUnknown = ref(false);
+let uploadController;
 const open = ref(false);
 const rows = ref([]);
 const before = ref(null);
@@ -82,9 +129,15 @@ const imageError = ref(false);
 let listController;
 let imageController;
 
+const validRow = row =>
+    typeof row?.id === 'string' &&
+    idPattern.test(row.id) &&
+    typeof row.name === 'string' &&
+    typeof row.is_public === 'boolean';
+
 const canPreview = row =>
     !row.is_public &&
-    ['image/png', 'image/jpeg'].includes(row.mime_type) &&
+    imageTypes.includes(row.mime_type) &&
     Number.isSafeInteger(row.size_bytes) &&
     row.size_bytes > 0 &&
     row.size_bytes <= maxBytes;
@@ -100,6 +153,10 @@ function releaseImage() {
 function close() {
     open.value = false;
     listController?.abort();
+    uploadController?.abort();
+    file.value = null;
+    uploading.value = uploadUnknown.value = false;
+    uploadError.value = uploadNotice.value = '';
     releaseImage();
     loading.value = listError.value = false;
     rows.value = [];
@@ -107,6 +164,7 @@ function close() {
 }
 
 function toggle() {
+    if (uploading.value) return;
     if (open.value) return close();
     open.value = true;
     return loadPage();
@@ -135,13 +193,7 @@ async function loadPage() {
                     !next ||
                     !items.length ||
                     next === cursor)) ||
-            items.some(
-                row =>
-                    typeof row?.id !== 'string' ||
-                    !idPattern.test(row.id) ||
-                    typeof row.name !== 'string' ||
-                    typeof row.is_public !== 'boolean'
-            )
+            items.some(row => !validRow(row))
         ) {
             throw new Error('Invalid media list');
         }
@@ -149,10 +201,74 @@ async function loadPage() {
         for (const row of items) unique.set(row.id, row);
         rows.value = [...unique.values()];
         before.value = next;
+        return true;
     } catch {
         if (!signal.aborted) listError.value = true;
     } finally {
         if (!signal.aborted) loading.value = false;
+    }
+}
+
+function chooseFile(event) {
+    file.value = null;
+    uploadError.value = uploadNotice.value = '';
+    const candidate = event.target.files?.[0];
+    if (!candidate) return;
+    if (!imageTypes.includes(candidate.type) || candidate.size < 1 || candidate.size > maxBytes) {
+        uploadError.value = 'Выберите PNG или JPEG размером не больше 4 МиБ.';
+        event.target.value = '';
+        return;
+    }
+    file.value = candidate;
+}
+
+function clearFile() {
+    file.value = null;
+    if (fileInput.value) fileInput.value.value = '';
+}
+
+async function refreshMediaList() {
+    listController?.abort();
+    loading.value = false;
+    before.value = null;
+    rows.value = [];
+    if (await loadPage()) {
+        uploadUnknown.value = false;
+        uploadError.value = '';
+    }
+}
+
+async function uploadImage() {
+    if (!open.value || uploading.value || uploadUnknown.value || !file.value) return;
+    const candidate = file.value;
+    const { signal } = (uploadController = new AbortController());
+    uploading.value = true;
+    uploadError.value = uploadNotice.value = '';
+    try {
+        const { status, body } = await props.request(mediaPath, 'POST', candidate, signal, null, {
+            'Content-Type': candidate.type,
+            'X-Logos-Filename': encodeURIComponent(candidate.name)
+        });
+        if (signal.aborted) return;
+        if (status === 401) return emit('session-expired');
+        if (uploadErrors[status]) {
+            uploadError.value = uploadErrors[status];
+            return;
+        }
+        if (status !== 201 || !validRow(body) || !canPreview(body)) {
+            throw new Error('Unconfirmed upload');
+        }
+        rows.value = [body, ...rows.value.filter(row => row.id !== body.id)];
+        clearFile();
+        uploadNotice.value = 'Изображение добавлено в закрытую медиатеку.';
+    } catch {
+        if (signal.aborted) return;
+        clearFile();
+        uploadUnknown.value = true;
+        uploadError.value =
+            'Сервер не подтвердил загрузку. Обновите список, прежде чем отправлять файл снова.';
+    } finally {
+        if (!signal.aborted) uploading.value = false;
     }
 }
 
@@ -203,6 +319,23 @@ onBeforeUnmount(close);
 </script>
 
 <style scoped>
+.media-upload {
+    display: grid;
+    justify-items: start;
+    gap: 0.5rem;
+    margin: 1rem 0;
+}
+.media-upload input {
+    max-width: 100%;
+    min-width: 0;
+}
+.media-upload p {
+    margin: 0;
+}
+.media-upload button[aria-disabled='true'] {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
 .media-list {
     display: flex;
     flex-wrap: wrap;
