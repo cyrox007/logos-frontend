@@ -34,6 +34,24 @@ export const removeDraftImage = (value, id) =>
 const sectionAnchor = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const articlePath = /^\/catalog\/[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+export function draftArticleOptions(items) {
+    const options = new Map();
+    if (!Array.isArray(items)) return [];
+    for (const item of items) {
+        const title = typeof item?.title === 'string' ? item.title.trim() : '';
+        const category = item?.category;
+        if (!title || typeof item.slug !== 'string' || typeof category?.slug !== 'string') continue;
+        const path = '/catalog/' + category.slug + '/' + item.slug;
+        if (path.length > 250 || !articlePath.test(path) || options.has(path)) continue;
+        options.set(path, {
+            path,
+            title,
+            category: typeof category.title === 'string' ? category.title : category.slug
+        });
+    }
+    return [...options.values()];
+}
+
 export function draftSectionOptions(value) {
     const sections = new Map();
     for (const [, id, title] of value.matchAll(/<h[2-6] id="([a-z0-9-]+)">([^<>]+)<\/h[2-6]>/g)) {

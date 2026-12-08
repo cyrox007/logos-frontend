@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    draftArticleOptions,
     draftNavigationBlock,
     draftSectionOptions,
     draftImageBlock,
@@ -77,4 +78,27 @@ test('Редактор вставляет заголовки с якорями �
         'https://other.test'
     ])
         assert.equal(draftNavigationBlock('link', 'Текст', target, heading), null);
+});
+
+test('Выбор другой статьи использует только допустимые уникальные пути каталога', () => {
+    const category = { slug: 'public-section', title: 'Публичный раздел' };
+    const publication = { title: '  Статья & примечание ', slug: 'one-article', category };
+    assert.deepEqual(
+        draftArticleOptions([
+            publication,
+            { ...publication, title: 'Дубль' },
+            { ...publication, category: null },
+            { ...publication, slug: '../draft' },
+            { ...publication, slug: 'a'.repeat(250) },
+            { ...publication, title: ' ' }
+        ]),
+        [
+            {
+                path: '/catalog/public-section/one-article',
+                title: 'Статья & примечание',
+                category: 'Публичный раздел'
+            }
+        ]
+    );
+    assert.deepEqual(draftArticleOptions(null), []);
 });

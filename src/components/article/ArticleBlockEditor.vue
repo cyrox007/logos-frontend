@@ -152,14 +152,46 @@
                 <p v-if="linkTo === 'section' && !sections.length">
                     Сначала добавьте заголовок раздела с якорем.
                 </p>
-                <label v-if="linkTo === 'article'"
-                    >Путь статьи
-                    <input
-                        v-model="target"
-                        maxlength="250"
-                        placeholder="/catalog/history/article"
-                    />
-                </label>
+                <template v-if="linkTo === 'article'">
+                    <p v-if="articleState === 'loading'" role="status">
+                        Загружаем недавние публикации…
+                    </p>
+                    <label v-else-if="articleOptions.length">
+                        Недавние опубликованные статьи
+                        <select :value="target" @change="selectArticle($event.target.value)">
+                            <option value="" disabled>Выберите статью</option>
+                            <option
+                                v-for="item in articleOptions"
+                                :key="item.path"
+                                :value="item.path"
+                            >
+                                {{ item.title }} · {{ item.category }}
+                            </option>
+                        </select>
+                    </label>
+                    <div v-else-if="articleState === 'error'" class="block-tools">
+                        <p role="status">Не удалось загрузить список публикаций.</p>
+                        <button
+                            type="button"
+                            class="button button--outline"
+                            @click="articleRetry++"
+                        >
+                            Повторить загрузку списка
+                        </button>
+                    </div>
+                    <p v-else-if="articleState === 'ready'" role="status">
+                        Нет недавних публикаций с рубрикой.
+                    </p>
+                    <label>
+                        Путь статьи
+                        <input
+                            v-model="target"
+                            maxlength="250"
+                            placeholder="/catalog/history/article"
+                        />
+                    </label>
+                    <p>Если нужной статьи нет в списке, введите её путь вручную.</p>
+                </template>
             </template>
             <template v-else>
                 <p>
@@ -198,9 +230,11 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
+import PublicContentService from '@/API/PublicContentService';
 import ArticleContent from '@/components/article/ArticleContent.vue';
 import {
+    draftArticleOptions,
     draftNavigationBlock,
     draftSectionOptions,
     editableBlockHtml,
@@ -224,6 +258,34 @@ const error = ref('');
 const target = ref('');
 const section = ref('');
 const linkTo = ref('section');
+const articleOptions = ref([]);
+const articleState = ref('');
+const articleRetry = ref(0);
+watch([mode, linkTo, articleRetry], async ([kind, destination], _previous, onCleanup) => {
+    articleOptions.value = [];
+    articleState.value = '';
+    if (kind !== 'link' || destination !== 'article') return;
+    let activeRequest = true;
+    onCleanup(() => {
+        activeRequest = false;
+    });
+    articleState.value = 'loading';
+    try {
+        const { data } = await PublicContentService.getPublications({ limit: 20 });
+        if (!activeRequest) return;
+        articleOptions.value = draftArticleOptions(data?.items);
+        articleState.value = 'ready';
+    } catch {
+        if (activeRequest) articleState.value = 'error';
+    }
+});
+function selectArticle(path) {
+    const article = articleOptions.value.find(item => item.path === path);
+    if (!article) return;
+    target.value = article.path;
+    if (!title.value.trim()) title.value = article.title.slice(0, 200);
+}
+
 const sections = computed(() => draftSectionOptions(props.modelValue));
 const existing = computed(() => findEditableBlocks(props.modelValue));
 const block = computed(() => {
