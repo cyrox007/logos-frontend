@@ -4,10 +4,12 @@ import {
     draftArticleOptions,
     draftNavigationBlock,
     draftSectionOptions,
+    draftImageAlt,
     draftImageBlock,
     draftImageCount,
     hasDraftImage,
     removeDraftImage,
+    updateDraftImageAlt,
     editableBlockHtml,
     findEditableBlocks,
     readBlockSource
@@ -52,6 +54,21 @@ test('Закрытое изображение хранит только ID и б
     assert.equal(removeDraftImage(text, uid), '<p>До</p>\n\n<p>После</p>');
     assert.equal(draftImageBlock(uid, 'ю'.repeat(301)), null);
     assert.equal(draftImageBlock('not-an-id', ''), null);
+});
+
+test('Alt редактируется на прежнем месте без замены других изображений', () => {
+    const id = '5b82b7bf-0463-4f27-9c38-31cffc8dfcc1';
+    const other = '5b82b7bf-0463-4f27-9c38-31cffc8dfcc2';
+    const image = draftImageBlock(id, 'А & Б');
+    const before =
+        '<p>До</p>\n' + image + '\n' + draftImageBlock(other, 'Другое') + '\n<p>После</p>';
+    const edited = updateDraftImageAlt(before, id, '<«Текст»> & "цитата"');
+    assert.equal(edited, before.replace(image, draftImageBlock(id, '<«Текст»> & "цитата"')));
+    assert.equal(draftImageAlt(edited, id), '<«Текст»> & "цитата"');
+    assert.equal(draftImageAlt(edited, other), 'Другое');
+    assert.equal(draftImageAlt(edited, 'absent'), null);
+    assert.equal(updateDraftImageAlt(edited, id, 'а'.repeat(301)), edited);
+    assert.equal(draftImageAlt(updateDraftImageAlt(edited, id, ''), id), '');
 });
 
 test('Редактор вставляет заголовки с якорями и внутренние ссылки', () => {

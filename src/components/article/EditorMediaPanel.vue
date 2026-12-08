@@ -88,11 +88,25 @@
                 <figcaption>{{ selected.name }}</figcaption>
             </figure>
             <div v-if="imageUrl && selected" class="media-upload">
-                <template v-if="!imageAttached">
-                    <label for="editor-media-alt">Альтернативный текст</label>
-                    <input id="editor-media-alt" v-model="alt" maxlength="300" />
-                    <p v-if="imageLimitReached">В черновике не больше 16 изображений.</p>
-                </template>
+                <label for="editor-media-alt">Альтернативный текст</label>
+                <input
+                    id="editor-media-alt"
+                    v-model="alt"
+                    maxlength="300"
+                    :disabled="editDisabled"
+                />
+                <p v-if="!imageAttached && imageLimitReached">
+                    В черновике не больше 16 изображений.
+                </p>
+                <button
+                    v-if="imageAttached"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="editDisabled || alt === attachedAlt"
+                    @click="saveImageAlt"
+                >
+                    Применить альтернативный текст
+                </button>
                 <button
                     type="button"
                     class="button button--outline"
@@ -107,18 +121,18 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 
-import { draftImageCount, hasDraftImage } from '@/domain/editor-blocks.mjs';
+import { draftImageAlt, draftImageCount } from '@/domain/editor-blocks.mjs';
 
 const props = defineProps({
     request: { type: Function, required: true },
     draftContent: { type: String, required: true },
     editDisabled: { type: Boolean, default: false }
 });
-const emit = defineEmits(['session-expired', 'insert-image', 'remove-image']);
+const emit = defineEmits(['session-expired', 'insert-image', 'remove-image', 'update-image-alt']);
 const alt = ref('');
 const mediaPath = '/api/editor/media';
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -164,9 +178,24 @@ const canPreview = row =>
     row.size_bytes > 0 &&
     row.size_bytes <= maxBytes;
 
-const imageAttached = computed(
-    () => selected.value !== null && hasDraftImage(props.draftContent, selected.value.id)
+const attachedAlt = computed(() =>
+    selected.value ? draftImageAlt(props.draftContent, selected.value.id) : null
 );
+const imageAttached = computed(() => attachedAlt.value !== null);
+watch(attachedAlt, value => {
+    if (value !== null) alt.value = value;
+});
+
+function saveImageAlt() {
+    if (
+        !selected.value ||
+        props.editDisabled ||
+        !imageAttached.value ||
+        alt.value === attachedAlt.value
+    )
+        return;
+    emit('update-image-alt', selected.value.id, alt.value);
+}
 const imageLimitReached = computed(() => draftImageCount(props.draftContent) >= 16);
 
 function toggleAttachment() {
@@ -310,7 +339,7 @@ async function showImage(row) {
     if (!open.value || !row || !canPreview(row)) return;
     releaseImage();
     selected.value = row;
-    alt.value = typeof row.alt_text === 'string' ? row.alt_text : '';
+    alt.value = attachedAlt.value ?? (typeof row.alt_text === 'string' ? row.alt_text : '');
     imageLoading.value = true;
     const { signal } = (imageController = new AbortController());
     try {

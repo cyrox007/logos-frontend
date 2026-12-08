@@ -9,7 +9,7 @@ const rowHtml = (row, tag) =>
     '<tr>' + row.map(value => '<' + tag + '>' + text(value) + '</' + tag + '>').join('') + '</tr>';
 
 const draftImageId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const draftImageMarkup = /<img data-logos-editor-image="([0-9a-f-]+)" alt="[^"]*">/g;
+const draftImageMarkup = /<img data-logos-editor-image="([0-9a-f-]+)" alt="([^"]*)">/g;
 
 export const draftImageCount = value =>
     [...value.matchAll(/<img\b[^<>]*\sdata-logos-editor-image\s*=/gi)].length;
@@ -27,6 +27,22 @@ export function draftImageBlock(id, alt) {
 
 export const hasDraftImage = (value, id) =>
     [...value.matchAll(draftImageMarkup)].some(([, uid]) => uid === id);
+
+export function draftImageAlt(value, id) {
+    const match = [...value.matchAll(draftImageMarkup)].find(([, uid]) => uid === id);
+    return match ? decodeBlockText(match[2]) : null;
+}
+
+export function updateDraftImageAlt(value, id, alt) {
+    const replacement = draftImageBlock(id, alt);
+    if (!replacement) return value;
+    let changed = false;
+    return value.replace(draftImageMarkup, (block, uid) => {
+        if (changed || uid !== id) return block;
+        changed = true;
+        return replacement;
+    });
+}
 
 export const removeDraftImage = (value, id) =>
     value.replace(draftImageMarkup, (block, uid) => (uid === id ? '' : block));

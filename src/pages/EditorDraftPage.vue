@@ -172,6 +172,7 @@
             :draft-content="content"
             :edit-disabled="!canEditImage"
             @insert-image="insertImage"
+            @update-image-alt="updateImageAlt"
             @remove-image="removeImage"
             class="draft-panel"
             @session-expired="askForKey"
@@ -444,7 +445,8 @@ import {
     draftImageBlock,
     draftImageCount,
     hasDraftImage,
-    removeDraftImage
+    removeDraftImage,
+    updateDraftImageAlt
 } from '@/domain/editor-blocks.mjs';
 
 const props = defineProps({ uid: { type: String, default: null } });
@@ -557,6 +559,10 @@ function insertImage(id, alt) {
         return;
     const block = draftImageBlock(id, alt);
     if (block) content.value += (content.value ? '\n\n' : '') + block;
+}
+
+function updateImageAlt(id, alt) {
+    if (canEditImage.value) content.value = updateDraftImageAlt(content.value, id, alt);
 }
 
 function removeImage(id) {
