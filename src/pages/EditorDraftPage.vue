@@ -256,6 +256,26 @@
                 >
                     {{ previewOpen ? 'Скрыть предпросмотр' : 'Предпросмотр статьи' }}
                 </button>
+                <div
+                    v-if="publicationImageCount && publishedVersion === null"
+                    class="publication-images"
+                >
+                    <p id="publication-images-note" class="muted">
+                        Изображений в сохранённой версии: {{ publicationImageCount }}. Читателям
+                        будут доступны только их копии в этой статье. Оригиналы останутся в закрытой
+                        медиатеке.
+                    </p>
+                    <label>
+                        <input
+                            type="checkbox"
+                            :checked="imagesApproved"
+                            :disabled="!canUseSavedVersion"
+                            aria-describedby="publication-images-note"
+                            @change="approvePublicationImages"
+                        />
+                        Опубликовать копии изображений
+                    </label>
+                </div>
                 <button
                     v-if="publishedVersion === null"
                     class="button button--outline"
@@ -265,9 +285,6 @@
                 >
                     {{ publishing ? 'Публикуем…' : 'Опубликовать' }}
                 </button>
-                <p v-if="hasPrivateImages && publishedVersion === null" class="muted">
-                    Для публикации уберите закрытые изображения из черновика.
-                </p>
                 <button
                     v-if="(publicationUnknown || restoreUnknown) && authorized"
                     class="button button--outline"
@@ -547,8 +564,28 @@ const canEditImage = computed(
         !publicationUnknown.value &&
         !restoreUnknown.value
 );
-const hasPrivateImages = computed(() => draftImageCount(content.value) > 0);
-const canPublish = computed(() => canUseSavedVersion.value && !hasPrivateImages.value);
+const publicationImageCount = computed(() => draftImageCount(draft.value?.content ?? ''));
+const approvedImageVersion = ref(null);
+const imagesApproved = computed(
+    () => approvedImageVersion.value !== null && approvedImageVersion.value === draft.value?.version
+);
+const canPublish = computed(
+    () => canUseSavedVersion.value && (!publicationImageCount.value || imagesApproved.value)
+);
+watch(
+    [draft, canUseSavedVersion],
+    () => {
+        approvedImageVersion.value = null;
+    },
+    { flush: 'sync' }
+);
+
+function approvePublicationImages(event) {
+    approvedImageVersion.value =
+        event.target.checked && canUseSavedVersion.value && publicationImageCount.value
+            ? draft.value.version
+            : null;
+}
 
 function insertImage(id, alt) {
     if (
@@ -930,18 +967,20 @@ watch([title, content, canAutosave], (_values, _previous, onCleanup) => {
 function publish() {
     if (!canPublish.value) return;
     const version = draft.value.version;
-    if (
-        !window.confirm(
-            'Опубликовать сохранённую версию ' + version + '? Материал станет публичным.'
-        )
-    )
-        return;
+    const includeImages = publicationImageCount.value > 0;
+    const message = 'Опубликовать сохранённую версию ' + version + '? Материал станет публичным.';
+    const accepted = window.confirm(
+        includeImages ? message + ' Копии изображений будут видны в статье.' : message
+    );
+    approvedImageVersion.value = null;
+    if (!accepted) return;
     return execute(async () => {
         publishing.value = true;
         publicationUnknown.value = true;
         try {
             const result = await request(draftPath + '/publish', 'POST', {
-                expected_version: version
+                expected_version: version,
+                ...(includeImages ? { include_images: true } : {})
             });
             if (result.status === 401) {
                 publicationUnknown.value = false;
@@ -1378,6 +1417,16 @@ onBeforeUnmount(() => {
     font: inherit;
     color: inherit;
     background: var(--color-surface-muted);
+}
+.publication-images label {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+}
+.publication-images input[type='checkbox'] {
+    width: auto;
+    flex: none;
+    margin: 0;
 }
 .draft-panel textarea {
     min-height: 240px;
