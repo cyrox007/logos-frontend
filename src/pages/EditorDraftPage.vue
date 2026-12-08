@@ -193,6 +193,7 @@
                 <label for="editor-body">Текст</label>
                 <textarea
                     id="editor-body"
+                    ref="editorBody"
                     v-model="content"
                     rows="14"
                     :readonly="
@@ -216,6 +217,7 @@
                     <ArticleBlockEditor
                         v-model="content"
                         @editing-change="articleBlockEditing = $event"
+                        @navigation-insert="editorBody?.focus({ preventScroll: true })"
                         v-if="!flowEditing"
                         :disabled="
                             busy ||
@@ -483,6 +485,7 @@ const articleBlockEditing = ref(false);
 const draft = ref(null);
 const serverDraft = ref(null);
 const conflict = ref(null);
+const editorBody = ref(null);
 const busy = ref(false);
 const saving = ref(false);
 const restoring = ref(false);

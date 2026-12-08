@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    draftNavigationBlock,
+    draftSectionOptions,
     draftImageBlock,
     draftImageCount,
     hasDraftImage,
@@ -49,4 +51,30 @@ test('Закрытое изображение хранит только ID и б
     assert.equal(removeDraftImage(text, uid), '<p>До</p>\n\n<p>После</p>');
     assert.equal(draftImageBlock(uid, 'ю'.repeat(301)), null);
     assert.equal(draftImageBlock('not-an-id', ''), null);
+});
+
+test('Редактор вставляет заголовки с якорями и внутренние ссылки', () => {
+    const heading = draftNavigationBlock('heading', 'Глава <1> & итог', 'chapter-1', '');
+    assert.equal(heading, '<h2 id="chapter-1">Глава &lt;1&gt; &amp; итог</h2>');
+    assert.deepEqual(draftSectionOptions(heading + heading), [
+        { id: 'chapter-1', title: 'Глава <1> & итог' }
+    ]);
+    assert.equal(
+        draftNavigationBlock('link', 'К главе', '#chapter-1', heading),
+        '<p><a href="#chapter-1">К главе</a></p>'
+    );
+    assert.equal(
+        draftNavigationBlock('link', 'Вторая & статья', '/catalog/history/second', heading),
+        '<p><a href="/catalog/history/second">Вторая &amp; статья</a></p>'
+    );
+    assert.equal(draftNavigationBlock('heading', 'Повтор', 'chapter-1', heading), null);
+    assert.equal(draftNavigationBlock('heading', 'Неверный якорь', 'Глава 1', heading), null);
+    for (const target of [
+        '#absent',
+        '/catalog/history/second#chapter',
+        '/catalog/history/second?q=1',
+        '/editor',
+        'https://other.test'
+    ])
+        assert.equal(draftNavigationBlock('link', 'Текст', target, heading), null);
 });

@@ -31,6 +31,45 @@ export const hasDraftImage = (value, id) =>
 export const removeDraftImage = (value, id) =>
     value.replace(draftImageMarkup, (block, uid) => (uid === id ? '' : block));
 
+const sectionAnchor = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const articlePath = /^\/catalog\/[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export function draftSectionOptions(value) {
+    const sections = new Map();
+    for (const [, id, title] of value.matchAll(/<h[2-6] id="([a-z0-9-]+)">([^<>]+)<\/h[2-6]>/g)) {
+        if (!sections.has(id) && id.length <= 64 && sectionAnchor.test(id))
+            sections.set(id, decodeBlockText(title));
+    }
+    return [...sections].map(([id, title]) => ({ id, title }));
+}
+
+export function draftNavigationBlock(kind, title, target, content) {
+    if (kind !== 'heading' && kind !== 'link') return null;
+    title = title.trim();
+    target = target.trim();
+    if (!title || title.length > 200) return null;
+    const sections = draftSectionOptions(content);
+    if (kind === 'heading') {
+        if (
+            target.length > 64 ||
+            !sectionAnchor.test(target) ||
+            sections.some(({ id }) => id === target)
+        )
+            return null;
+        return '<h2 id="' + target + '">' + text(title) + '</h2>';
+    }
+    if (kind === 'link') {
+        if (
+            !(target.startsWith('#')
+                ? sections.some(({ id }) => '#' + id === target)
+                : target.length <= 250 && articlePath.test(target))
+        )
+            return null;
+        return '<p><a href="' + target + '">' + text(title) + '</a></p>';
+    }
+    return null;
+}
+
 export function editableBlockHtml(block) {
     if (block.kind === 'table') {
         return (
