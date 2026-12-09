@@ -201,3 +201,25 @@ test('Некорректная нумерация не становится сх
         assert.equal(flowGraphTargets(raw, 4), null, String(raw));
     }
 });
+
+test('Подписи сохранённых шагов можно править, не меняя переходы', () => {
+    const source =
+        '<ol data-logos-block="flow-graph" data-logos-edges="1:2,1:3,2:4,3:4">\n' +
+        ['Начало', 'А &amp; Б', 'Второй путь', 'Финиш']
+            .map(title => '<li><strong>' + title + '</strong></li>')
+            .join('\n') +
+        '\n</ol>';
+    const prefix = editableBlockHtml({ kind: 'callout', title: 'Вводная', value: 'Сохраняется' });
+    const suffix = '<p>Остальной текст</p>';
+    const content = prefix + '\n' + source + '\n' + suffix;
+    const [callout, graph] = findEditableBlocks(content);
+    assert.equal(callout.kind, 'callout');
+    assert.equal(graph.start, prefix.length + 1);
+    assert.equal(graph.nodes[1].title, 'А & Б');
+    assert.equal(editableBlockHtml(graph), source);
+    graph.nodes[1].title = 'Новая & подпись';
+    const html = editableBlockHtml(graph);
+    assert.equal(html, source.replace('А &amp; Б', 'Новая &amp; подпись'));
+    assert.equal(content.slice(graph.start + graph.source.length), '\n' + suffix);
+    assert.deepEqual(findEditableBlocks(source.replace('2:4,3:4', '2:2')), []);
+});

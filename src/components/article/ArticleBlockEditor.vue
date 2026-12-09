@@ -46,12 +46,19 @@
             <button
                 v-for="(block, index) in existing"
                 :key="block.start"
+                :data-editable-block="block.start"
                 type="button"
                 class="button button--outline"
                 :disabled="disabled"
                 @click="open(block.kind, block)"
             >
-                {{ block.kind === 'table' ? 'Изменить таблицу' : 'Изменить выноску' }}
+                {{
+                    block.kind === 'table'
+                        ? 'Изменить таблицу'
+                        : block.kind === 'flowGraph'
+                        ? 'Изменить подписи схемы'
+                        : 'Изменить выноску'
+                }}
                 {{ index + 1 }}
             </button>
         </div>
@@ -66,6 +73,8 @@
                         ? 'Заголовок раздела'
                         : mode === 'link'
                         ? 'Внутренняя ссылка'
+                        : mode === 'flowGraph'
+                        ? 'Подписи шагов схемы'
                         : 'Вставка разметки'
                 }}
             </legend>
@@ -119,6 +128,13 @@
                 <label>Заголовок выноски <input v-model="title" maxlength="100" /></label>
                 <label
                     >Текст выноски <textarea v-model="detail" maxlength="600" rows="3"></textarea>
+                </label>
+            </template>
+            <template v-else-if="mode === 'flowGraph'">
+                <p>Меняются только подписи. Нумерация шагов и переходы останутся прежними.</p>
+                <label v-for="(node, index) in graphNodes" :key="node.id">
+                    {{ 'Подпись шага ' + (index + 1) }}
+                    <input v-model="node.title" maxlength="200" required />
                 </label>
             </template>
             <template v-else-if="mode === 'heading'">
@@ -250,6 +266,7 @@ const emit = defineEmits(['update:modelValue', 'editing-change', 'navigation-ins
 const root = ref(null);
 const mode = ref('');
 const rows = ref([]);
+const graphNodes = ref([]);
 const title = ref('');
 const detail = ref('');
 const sourceText = ref('');
@@ -297,6 +314,14 @@ const block = computed(() => {
         return title.value.trim() && detail.value.trim()
             ? { kind: 'callout', title: title.value, value: detail.value }
             : null;
+    if (mode.value === 'flowGraph')
+        return graphNodes.value.every(({ title }) => title.trim() && title.length <= 200)
+            ? {
+                  kind: 'flowGraph',
+                  nodes: graphNodes.value.map(node => ({ ...node, title: node.title.trim() })),
+                  edges: active.value.edges
+              }
+            : null;
     return mode.value === 'markdown'
         ? readBlockSource(sourceText.value, { allowBranching: true })
         : null;
@@ -316,6 +341,7 @@ const markup = computed(() =>
 function open(kind, prior = null) {
     mode.value = kind;
     active.value = prior;
+    graphNodes.value = prior?.nodes?.map(node => ({ ...node })) || [];
     rows.value = prior?.rows?.map(row => [...row]) || [
         ['', ''],
         ['', '']
@@ -334,6 +360,10 @@ function close(restoreFocus = true) {
     mode.value = '';
     error.value = '';
     emit('editing-change', false);
+    if (restoreFocus && kind === 'flowGraph') {
+        const start = active.value.start;
+        nextTick(() => root.value?.querySelector('[data-editable-block="' + start + '"]')?.focus());
+    }
     if (restoreFocus && (kind === 'heading' || kind === 'link'))
         nextTick(() => root.value?.querySelector('[data-navigation-tool="' + kind + '"]')?.focus());
 }
@@ -354,9 +384,9 @@ function apply() {
     } else {
         emit('update:modelValue', current + (current ? '\n\n' : '') + html);
     }
-    const navigation = mode.value === 'heading' || mode.value === 'link';
-    close(!navigation);
-    if (navigation) emit('navigation-insert');
+    const returnToBody = ['heading', 'link', 'flowGraph'].includes(mode.value);
+    close(!returnToBody);
+    if (returnToBody) emit('navigation-insert');
 }
 </script>
 

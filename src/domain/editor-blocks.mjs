@@ -254,7 +254,22 @@ export function findEditableBlocks(value) {
         if (block.kind === 'table' && !validTable(block.rows)) continue;
         result.push({ ...block, source, start: match.index });
     }
-    return result;
+    for (const match of value.matchAll(
+        /<ol data-logos-block="flow-graph" data-logos-edges="([0-9:,]{1,143})">\n((?:<li><strong>[^<>]+<\/strong><\/li>\n){2,12})<\/ol>/g
+    )) {
+        const [source, rawEdges, rawNodes] = match;
+        const nodes = cells(rawNodes, 'strong').map((title, index) => ({
+            id: index + 1,
+            title
+        }));
+        const targets = flowGraphTargets(rawEdges, nodes.length);
+        if (!targets || !nodes.every(({ title }) => title.trim() && title.length <= 200)) continue;
+        const edges = targets.flatMap((destinations, index) =>
+            destinations.map(to => ({ from: index + 1, to }))
+        );
+        result.push({ kind: 'flowGraph', nodes, edges, source, start: match.index });
+    }
+    return result.sort((left, right) => left.start - right.start);
 }
 
 function validTable(rows) {
