@@ -357,7 +357,23 @@
             />
             <article v-else-if="preview" class="article-sheet" aria-labelledby="preview-title">
                 <h3 id="preview-title">{{ preview.title }}</h3>
-                <ArticleContent :html="preview.html" />
+                <details v-if="previewSections.length" class="preview-outline">
+                    <summary>Оглавление предпросмотра</summary>
+                    <nav aria-label="Разделы предпросмотра">
+                        <ul>
+                            <li v-for="section in previewSections" :key="section.id">
+                                <button
+                                    type="button"
+                                    :class="{ 'preview-outline__subsection': section.level === 3 }"
+                                    @click="previewContent?.goToSection(section.id)"
+                                >
+                                    {{ section.title }}
+                                </button>
+                            </li>
+                        </ul>
+                    </nav>
+                </details>
+                <ArticleContent ref="previewContent" :html="preview.html" />
             </article>
         </section>
 
@@ -1043,6 +1059,20 @@ const previewOpen = ref(false);
 const previewToggle = ref(null);
 const previewHeading = ref(null);
 const preview = ref(null);
+const previewContent = ref(null);
+const previewSections = ref([]);
+watch(
+    [previewContent, () => preview.value?.html],
+    () => {
+        const seen = new Set();
+        previewSections.value = (previewContent.value?.buildToc() || []).filter(section => {
+            if (seen.has(section.id)) return false;
+            seen.add(section.id);
+            return true;
+        });
+    },
+    { flush: 'post' }
+);
 const previewLoading = ref(false);
 const previewStale = ref(false);
 const previewError = ref(false);
@@ -1365,6 +1395,34 @@ onBeforeUnmount(() => {
 .draft-preview,
 .draft-history {
     margin-top: 18px;
+}
+.preview-outline {
+    margin-bottom: 18px;
+}
+.preview-outline summary {
+    cursor: pointer;
+    font-weight: 700;
+}
+.preview-outline ul {
+    max-height: 16rem;
+    overflow: auto;
+    padding: 4px;
+    margin: 8px 0 0;
+    list-style: none;
+}
+.preview-outline button {
+    min-height: 44px;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--color-accent-dark);
+    cursor: pointer;
+    font: inherit;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+.preview-outline .preview-outline__subsection {
+    padding-inline-start: 24px;
 }
 .draft-blocks > * + * {
     margin-top: 12px;
