@@ -405,19 +405,25 @@
                     v-if="historyError"
                     type="error"
                     title="Не удалось загрузить версии"
-                    action-label="Повторить загрузку"
+                    :action-label="historyBefore === null ? 'Повторить загрузку' : ''"
                     @action="loadHistory"
                 />
                 <AsyncState
                     v-if="historyLoaded && !historyRows.length"
                     title="Сохранённых версий пока нет"
                 />
-                <ul v-if="historyRows.length" class="history-list" aria-label="Сохранённые версии">
+                <ul
+                    v-if="historyRows.length"
+                    ref="historyList"
+                    class="history-list"
+                    aria-label="Сохранённые версии"
+                >
                     <li v-for="row in historyRows" :key="row.version">
                         <button
                             class="button button--outline"
                             type="button"
                             :aria-pressed="selectedVersion === row.version"
+                            :data-history-version="row.version"
                             @click="loadRevision(row.version)"
                         >
                             Версия {{ row.version }} · {{ row.title }}
@@ -426,12 +432,14 @@
                     </li>
                 </ul>
                 <button
-                    v-if="historyBefore !== null && !historyLoading && !historyError"
+                    v-if="historyBefore !== null"
+                    ref="historyMore"
+                    :aria-disabled="historyLoading"
                     class="button button--outline"
                     type="button"
                     @click="loadHistory"
                 >
-                    Показать более ранние
+                    {{ historyError ? 'Повторить загрузку' : 'Показать более ранние' }}
                 </button>
                 <LoadingSkeleton
                     v-if="revisionLoading"
@@ -1159,6 +1167,8 @@ watch([canUseSavedVersion, () => draft.value?.version], closePreview, { flush: '
 
 const historyOpen = ref(false);
 const historyToggle = ref(null);
+const historyMore = ref(null);
+const historyList = ref(null);
 const historyRows = ref([]);
 const historyBefore = ref(null);
 const historyLoaded = ref(false);
@@ -1277,9 +1287,24 @@ async function loadHistory() {
                 (body.items.length !== 20 || body.next_before !== body.items[19].version))
         )
             throw new Error('Некорректный список версий.');
+        const trigger = historyMore.value;
+        const continueWithKeyboard = before !== null && trigger === document.activeElement;
         historyRows.value = [...historyRows.value, ...body.items];
         historyBefore.value = body.next_before;
         historyLoaded.value = true;
+        if (continueWithKeyboard) {
+            await nextTick();
+            if (
+                !signal.aborted &&
+                (document.activeElement === trigger || document.activeElement === document.body)
+            ) {
+                const version = body.items[0]?.version;
+                const firstNew = historyList.value?.querySelector(
+                    '[data-history-version="' + version + '"]'
+                );
+                (firstNew || historyToggle.value)?.focus();
+            }
+        }
     } catch {
         if (!signal.aborted) historyError.value = true;
     } finally {
