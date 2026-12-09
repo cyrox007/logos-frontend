@@ -11,8 +11,14 @@ const rowHtml = (row, tag) =>
 const draftImageId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const draftImageMarkup = /<img data-logos-editor-image="([0-9a-f-]+)" alt="([^"]*)">/g;
 
+// Keep this editor limit in sync with the draft save contract (logos-backend #1).
+export const DRAFT_IMAGE_PLACEMENT_LIMIT = 48;
+
 export const draftImageCount = value =>
     [...value.matchAll(/<img\b[^<>]*\sdata-logos-editor-image\s*=/gi)].length;
+
+export const draftImageLimitReached = value =>
+    draftImageCount(value) >= DRAFT_IMAGE_PLACEMENT_LIMIT;
 
 export function draftImageBlock(id, alt) {
     if (

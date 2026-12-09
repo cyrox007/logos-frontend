@@ -96,7 +96,7 @@
                     :disabled="editDisabled"
                 />
                 <p v-if="!imageAttached && imageLimitReached">
-                    В черновике не больше 16 изображений.
+                    В черновике не больше {{ DRAFT_IMAGE_PLACEMENT_LIMIT }} вставок изображений.
                 </p>
                 <button
                     v-if="imageAttached"
@@ -125,7 +125,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 
-import { draftImageAlt, draftImageCount } from '@/domain/editor-blocks.mjs';
+import {
+    DRAFT_IMAGE_PLACEMENT_LIMIT,
+    draftImageAlt,
+    draftImageLimitReached
+} from '@/domain/editor-blocks.mjs';
 
 const props = defineProps({
     request: { type: Function, required: true },
@@ -196,7 +200,7 @@ function saveImageAlt() {
         return;
     emit('update-image-alt', selected.value.id, alt.value);
 }
-const imageLimitReached = computed(() => draftImageCount(props.draftContent) >= 16);
+const imageLimitReached = computed(() => draftImageLimitReached(props.draftContent));
 
 function toggleAttachment() {
     if (!selected.value || props.editDisabled || (!imageAttached.value && imageLimitReached.value))

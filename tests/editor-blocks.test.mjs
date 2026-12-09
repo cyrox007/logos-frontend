@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    DRAFT_IMAGE_PLACEMENT_LIMIT,
     draftArticleOptions,
     draftNavigationBlock,
     draftSectionOptions,
     draftImageAlt,
     draftImageBlock,
     draftImageCount,
+    draftImageLimitReached,
     hasDraftImage,
     removeDraftImage,
     updateDraftImageAlt,
@@ -54,6 +56,15 @@ test('Закрытое изображение хранит только ID и б
     assert.equal(removeDraftImage(text, uid), '<p>До</p>\n\n<p>После</p>');
     assert.equal(draftImageBlock(uid, 'ю'.repeat(301)), null);
     assert.equal(draftImageBlock('not-an-id', ''), null);
+});
+
+test('Лимит черновика учитывает каждую вставку, включая повтор одного изображения', () => {
+    const image = draftImageBlock('5b82b7bf-0463-4f27-9c38-31cffc8dfcc1', 'Иллюстрация');
+    assert.equal(DRAFT_IMAGE_PLACEMENT_LIMIT, 48);
+    assert.equal(draftImageLimitReached(image.repeat(40)), false);
+    assert.equal(draftImageLimitReached(image.repeat(47)), false);
+    assert.equal(draftImageLimitReached(image.repeat(48)), true);
+    assert.equal(draftImageLimitReached(image.repeat(49)), true);
 });
 
 test('Alt редактируется на прежнем месте без замены других изображений', () => {

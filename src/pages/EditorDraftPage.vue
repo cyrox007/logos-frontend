@@ -461,6 +461,7 @@ import PublicContentService from '@/API/PublicContentService';
 import {
     draftImageBlock,
     draftImageCount,
+    draftImageLimitReached,
     hasDraftImage,
     removeDraftImage,
     updateDraftImageAlt
@@ -590,7 +591,7 @@ function approvePublicationImages(event) {
 function insertImage(id, alt) {
     if (
         !canEditImage.value ||
-        draftImageCount(content.value) >= 16 ||
+        draftImageLimitReached(content.value) ||
         hasDraftImage(content.value, id)
     )
         return;
