@@ -136,17 +136,33 @@ export function draftSectionOptions(value) {
     return [...sections].map(([id, title]) => ({ id, title }));
 }
 
+// These are the same target elements accepted by the reading API.
+const anchorTag = /<!--[\s\S]*?-->|<(?:h[2-6]|p|li)(?=[\s/>])((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+const htmlAttribute = /([^\s=/<>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+
+export function hasDraftNavigationAnchor(value, target) {
+    for (const [, attributes] of value.matchAll(anchorTag)) {
+        if (!attributes) continue;
+        const ids = [...attributes.matchAll(htmlAttribute)].filter(
+            ([, name]) => name.toLowerCase() === 'id'
+        );
+        if (ids.length !== 1) continue;
+        const [, , doubleQuoted, singleQuoted, unquoted] = ids[0];
+        if (decodeBlockText(doubleQuoted ?? singleQuoted ?? unquoted ?? '') === target) return true;
+    }
+    return false;
+}
+
 export function draftNavigationBlock(kind, title, target, content) {
     if (kind !== 'heading' && kind !== 'link') return null;
     title = title.trim();
     target = target.trim();
     if (!title || title.length > 200) return null;
-    const sections = draftSectionOptions(content);
     if (kind === 'heading') {
         if (
             target.length > 64 ||
             !sectionAnchor.test(target) ||
-            sections.some(({ id }) => id === target)
+            hasDraftNavigationAnchor(content, target)
         )
             return null;
         return '<h2 id="' + target + '">' + text(title) + '</h2>';
@@ -154,7 +170,7 @@ export function draftNavigationBlock(kind, title, target, content) {
     if (kind === 'link') {
         if (
             !(target.startsWith('#')
-                ? sections.some(({ id }) => '#' + id === target)
+                ? draftSectionOptions(content).some(({ id }) => '#' + id === target)
                 : target.length <= 250 && articlePath.test(target))
         )
             return null;

@@ -142,6 +142,7 @@
                 <label
                     >Якорь раздела <input v-model="target" maxlength="64" placeholder="chapter-1"
                 /></label>
+                <p v-if="duplicateAnchor" role="status">Такой якорь уже используется в статье.</p>
                 <p>
                     Якорь должен быть уникальным. Начните со строчной латинской буквы; дальше можно
                     использовать буквы, цифры и дефисы.
@@ -255,6 +256,7 @@ import {
     draftSectionOptions,
     editableBlockHtml,
     findEditableBlocks,
+    hasDraftNavigationAnchor,
     readBlockSource
 } from '@/domain/editor-blocks.mjs';
 
@@ -304,6 +306,12 @@ function selectArticle(path) {
 }
 
 const sections = computed(() => draftSectionOptions(props.modelValue));
+const duplicateAnchor = computed(
+    () =>
+        mode.value === 'heading' &&
+        target.value.trim() &&
+        hasDraftNavigationAnchor(props.modelValue, target.value.trim())
+);
 const existing = computed(() => findEditableBlocks(props.modelValue));
 const block = computed(() => {
     if (mode.value === 'table')
@@ -327,7 +335,9 @@ const block = computed(() => {
         : null;
 });
 const markup = computed(() =>
-    block.value
+    duplicateAnchor.value
+        ? null
+        : block.value
         ? editableBlockHtml(block.value)
         : draftNavigationBlock(
               mode.value,

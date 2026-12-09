@@ -223,3 +223,21 @@ test('Подписи сохранённых шагов можно править
     assert.equal(content.slice(graph.start + graph.source.length), '\n' + suffix);
     assert.deepEqual(findEditableBlocks(source.replace('2:4,3:4', '2:2')), []);
 });
+
+test('Редактор не перезаписывает якоря абзаца и сноски заголовком', () => {
+    const body = [
+        '<P lang="ru" ID=call-first>Текст</P>',
+        "<ol><li data-extra='a > b' id='note-first'>Источник</li></ol>",
+        '<h2 class="chapter" id="existing">Раздел</h2>',
+        '<!-- <p id="comment-only"> -->',
+        '<p title="не якорь: id=attribute-only">Абзац</p>'
+    ].join('');
+    for (const id of ['call-first', 'note-first', 'existing'])
+        assert.equal(draftNavigationBlock('heading', 'Новый', id, body), null);
+    for (const id of ['fresh', 'comment-only', 'attribute-only'])
+        assert.equal(
+            draftNavigationBlock('heading', 'Новый', id, body),
+            '<h2 id="' + id + '">Новый</h2>'
+        );
+    assert.equal(draftNavigationBlock('link', 'К сноске', '#note-first', body), null);
+});
