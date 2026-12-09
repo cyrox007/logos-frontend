@@ -95,6 +95,21 @@
                     maxlength="300"
                     :disabled="editDisabled"
                 />
+                <label for="editor-media-caption">Подпись под иллюстрацией (необязательно)</label>
+                <input
+                    id="editor-media-caption"
+                    v-model="caption"
+                    :maxlength="DRAFT_IMAGE_CAPTION_LIMIT"
+                    :disabled="editDisabled || captionUnavailable"
+                    aria-describedby="editor-media-caption-hint"
+                />
+                <p id="editor-media-caption-hint">
+                    {{
+                        captionUnavailable
+                            ? 'Уточните место вставки в исходном тексте: это изображение повторяется или входит в составной блок.'
+                            : 'Подпись видна читателю. Альтернативный текст описывает само изображение.'
+                    }}
+                </p>
                 <p v-if="!imageAttached && imageLimitReached">
                     В черновике не больше {{ DRAFT_IMAGE_PLACEMENT_LIMIT }} вставок изображений.
                 </p>
@@ -102,15 +117,26 @@
                     v-if="imageAttached"
                     type="button"
                     class="button button--outline"
-                    :disabled="editDisabled || alt === attachedAlt"
+                    :disabled="editDisabled || attachedAlt === null || alt === attachedAlt"
                     @click="saveImageAlt"
                 >
                     Применить альтернативный текст
                 </button>
                 <button
+                    v-if="imageAttached"
                     type="button"
                     class="button button--outline"
-                    :aria-disabled="editDisabled || (!imageAttached && imageLimitReached)"
+                    :disabled="
+                        editDisabled || captionUnavailable || caption.trim() === attachedCaption
+                    "
+                    @click="saveImageCaption"
+                >
+                    Применить подпись
+                </button>
+                <button
+                    type="button"
+                    class="button button--outline"
+                    :aria-disabled="attachmentDisabled"
                     @click="toggleAttachment"
                 >
                     {{ imageAttached ? 'Убрать из черновика' : 'Вставить в конец черновика' }}
@@ -126,8 +152,11 @@ import AsyncState from '@/components/ui/AsyncState.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 
 import {
+    DRAFT_IMAGE_CAPTION_LIMIT,
     DRAFT_IMAGE_PLACEMENT_LIMIT,
     draftImageAlt,
+    draftImageCaption,
+    hasDraftImage,
     draftImageLimitReached
 } from '@/domain/editor-blocks.mjs';
 
@@ -136,8 +165,15 @@ const props = defineProps({
     draftContent: { type: String, required: true },
     editDisabled: { type: Boolean, default: false }
 });
-const emit = defineEmits(['session-expired', 'insert-image', 'remove-image', 'update-image-alt']);
+const emit = defineEmits([
+    'session-expired',
+    'insert-image',
+    'remove-image',
+    'update-image-alt',
+    'update-image-caption'
+]);
 const alt = ref('');
+const caption = ref('');
 const mediaPath = '/api/editor/media';
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const maxBytes = 4 * 1024 * 1024;
@@ -185,7 +221,16 @@ const canPreview = row =>
 const attachedAlt = computed(() =>
     selected.value ? draftImageAlt(props.draftContent, selected.value.id) : null
 );
-const imageAttached = computed(() => attachedAlt.value !== null);
+const imageAttached = computed(() =>
+    selected.value ? hasDraftImage(props.draftContent, selected.value.id) : false
+);
+const attachedCaption = computed(() =>
+    selected.value ? draftImageCaption(props.draftContent, selected.value.id) : null
+);
+const captionUnavailable = computed(() => imageAttached.value && attachedCaption.value === null);
+watch(attachedCaption, value => {
+    caption.value = value ?? '';
+});
 watch(attachedAlt, value => {
     if (value !== null) alt.value = value;
 });
@@ -194,19 +239,34 @@ function saveImageAlt() {
     if (
         !selected.value ||
         props.editDisabled ||
-        !imageAttached.value ||
+        attachedAlt.value === null ||
         alt.value === attachedAlt.value
     )
         return;
     emit('update-image-alt', selected.value.id, alt.value);
 }
+function saveImageCaption() {
+    if (
+        !selected.value ||
+        props.editDisabled ||
+        captionUnavailable.value ||
+        !imageAttached.value ||
+        caption.value.trim() === attachedCaption.value
+    )
+        return;
+    emit('update-image-caption', selected.value.id, caption.value);
+}
 const imageLimitReached = computed(() => draftImageLimitReached(props.draftContent));
+const attachmentDisabled = computed(
+    () =>
+        props.editDisabled ||
+        (imageAttached.value ? attachedAlt.value === null : imageLimitReached.value)
+);
 
 function toggleAttachment() {
-    if (!selected.value || props.editDisabled || (!imageAttached.value && imageLimitReached.value))
-        return;
+    if (!selected.value || attachmentDisabled.value) return;
     if (imageAttached.value) emit('remove-image', selected.value.id);
-    else emit('insert-image', selected.value.id, alt.value);
+    else emit('insert-image', selected.value.id, alt.value, caption.value);
 }
 
 function releaseImage() {
@@ -344,6 +404,7 @@ async function showImage(row) {
     releaseImage();
     selected.value = row;
     alt.value = attachedAlt.value ?? (typeof row.alt_text === 'string' ? row.alt_text : '');
+    caption.value = attachedCaption.value ?? '';
     imageLoading.value = true;
     const { signal } = (imageController = new AbortController());
     try {

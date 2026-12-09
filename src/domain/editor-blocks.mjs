@@ -13,6 +13,12 @@ const draftImageMarkup = /<img data-logos-editor-image="([0-9a-f-]+)" alt="([^"]
 
 // Keep this editor limit in sync with the draft save contract (logos-backend #1).
 export const DRAFT_IMAGE_PLACEMENT_LIMIT = 48;
+export const DRAFT_IMAGE_CAPTION_LIMIT = 500;
+
+const plainCaption = /^<figcaption>([^<>]{0,3000})<\/figcaption><\/figure>/;
+const imageReference = /<img\b[^<>]*?\sdata-logos-editor-image\s*=\s*["']([0-9a-f-]+)["'][^<>]*>/gi;
+const imageReferenceCount = (value, id) =>
+    [...value.matchAll(imageReference)].filter(([, uid]) => uid.toLowerCase() === id).length;
 
 export const draftImageCount = value =>
     [...value.matchAll(/<img\b[^<>]*\sdata-logos-editor-image\s*=/gi)].length;
@@ -20,19 +26,57 @@ export const draftImageCount = value =>
 export const draftImageLimitReached = value =>
     draftImageCount(value) >= DRAFT_IMAGE_PLACEMENT_LIMIT;
 
-export function draftImageBlock(id, alt) {
+export function draftImageBlock(id, alt, caption = '') {
     if (
         !draftImageId.test(id) ||
         typeof alt !== 'string' ||
         alt.includes('\0') ||
-        [...alt].length > 300
+        [...alt].length > 300 ||
+        typeof caption !== 'string' ||
+        /[\0\r\n]/.test(caption) ||
+        [...caption].length > DRAFT_IMAGE_CAPTION_LIMIT
     )
         return null;
-    return `<img data-logos-editor-image="${id}" alt="${escapeBlockText(alt)}">`;
+    const image = `<img data-logos-editor-image="${id}" alt="${escapeBlockText(alt)}">`;
+    const label = caption.trim();
+    return label
+        ? `<figure>${image}<figcaption>${escapeBlockText(label)}</figcaption></figure>`
+        : image;
 }
 
-export const hasDraftImage = (value, id) =>
-    [...value.matchAll(draftImageMarkup)].some(([, uid]) => uid === id);
+export const hasDraftImage = (value, id) => imageReferenceCount(value, id) > 0;
+
+function captionPlacement(value, id) {
+    if (imageReferenceCount(value, id) !== 1) return null;
+    const image = [...value.matchAll(draftImageMarkup)].find(([, uid]) => uid === id);
+    if (!image) return null;
+    const start = image.index;
+    const end = start + image[0].length;
+    const prefix = value.slice(0, start);
+    const open = prefix.toLowerCase().lastIndexOf('<figure');
+    if (open < 0 || prefix.toLowerCase().lastIndexOf('</figure') > open) {
+        return { start, end, caption: '', alt: decodeBlockText(image[2]) };
+    }
+    const suffix = value.slice(end).match(plainCaption);
+    if (prefix.slice(open) !== '<figure>' || !suffix) return null;
+    return {
+        start: open,
+        end: end + suffix[0].length,
+        caption: decodeBlockText(suffix[1]),
+        alt: decodeBlockText(image[2])
+    };
+}
+
+export const draftImageCaption = (value, id) => captionPlacement(value, id)?.caption ?? null;
+
+export function updateDraftImageCaption(value, id, caption) {
+    const placement = captionPlacement(value, id);
+    if (!placement || caption === placement.caption) return value;
+    const replacement = draftImageBlock(id, placement.alt, caption);
+    return replacement
+        ? value.slice(0, placement.start) + replacement + value.slice(placement.end)
+        : value;
+}
 
 export function draftImageAlt(value, id) {
     const match = [...value.matchAll(draftImageMarkup)].find(([, uid]) => uid === id);
@@ -50,8 +94,17 @@ export function updateDraftImageAlt(value, id, alt) {
     });
 }
 
-export const removeDraftImage = (value, id) =>
-    value.replace(draftImageMarkup, (block, uid) => (uid === id ? '' : block));
+export function removeDraftImage(value, id) {
+    const editorFigure = new RegExp(
+        '<figure>' +
+            draftImageMarkup.source +
+            '<figcaption>[^<>]{0,3000}<\\/figcaption><\\/figure>',
+        'g'
+    );
+    return value
+        .replace(editorFigure, (block, uid) => (uid === id ? '' : block))
+        .replace(draftImageMarkup, (block, uid) => (uid === id ? '' : block));
+}
 
 const sectionAnchor = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const articlePath = /^\/catalog\/[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/;

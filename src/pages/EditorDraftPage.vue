@@ -173,6 +173,7 @@
             :edit-disabled="!canEditImage"
             @insert-image="insertImage"
             @update-image-alt="updateImageAlt"
+            @update-image-caption="updateImageCaption"
             @remove-image="removeImage"
             class="draft-panel"
             @session-expired="askForKey"
@@ -480,7 +481,8 @@ import {
     draftImageLimitReached,
     hasDraftImage,
     removeDraftImage,
-    updateDraftImageAlt
+    updateDraftImageAlt,
+    updateDraftImageCaption
 } from '@/domain/editor-blocks.mjs';
 
 const props = defineProps({ uid: { type: String, default: null } });
@@ -604,19 +606,23 @@ function approvePublicationImages(event) {
             : null;
 }
 
-function insertImage(id, alt) {
+function insertImage(id, alt, caption) {
     if (
         !canEditImage.value ||
         draftImageLimitReached(content.value) ||
         hasDraftImage(content.value, id)
     )
         return;
-    const block = draftImageBlock(id, alt);
+    const block = draftImageBlock(id, alt, caption);
     if (block) content.value += (content.value ? '\n\n' : '') + block;
 }
 
 function updateImageAlt(id, alt) {
     if (canEditImage.value) content.value = updateDraftImageAlt(content.value, id, alt);
+}
+
+function updateImageCaption(id, caption) {
+    if (canEditImage.value) content.value = updateDraftImageCaption(content.value, id, caption);
 }
 
 function removeImage(id) {

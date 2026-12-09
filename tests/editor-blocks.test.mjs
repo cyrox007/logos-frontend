@@ -6,12 +6,14 @@ import {
     draftNavigationBlock,
     draftSectionOptions,
     draftImageAlt,
+    draftImageCaption,
     draftImageBlock,
     draftImageCount,
     draftImageLimitReached,
     hasDraftImage,
     removeDraftImage,
     updateDraftImageAlt,
+    updateDraftImageCaption,
     editableBlockHtml,
     findEditableBlocks,
     readBlockSource
@@ -129,4 +131,46 @@ test('Выбор другой статьи использует только д�
         ]
     );
     assert.deepEqual(draftArticleOptions(null), []);
+});
+
+test('Подпись независима от alt: редактирование, очистка и удаление сохраняют соседние блоки', () => {
+    const id = '5b82b7bf-0463-4f27-9c38-31cffc8dfcc1';
+    const alt = 'Описание & схема';
+    const image = draftImageBlock(id, alt);
+    const source = '<p>До</p>' + image + '<p>После</p>';
+    const caption = 'Рис. 3. <Линия> & «связь»';
+    const withCaption = updateDraftImageCaption(source, id, caption);
+    assert.equal(
+        withCaption,
+        source.replace(
+            image,
+            '<figure>' +
+                image +
+                '<figcaption>Рис. 3. &lt;Линия&gt; &amp; «связь»</figcaption></figure>'
+        )
+    );
+    assert.equal(draftImageCaption(withCaption, id), caption);
+    const editAlt = updateDraftImageAlt(withCaption, id, 'Другое описание');
+    assert.equal(draftImageCaption(editAlt, id), caption);
+    assert.equal(draftImageAlt(editAlt, id), 'Другое описание');
+    assert.equal(updateDraftImageCaption(withCaption, id, '   '), source);
+    assert.equal(removeDraftImage(withCaption, id), '<p>До</p><p>После</p>');
+    assert.equal(updateDraftImageCaption(source, id, 'я'.repeat(501)), source);
+    assert.equal(draftImageBlock(id, alt, 'a\nb'), null);
+    const max = '&'.repeat(500);
+    assert.equal(draftImageCaption(draftImageBlock(id, alt, max), id), max);
+});
+
+test('Повторные и вручную собранные иллюстрации не редактируются неоднозначно', () => {
+    const id = '5b82b7bf-0463-4f27-9c38-31cffc8dfcc1';
+    const image = draftImageBlock(id, 'описание');
+    for (const source of [
+        image + image,
+        image + "<img alt='' data-logos-editor-image='" + id.toUpperCase() + "'>",
+        '<figure class="manual">' + image + '<figcaption>Ручная подпись</figcaption></figure>',
+        '<figure>' + image + '<figcaption><em>Составная подпись</em></figcaption></figure>'
+    ]) {
+        assert.equal(draftImageCaption(source, id), null);
+        assert.equal(updateDraftImageCaption(source, id, 'Новая подпись'), source);
+    }
 });
