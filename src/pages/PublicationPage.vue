@@ -20,7 +20,7 @@
                     @action="loadArticle"
                 />
                 <div v-else-if="article" key="article" class="article-page__layout">
-                    <article class="article-sheet">
+                    <article ref="articleSheet" class="article-sheet">
                         <ArticleHeader
                             :article="article"
                             :profile="profile"
@@ -49,7 +49,11 @@
                         </div>
                     </article>
 
-                    <ArticleAside :toc-items="tocItems" />
+                    <ArticleAside
+                        :toc-items="tocItems"
+                        :active-id="activeId"
+                        @navigate="navigateSection"
+                    />
                 </div>
                 <AsyncState
                     v-else
@@ -66,6 +70,7 @@
 import PublicContentService from '@/API/PublicContentService';
 import { applyArticleSeo } from '@/seo';
 import { getPublicationProfile, estimateReadingMinutes } from '@/domain/publication.mjs';
+import { ARTICLE_HEADINGS } from '@/domain/toc.mjs';
 import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
@@ -87,7 +92,14 @@ export default {
         AsyncState
     },
     data() {
-        return { isLoading: true, error: '', notFound: false, article: null, tocItems: [] };
+        return {
+            isLoading: true,
+            error: '',
+            notFound: false,
+            article: null,
+            tocItems: [],
+            activeId: ''
+        };
     },
     computed: {
         profile() {
@@ -120,14 +132,73 @@ export default {
     watch: {
         '$route.params.slug'() {
             this.loadArticle();
+        },
+        '$route.hash'(hash) {
+            this.scrollToHash(hash);
         }
     },
     created() {
         this.loadArticle();
     },
+    mounted() {
+        window.addEventListener('scroll', this.scheduleActiveSection, { passive: true });
+        window.addEventListener('resize', this.scheduleActiveSection);
+    },
+    beforeUnmount() {
+        window.removeEventListener('scroll', this.scheduleActiveSection);
+        window.removeEventListener('resize', this.scheduleActiveSection);
+        window.cancelAnimationFrame(this.sectionFrame);
+    },
     methods: {
         buildToc() {
-            this.tocItems = this.$refs.articleContent?.buildToc() || [];
+            const root = this.$refs.articleSheet?.querySelector('.article-sheet__content');
+            if (!root || root === this.tocRoot) return;
+            this.tocRoot = root;
+            this.tocItems = this.$refs.articleContent.buildToc();
+            const headings = new Map(
+                Array.from(root.querySelectorAll(ARTICLE_HEADINGS)).map(el => [el.id, el])
+            );
+            this.sectionNodes = new Map(this.tocItems.map(({ id }) => [id, headings.get(id)]));
+            this.scrollToHash(this.$route.hash);
+            this.scheduleActiveSection();
+        },
+        scheduleActiveSection() {
+            if (this.sectionFrame) return;
+            this.sectionFrame = window.requestAnimationFrame(() => {
+                this.sectionFrame = 0;
+                let active = this.tocItems[0]?.id || '';
+                for (const [id, heading] of this.sectionNodes || []) {
+                    if (heading.getBoundingClientRect().top > 140) break;
+                    active = id;
+                }
+                this.activeId = active;
+            });
+        },
+        scrollToHash(hash) {
+            if (!hash) return;
+            const id = hash.slice(1);
+            const target = this.sectionNodes?.get(id) || document.getElementById(id);
+            if (target && this.$refs.articleSheet?.contains(target)) {
+                target.scrollIntoView({ block: 'start', behavior: 'instant' });
+                this.scheduleActiveSection();
+            }
+        },
+        async navigateSection(id) {
+            const hash = '#' + id;
+            if (this.$route.hash !== hash) {
+                await this.$router.push({ path: this.$route.path, query: this.$route.query, hash });
+            } else {
+                this.scrollToHash(hash);
+            }
+            const heading = this.sectionNodes?.get(id);
+            if (!heading) return;
+            if (!heading.hasAttribute('tabindex')) {
+                heading.setAttribute('tabindex', '-1');
+                heading.addEventListener('blur', () => heading.removeAttribute('tabindex'), {
+                    once: true
+                });
+            }
+            heading.focus({ preventScroll: true });
         },
         async loadArticle() {
             const slug = this.$route.params.slug;
@@ -135,6 +206,9 @@ export default {
             this.isLoading = true;
             this.article = null;
             this.tocItems = [];
+            this.activeId = '';
+            this.sectionNodes = null;
+            this.tocRoot = null;
             this.error = '';
             this.notFound = false;
             try {

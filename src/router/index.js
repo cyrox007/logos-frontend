@@ -37,6 +37,7 @@ const router = createRouter({
     routes,
     scrollBehavior(to, from, savedPosition) {
         if (savedPosition) return savedPosition;
+        if (to.hash && to.name === 'publication') return false;
         if (to.hash) {
             const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
             return { el: to.hash, top: 110, behavior: reducedMotion ? 'auto' : 'smooth' };
