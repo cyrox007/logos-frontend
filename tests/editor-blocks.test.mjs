@@ -16,6 +16,7 @@ import {
     updateDraftImageCaption,
     editableBlockHtml,
     findEditableBlocks,
+    flowGraphTargets,
     readBlockSource
 } from '../src/domain/editor-blocks.mjs';
 
@@ -172,5 +173,31 @@ test('Повторные и вручную собранные иллюстрац
     ]) {
         assert.equal(draftImageCaption(source, id), null);
         assert.equal(updateDraftImageCaption(source, id, 'Новая подпись'), source);
+    }
+});
+
+test('Развилка Mermaid сохраняет обе ветви и схождение в порядке шагов', () => {
+    const source =
+        '\x60\x60\x60mermaid\nflowchart TD\nA[Начало] --> B[А & Б]\nA --> C[Второй путь]\nB --> D[Финиш]\nC --> D\n\x60\x60\x60';
+    assert.equal(readBlockSource(source), null);
+    const graph = readBlockSource(source, { allowBranching: true });
+    assert.equal(graph.kind, 'flowGraph');
+    const html = editableBlockHtml(graph);
+    assert.match(html, /data-logos-edges="1:2,1:3,2:4,3:4"/);
+    assert.match(html, /А &amp; Б/);
+    assert.deepEqual(flowGraphTargets('1:2,1:3,2:4,3:4', 4), [[2, 3], [4], [4], []]);
+});
+
+test('Некорректная нумерация не становится схемой', () => {
+    for (const raw of [
+        null,
+        '1:2,3:4',
+        '1:2,1:2,1:3,1:4',
+        '1:2,2:1,1:3,1:4',
+        '1:5',
+        '01:2',
+        '1:2,1:3,1:4\n'
+    ]) {
+        assert.equal(flowGraphTargets(raw, 4), null, String(raw));
     }
 });

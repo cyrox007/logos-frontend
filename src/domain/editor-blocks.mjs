@@ -163,7 +163,43 @@ export function draftNavigationBlock(kind, title, target, content) {
     return null;
 }
 
+export function flowGraphTargets(raw, count) {
+    if (
+        count < 2 ||
+        count > 12 ||
+        !/^[1-9][0-9]?:[1-9][0-9]?(?:,[1-9][0-9]?:[1-9][0-9]?){0,23}(?![\s\S])/.test(raw)
+    )
+        return null;
+    const targets = Array.from({ length: count }, () => []);
+    const reached = new Set([1]);
+    for (const pair of raw.split(',')) {
+        const [from, to] = pair.split(':').map(Number);
+        if (from >= to || to > count || targets[from - 1].includes(to)) return null;
+        targets[from - 1].push(to);
+        reached.add(to);
+    }
+    return reached.size === count ? targets : null;
+}
+
 export function editableBlockHtml(block) {
+    if (block.kind === 'flowGraph') {
+        const positions = new Map(block.nodes.map(({ id }, index) => [id, index + 1]));
+        const edges = block.edges
+            .map(({ from, to }) => [positions.get(from), positions.get(to)])
+            .sort(([a, b], [c, d]) => a - c || b - d)
+            .map(edge => edge.join(':'))
+            .join(',');
+        if (!flowGraphTargets(edges, block.nodes.length)) return null;
+        return (
+            '<ol data-logos-block="flow-graph" data-logos-edges="' +
+            edges +
+            '">\n' +
+            block.nodes
+                .map(({ title }) => '<li><strong>' + text(title) + '</strong></li>')
+                .join('\n') +
+            '\n</ol>'
+        );
+    }
     if (block.kind === 'table') {
         return (
             '<table data-logos-block="table">\n<thead>' +
@@ -241,12 +277,13 @@ function pipeRow(line) {
     return raw.split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'));
 }
 
-function parseLinearMermaid(lines) {
+function parseMermaid(lines, allowBranching) {
     const declaration = lines.shift();
     if (!/^(flowchart|graph)\s+(TD|TB)$/i.test(declaration || '')) return null;
     const nodes = new Map(),
         next = new Map(),
-        incoming = new Set();
+        incoming = new Map(),
+        edges = [];
     for (const line of lines) {
         const ids = [];
         for (const part of line.replace(/;$/, '').split(/\s*-->\s*/)) {
@@ -266,32 +303,54 @@ function parseLinearMermaid(lines) {
             if (title || !nodes.has(id)) nodes.set(id, title);
             ids.push(id);
         }
+        if (nodes.size > 12) return null;
         for (let i = 1; i < ids.length; i++) {
-            if (next.has(ids[i - 1]) || incoming.has(ids[i])) return null;
-            next.set(ids[i - 1], ids[i]);
-            incoming.add(ids[i]);
+            const from = ids[i - 1],
+                to = ids[i];
+            const destinations = next.get(from) || [];
+            if (from === to || destinations.includes(to) || edges.length >= 24) return null;
+            destinations.push(to);
+            next.set(from, destinations);
+            incoming.set(to, (incoming.get(to) || 0) + 1);
+            edges.push({ from, to });
         }
     }
     const starts = [...nodes.keys()].filter(id => !incoming.has(id));
-    if (nodes.size < 2 || nodes.size > 12 || starts.length !== 1) return null;
-    const steps = [];
-    let current = starts[0];
-    while (current && steps.length <= nodes.size) {
-        steps.push({ title: nodes.get(current) || current });
-        current = next.get(current);
+    if (nodes.size < 2 || starts.length !== 1) return null;
+    // A single root and complete topological traversal also reject disconnected cycles.
+    const queued = [...starts],
+        order = [],
+        remaining = new Map(incoming);
+    for (let i = 0; i < queued.length; i++) {
+        const id = queued[i];
+        order.push(id);
+        for (const to of next.get(id) || []) {
+            remaining.set(to, remaining.get(to) - 1);
+            if (!remaining.get(to)) queued.push(to);
+        }
     }
-    if (steps.length !== nodes.size || current) return null;
-    return { kind: 'flow', steps };
+    if (order.length !== nodes.size) return null;
+    if (
+        [...next.values()].every(xs => xs.length === 1) &&
+        [...incoming.values()].every(n => n === 1)
+    )
+        return { kind: 'flow', steps: order.map(id => ({ title: nodes.get(id) || id })) };
+    if (!allowBranching) return null;
+    return {
+        kind: 'flowGraph',
+        nodes: order.map(id => ({ id, title: nodes.get(id) || id })),
+        edges
+    };
 }
 
-export function readBlockSource(source) {
+export function readBlockSource(source, { allowBranching = false } = {}) {
     const lines = source
         .trim()
         .split(/\r?\n/)
         .map(line => line.trim());
     if (source.length > 40000 || !lines[0]) return null;
     if (lines[0] === '```mermaid' && lines[lines.length - 1] === '```')
-        return parseLinearMermaid(lines.slice(1, -1).filter(Boolean));
+        return parseMermaid(lines.slice(1, -1).filter(Boolean), allowBranching);
     const callout = lines[0].match(/^>\s*\[!NOTE\](?:\s+(.+))?$/i);
     if (callout && lines.slice(1).every(line => line.startsWith('>'))) {
         const value = lines

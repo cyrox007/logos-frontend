@@ -6,11 +6,43 @@
 </template>
 
 <script>
+import { flowGraphTargets } from '@/domain/editor-blocks.mjs';
 import { buildArticleToc } from '@/domain/toc.mjs';
 export default {
     name: 'ArticleContent',
     props: { html: { type: String, default: '' } },
+    mounted() {
+        this.renderFlowGraphs();
+    },
+    watch: {
+        html: { handler: 'renderFlowGraphs', flush: 'post' }
+    },
     methods: {
+        renderFlowGraphs() {
+            const lists = this.$refs.contentRoot?.querySelectorAll(
+                'ol[data-logos-block="flow-graph"]'
+            );
+            if (!lists) return;
+            for (const list of lists) {
+                const rows = [...list.children];
+                if (!rows.every(row => row.tagName === 'LI' && !row.querySelector('ol, ul')))
+                    continue;
+                const targets = flowGraphTargets(
+                    list.getAttribute('data-logos-edges'),
+                    rows.length
+                );
+                if (!targets || list.classList.contains('article-flow-graph')) continue;
+                list.classList.add('article-flow-graph');
+                rows.forEach((row, index) => {
+                    const caption = document.createElement('span');
+                    caption.className = 'article-flow-graph__next';
+                    caption.textContent = targets[index].length
+                        ? 'Далее → ' + targets[index].join(', ')
+                        : 'Конец ветки';
+                    row.append(caption);
+                });
+            }
+        },
         buildToc() {
             return buildArticleToc(this.$refs.contentRoot);
         },

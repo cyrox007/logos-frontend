@@ -302,6 +302,21 @@
     color: var(--color-text-muted);
 }
 
+.article-sheet__content ol.article-flow-graph {
+    display: grid;
+    gap: 0.6rem;
+}
+.article-sheet__content .article-flow-graph > li {
+    border: 1px solid currentColor;
+    border-radius: 0.5rem;
+    padding: 0.6rem 0.8rem;
+    overflow-wrap: anywhere;
+}
+.article-flow-graph__next {
+    display: block;
+    font-size: 0.875em;
+    margin-top: 0.25rem;
+}
 .article-sheet__content blockquote[data-logos-block='callout'] {
     background: var(--color-accent-soft);
     border-radius: 7px;

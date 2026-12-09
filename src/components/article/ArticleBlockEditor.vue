@@ -195,8 +195,8 @@
             </template>
             <template v-else>
                 <p>
-                    Вставьте одну таблицу GFM, выноску <code>&gt; [!NOTE]</code> или линейный блок
-                    Mermaid <code>flowchart TD</code>.
+                    Вставьте одну таблицу GFM, выноску <code>&gt; [!NOTE]</code> или схему Mermaid
+                    <code>flowchart TD</code> (в том числе с развилками).
                 </p>
                 <label
                     >Исходник блока
@@ -297,7 +297,9 @@ const block = computed(() => {
         return title.value.trim() && detail.value.trim()
             ? { kind: 'callout', title: title.value, value: detail.value }
             : null;
-    return mode.value === 'markdown' ? readBlockSource(sourceText.value) : null;
+    return mode.value === 'markdown'
+        ? readBlockSource(sourceText.value, { allowBranching: true })
+        : null;
 });
 const markup = computed(() =>
     block.value
