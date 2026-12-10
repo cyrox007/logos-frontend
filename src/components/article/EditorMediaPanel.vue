@@ -6,6 +6,7 @@
             type="button"
             class="button button--outline"
             :aria-expanded="open"
+            ref="mediaToggle"
             aria-controls="editor-media-content"
             :aria-disabled="uploading"
             @click="toggle"
@@ -48,16 +49,17 @@
                 v-if="listError"
                 type="error"
                 title="Не удалось загрузить медиатеку"
-                action-label="Повторить"
+                :action-label="before === null ? 'Повторить' : ''"
                 @action="loadPage"
             />
             <AsyncState v-else-if="!loading && !rows.length" title="В медиатеке пока нет файлов" />
-            <ul v-if="rows.length" class="media-list">
+            <ul v-if="rows.length" ref="mediaList" class="media-list">
                 <li v-for="row in rows" :key="row.id">
                     <button
                         v-if="canPreview(row)"
                         type="button"
                         class="button button--outline"
+                        :data-media-id="row.id"
                         :aria-pressed="selected?.id === row.id"
                         @click="showImage(row)"
                     >
@@ -67,13 +69,20 @@
                 </li>
             </ul>
             <button
-                v-if="before !== null && !listError"
+                v-if="before !== null"
+                ref="mediaMore"
                 type="button"
                 class="button button--outline"
-                :disabled="loading"
+                :aria-disabled="loading"
                 @click="loadPage"
             >
-                {{ loading ? 'Загружаем…' : 'Показать ещё файлы' }}
+                {{
+                    loading
+                        ? 'Загружаем…'
+                        : listError
+                        ? 'Повторить загрузку файлов'
+                        : 'Показать ещё файлы'
+                }}
             </button>
             <LoadingSkeleton v-if="imageLoading" :rows="2" label="Загрузка изображения" />
             <AsyncState
@@ -147,7 +156,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 
@@ -194,6 +203,9 @@ const uploadNotice = ref('');
 const uploadUnknown = ref(false);
 let uploadController;
 const open = ref(false);
+const mediaToggle = ref(null);
+const mediaList = ref(null);
+const mediaMore = ref(null);
 const rows = ref([]);
 const before = ref(null);
 const loading = ref(false);
@@ -324,10 +336,27 @@ async function loadPage() {
         ) {
             throw new Error('Invalid media list');
         }
+        const trigger = mediaMore.value;
+        const continueWithKeyboard = cursor !== null && trigger === document.activeElement;
         const unique = new Map(rows.value.map(row => [row.id, row]));
+        const firstNew = continueWithKeyboard
+            ? items.find(row => !unique.has(row.id) && canPreview(row))
+            : null;
         for (const row of items) unique.set(row.id, row);
         rows.value = [...unique.values()];
         before.value = next;
+        if (continueWithKeyboard) {
+            await nextTick();
+            if (
+                !signal.aborted &&
+                (document.activeElement === trigger || document.activeElement === document.body)
+            ) {
+                const firstButton = firstNew
+                    ? mediaList.value?.querySelector('[data-media-id="' + firstNew.id + '"]')
+                    : null;
+                (firstButton || mediaMore.value || mediaToggle.value)?.focus();
+            }
+        }
         return true;
     } catch {
         if (!signal.aborted) listError.value = true;
