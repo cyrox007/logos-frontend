@@ -166,6 +166,22 @@ export default {
             if (this.sectionFrame) return;
             this.sectionFrame = window.requestAnimationFrame(() => {
                 this.sectionFrame = 0;
+                // At the end of a short article a selected heading can be visible
+                // without ever reaching the usual scroll threshold.
+                const linkedId = this.$route.hash.slice(1);
+                const linkedHeading = this.sectionNodes?.get(linkedId);
+                const scroller = document.scrollingElement;
+                if (
+                    linkedHeading &&
+                    scroller &&
+                    scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2
+                ) {
+                    const { top, bottom } = linkedHeading.getBoundingClientRect();
+                    if (bottom > 0 && top < scroller.clientHeight) {
+                        this.activeId = linkedId;
+                        return;
+                    }
+                }
                 let active = this.tocItems[0]?.id || '';
                 for (const [id, heading] of this.sectionNodes || []) {
                     if (heading.getBoundingClientRect().top > 140) break;
