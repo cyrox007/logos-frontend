@@ -957,6 +957,11 @@ async function writeDraft(submitted, restore = false) {
             historyToggle.value?.focus();
             return;
         }
+        if (result.status === 503) {
+            throw new Error(
+                'Черновики временно недоступны. Правки остались в форме. Повторите сохранение позже.'
+            );
+        }
         if (result.status !== 200) {
             throw new Error(
                 'Черновик не сохранён. Проверьте заголовок и объём текста, затем повторите.'
