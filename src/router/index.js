@@ -28,9 +28,19 @@ const routes = [
             name: 'publication',
             params: { catName: to.params.catName, slug: to.params.slug }
         })
-    },
-    { path: '/:pathMatch(.*)*', redirect: '/' }
+    }
 ];
+
+// Не регистрируем маршрут редактора в обычной сборке. Включение только для
+// стенда с тем же HTTPS-origin и отдельно настроенным API редактора.
+if (process.env.VUE_APP_LOGOS_EDITOR === '1') {
+    const editor = () => import('@/pages/EditorDraftPage.vue');
+    routes.push(
+        { path: '/editor', name: 'editor-drafts', component: editor },
+        { path: '/editor/drafts/:uid', name: 'editor-draft', component: editor, props: true }
+    );
+}
+routes.push({ path: '/:pathMatch(.*)*', redirect: '/' });
 
 const router = createRouter({
     history: createWebHistory(),

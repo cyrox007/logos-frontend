@@ -1,0 +1,522 @@
+<template>
+    <section aria-labelledby="editor-media-title">
+        <h2 id="editor-media-title">Медиатека</h2>
+        <p>Изображения можно вставить в черновик. Видны только в закрытом предпросмотре.</p>
+        <button
+            type="button"
+            class="button button--outline"
+            :aria-expanded="open"
+            ref="mediaToggle"
+            aria-controls="editor-media-content"
+            :aria-disabled="uploading"
+            @click="toggle"
+        >
+            {{ open ? 'Скрыть медиатеку' : 'Открыть медиатеку' }}
+        </button>
+        <div v-if="open" id="editor-media-content">
+            <form class="media-upload" :aria-busy="uploading" @submit.prevent="uploadImage">
+                <label for="editor-media-file">Файл изображения</label>
+                <input
+                    id="editor-media-file"
+                    ref="fileInput"
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    aria-describedby="editor-media-upload-limit"
+                    :disabled="uploading || uploadUnknown"
+                    @change="chooseFile"
+                />
+                <p id="editor-media-upload-limit">Один PNG или JPEG, не больше 4 МиБ.</p>
+                <button
+                    class="button button--outline"
+                    type="submit"
+                    :aria-disabled="uploading || !file || uploadUnknown"
+                >
+                    Загрузить в медиатеку
+                </button>
+            </form>
+            <p v-if="uploading" role="status">Загружаем изображение…</p>
+            <p v-else-if="uploadNotice" role="status">{{ uploadNotice }}</p>
+            <AsyncState
+                v-if="uploadError"
+                type="error"
+                title="Загрузка не подтверждена"
+                :message="uploadError"
+                :action-label="uploadUnknown ? 'Обновить список файлов' : ''"
+                @action="refreshMediaList"
+            />
+            <LoadingSkeleton v-if="loading && !rows.length" :rows="2" label="Загрузка медиатеки" />
+            <AsyncState
+                v-if="listError"
+                type="error"
+                title="Не удалось загрузить медиатеку"
+                :action-label="before === null ? 'Повторить' : ''"
+                @action="loadPage"
+            />
+            <AsyncState v-else-if="!loading && !rows.length" title="В медиатеке пока нет файлов" />
+            <ul v-if="rows.length" ref="mediaList" class="media-list">
+                <li v-for="row in rows" :key="row.id">
+                    <button
+                        v-if="canPreview(row)"
+                        type="button"
+                        class="button button--outline"
+                        :data-media-id="row.id"
+                        :aria-pressed="selected?.id === row.id"
+                        @click="showImage(row)"
+                    >
+                        {{ row.name }}
+                    </button>
+                    <span v-else>{{ row.name }} (без предпросмотра)</span>
+                </li>
+            </ul>
+            <button
+                v-if="before !== null"
+                ref="mediaMore"
+                type="button"
+                class="button button--outline"
+                :aria-disabled="loading"
+                @click="loadPage"
+            >
+                {{
+                    loading
+                        ? 'Загружаем…'
+                        : listError
+                        ? 'Повторить загрузку файлов'
+                        : 'Показать ещё файлы'
+                }}
+            </button>
+            <LoadingSkeleton v-if="imageLoading" :rows="2" label="Загрузка изображения" />
+            <AsyncState
+                v-else-if="imageError"
+                type="error"
+                title="Не удалось открыть изображение"
+                action-label="Повторить просмотр"
+                @action="showImage(selected)"
+            />
+            <figure v-else-if="imageUrl && selected">
+                <img :src="imageUrl" :alt="selected.alt_text || ''" @error="imageFailed" />
+                <figcaption>{{ selected.name }}</figcaption>
+            </figure>
+            <div v-if="imageUrl && selected" class="media-upload">
+                <label for="editor-media-alt">Альтернативный текст</label>
+                <input
+                    id="editor-media-alt"
+                    v-model="alt"
+                    maxlength="300"
+                    :disabled="editDisabled"
+                />
+                <label for="editor-media-caption">Подпись под иллюстрацией (необязательно)</label>
+                <input
+                    id="editor-media-caption"
+                    v-model="caption"
+                    :maxlength="DRAFT_IMAGE_CAPTION_LIMIT"
+                    :disabled="editDisabled || captionUnavailable"
+                    aria-describedby="editor-media-caption-hint"
+                />
+                <p id="editor-media-caption-hint">
+                    {{
+                        captionUnavailable
+                            ? 'Уточните место вставки в исходном тексте: это изображение повторяется или входит в составной блок.'
+                            : 'Подпись видна читателю. Альтернативный текст описывает само изображение.'
+                    }}
+                </p>
+                <p v-if="!imageAttached && imageLimitReached">
+                    В черновике не больше {{ DRAFT_IMAGE_PLACEMENT_LIMIT }} вставок изображений.
+                </p>
+                <button
+                    v-if="imageAttached"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="editDisabled || attachedAlt === null || alt === attachedAlt"
+                    @click="saveImageAlt"
+                >
+                    Применить альтернативный текст
+                </button>
+                <button
+                    v-if="imageAttached"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="
+                        editDisabled || captionUnavailable || caption.trim() === attachedCaption
+                    "
+                    @click="saveImageCaption"
+                >
+                    Применить подпись
+                </button>
+                <button
+                    type="button"
+                    class="button button--outline"
+                    :aria-disabled="attachmentDisabled"
+                    @click="toggleAttachment"
+                >
+                    {{ imageAttached ? 'Убрать из черновика' : 'Вставить в конец черновика' }}
+                </button>
+            </div>
+        </div>
+    </section>
+</template>
+
+<script setup>
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import AsyncState from '@/components/ui/AsyncState.vue';
+import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
+
+import {
+    DRAFT_IMAGE_CAPTION_LIMIT,
+    DRAFT_IMAGE_PLACEMENT_LIMIT,
+    draftImageAlt,
+    draftImageCaption,
+    hasDraftImage,
+    draftImageLimitReached
+} from '@/domain/editor-blocks.mjs';
+
+const props = defineProps({
+    request: { type: Function, required: true },
+    draftContent: { type: String, required: true },
+    editDisabled: { type: Boolean, default: false }
+});
+const emit = defineEmits([
+    'session-expired',
+    'insert-image',
+    'remove-image',
+    'update-image-alt',
+    'update-image-caption'
+]);
+const alt = ref('');
+const caption = ref('');
+const mediaPath = '/api/editor/media';
+const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const maxBytes = 4 * 1024 * 1024;
+const imageTypes = ['image/png', 'image/jpeg'];
+const uploadErrors = {
+    403: 'Сейчас нет доступа к загрузке.',
+    409: 'Закрытая медиатека заполнена.',
+    413: 'Изображение превышает 4 МиБ.',
+    415: 'Допустимы только PNG и JPEG.',
+    422: 'Проверьте имя, формат и размеры изображения.',
+    429: 'Загрузка занята. Попробуйте позже.'
+};
+const fileInput = ref(null);
+const file = ref(null);
+const uploading = ref(false);
+const uploadError = ref('');
+const uploadNotice = ref('');
+const uploadUnknown = ref(false);
+let uploadController;
+const open = ref(false);
+const mediaToggle = ref(null);
+const mediaList = ref(null);
+const mediaMore = ref(null);
+const rows = ref([]);
+const before = ref(null);
+const loading = ref(false);
+const listError = ref(false);
+const selected = ref(null);
+const imageUrl = ref('');
+const imageLoading = ref(false);
+const imageError = ref(false);
+let listController;
+let imageController;
+
+const validRow = row =>
+    typeof row?.id === 'string' &&
+    idPattern.test(row.id) &&
+    typeof row.name === 'string' &&
+    typeof row.is_public === 'boolean';
+
+const canPreview = row =>
+    !row.is_public &&
+    imageTypes.includes(row.mime_type) &&
+    Number.isSafeInteger(row.size_bytes) &&
+    row.size_bytes > 0 &&
+    row.size_bytes <= maxBytes;
+
+const attachedAlt = computed(() =>
+    selected.value ? draftImageAlt(props.draftContent, selected.value.id) : null
+);
+const imageAttached = computed(() =>
+    selected.value ? hasDraftImage(props.draftContent, selected.value.id) : false
+);
+const attachedCaption = computed(() =>
+    selected.value ? draftImageCaption(props.draftContent, selected.value.id) : null
+);
+const captionUnavailable = computed(() => imageAttached.value && attachedCaption.value === null);
+watch(attachedCaption, value => {
+    caption.value = value ?? '';
+});
+watch(attachedAlt, value => {
+    if (value !== null) alt.value = value;
+});
+
+function saveImageAlt() {
+    if (
+        !selected.value ||
+        props.editDisabled ||
+        attachedAlt.value === null ||
+        alt.value === attachedAlt.value
+    )
+        return;
+    emit('update-image-alt', selected.value.id, alt.value);
+}
+function saveImageCaption() {
+    if (
+        !selected.value ||
+        props.editDisabled ||
+        captionUnavailable.value ||
+        !imageAttached.value ||
+        caption.value.trim() === attachedCaption.value
+    )
+        return;
+    emit('update-image-caption', selected.value.id, caption.value);
+}
+const imageLimitReached = computed(() => draftImageLimitReached(props.draftContent));
+const attachmentDisabled = computed(
+    () =>
+        props.editDisabled ||
+        (imageAttached.value ? attachedAlt.value === null : imageLimitReached.value)
+);
+
+function toggleAttachment() {
+    if (!selected.value || attachmentDisabled.value) return;
+    if (imageAttached.value) emit('remove-image', selected.value.id);
+    else emit('insert-image', selected.value.id, alt.value, caption.value);
+}
+
+function releaseImage() {
+    imageController?.abort();
+    if (imageUrl.value) URL.revokeObjectURL(imageUrl.value);
+    imageUrl.value = '';
+    imageLoading.value = imageError.value = false;
+    selected.value = null;
+}
+
+function close() {
+    open.value = false;
+    listController?.abort();
+    uploadController?.abort();
+    file.value = null;
+    uploading.value = uploadUnknown.value = false;
+    uploadError.value = uploadNotice.value = '';
+    releaseImage();
+    loading.value = listError.value = false;
+    rows.value = [];
+    before.value = null;
+}
+
+function toggle() {
+    if (uploading.value) return;
+    if (open.value) return close();
+    open.value = true;
+    return loadPage();
+}
+
+async function loadPage() {
+    if (!open.value || loading.value) return;
+    const cursor = before.value;
+    const query = cursor === null ? '' : '?' + new URLSearchParams({ before: cursor });
+    const { signal } = (listController = new AbortController());
+    loading.value = true;
+    listError.value = false;
+    try {
+        const { status, body } = await props.request(mediaPath + query, 'GET', undefined, signal);
+        if (signal.aborted) return;
+        if (status === 401) return emit('session-expired');
+        const items = body?.items;
+        const next = body?.next_before;
+        if (
+            status !== 200 ||
+            !Array.isArray(items) ||
+            items.length > 20 ||
+            (next !== null &&
+                (typeof next !== 'string' ||
+                    next.length > 100 ||
+                    !next ||
+                    !items.length ||
+                    next === cursor)) ||
+            items.some(row => !validRow(row))
+        ) {
+            throw new Error('Invalid media list');
+        }
+        const trigger = mediaMore.value;
+        const continueWithKeyboard = cursor !== null && trigger === document.activeElement;
+        const unique = new Map(rows.value.map(row => [row.id, row]));
+        const firstNew = continueWithKeyboard
+            ? items.find(row => !unique.has(row.id) && canPreview(row))
+            : null;
+        for (const row of items) unique.set(row.id, row);
+        rows.value = [...unique.values()];
+        before.value = next;
+        if (continueWithKeyboard) {
+            await nextTick();
+            if (
+                !signal.aborted &&
+                (document.activeElement === trigger || document.activeElement === document.body)
+            ) {
+                const firstButton = firstNew
+                    ? mediaList.value?.querySelector('[data-media-id="' + firstNew.id + '"]')
+                    : null;
+                (firstButton || mediaMore.value || mediaToggle.value)?.focus();
+            }
+        }
+        return true;
+    } catch {
+        if (!signal.aborted) listError.value = true;
+    } finally {
+        if (!signal.aborted) loading.value = false;
+    }
+}
+
+function chooseFile(event) {
+    file.value = null;
+    uploadError.value = uploadNotice.value = '';
+    const candidate = event.target.files?.[0];
+    if (!candidate) return;
+    if (!imageTypes.includes(candidate.type) || candidate.size < 1 || candidate.size > maxBytes) {
+        uploadError.value = 'Выберите PNG или JPEG размером не больше 4 МиБ.';
+        event.target.value = '';
+        return;
+    }
+    file.value = candidate;
+}
+
+function clearFile() {
+    file.value = null;
+    if (fileInput.value) fileInput.value.value = '';
+}
+
+async function refreshMediaList() {
+    listController?.abort();
+    loading.value = false;
+    before.value = null;
+    rows.value = [];
+    if (await loadPage()) {
+        uploadUnknown.value = false;
+        uploadError.value = '';
+    }
+}
+
+async function uploadImage() {
+    if (!open.value || uploading.value || uploadUnknown.value || !file.value) return;
+    const candidate = file.value;
+    const { signal } = (uploadController = new AbortController());
+    uploading.value = true;
+    uploadError.value = uploadNotice.value = '';
+    try {
+        const { status, body } = await props.request(mediaPath, 'POST', candidate, signal, null, {
+            'Content-Type': candidate.type,
+            'X-Logos-Filename': encodeURIComponent(candidate.name)
+        });
+        if (signal.aborted) return;
+        if (status === 401) return emit('session-expired');
+        if (uploadErrors[status]) {
+            uploadError.value = uploadErrors[status];
+            return;
+        }
+        if (status !== 201 || !validRow(body) || !canPreview(body)) {
+            throw new Error('Unconfirmed upload');
+        }
+        rows.value = [body, ...rows.value.filter(row => row.id !== body.id)];
+        clearFile();
+        uploadNotice.value = 'Изображение добавлено в закрытую медиатеку.';
+    } catch {
+        if (signal.aborted) return;
+        clearFile();
+        uploadUnknown.value = true;
+        uploadError.value =
+            'Сервер не подтвердил загрузку. Обновите список, прежде чем отправлять файл снова.';
+    } finally {
+        if (!signal.aborted) uploading.value = false;
+    }
+}
+
+async function showImage(row) {
+    if (!open.value || !row || !canPreview(row)) return;
+    releaseImage();
+    selected.value = row;
+    alt.value = attachedAlt.value ?? (typeof row.alt_text === 'string' ? row.alt_text : '');
+    caption.value = attachedCaption.value ?? '';
+    imageLoading.value = true;
+    const { signal } = (imageController = new AbortController());
+    try {
+        const { status, body } = await props.request(
+            mediaPath + '/' + encodeURIComponent(row.id) + '/preview',
+            'GET',
+            undefined,
+            signal,
+            async response => {
+                if (
+                    response.headers.get('Content-Type') !== row.mime_type ||
+                    response.headers.get('Content-Length') !== String(row.size_bytes)
+                ) {
+                    await response.body?.cancel();
+                    throw new Error('Unexpected image headers');
+                }
+                const blob = await response.blob();
+                if (blob.size !== row.size_bytes) throw new Error('Unexpected image size');
+                return blob;
+            }
+        );
+        if (signal.aborted) return;
+        if (status === 401) return emit('session-expired');
+        if (status !== 200) throw new Error('Image unavailable');
+        imageUrl.value = URL.createObjectURL(body);
+    } catch {
+        if (!signal.aborted) imageError.value = true;
+    } finally {
+        if (!signal.aborted) imageLoading.value = false;
+    }
+}
+
+function imageFailed() {
+    if (!imageUrl.value) return;
+    URL.revokeObjectURL(imageUrl.value);
+    imageUrl.value = '';
+    imageError.value = true;
+}
+
+onBeforeUnmount(close);
+</script>
+
+<style scoped>
+.media-upload {
+    display: grid;
+    justify-items: start;
+    gap: 0.5rem;
+    margin: 1rem 0;
+}
+.media-upload input {
+    max-width: 100%;
+    min-width: 0;
+}
+.media-upload p {
+    margin: 0;
+}
+.media-upload button[aria-disabled='true'] {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+.media-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
+}
+.media-list li,
+.media-list button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+figure {
+    margin: 1rem 0 0;
+    overflow-wrap: anywhere;
+}
+figure img {
+    display: block;
+    max-width: 100%;
+    max-height: 24rem;
+    object-fit: contain;
+}
+</style>
