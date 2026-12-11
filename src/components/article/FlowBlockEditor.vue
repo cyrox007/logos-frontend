@@ -5,6 +5,7 @@
                 type="button"
                 class="button button--outline"
                 :disabled="disabled"
+                data-flow-add
                 @click="open()"
             >
                 Добавить схему
@@ -15,6 +16,7 @@
                 type="button"
                 class="button button--outline"
                 :disabled="disabled"
+                :data-flow-start="block.start"
                 @click="open(block)"
             >
                 Изменить схему {{ index + 1 }}: {{ block.steps[0].title }}
@@ -141,11 +143,18 @@ function open(block = null) {
     nextTick(() => root.value?.querySelector('input')?.focus());
 }
 function close() {
+    const start = active.value?.start;
     active.value = null;
     steps.value = [];
     error.value = '';
     emit('editing-change', false);
-    nextTick(() => root.value?.querySelector('button')?.focus());
+    nextTick(() => {
+        const edit =
+            start === undefined
+                ? null
+                : root.value?.querySelector('[data-flow-start="' + start + '"]');
+        (edit || root.value?.querySelector('[data-flow-add]'))?.focus();
+    });
 }
 function move(index, delta) {
     const next = index + delta;
