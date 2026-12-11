@@ -3,9 +3,7 @@
         <div class="container home-principles__layout">
             <div class="home-principles__intro">
                 <span class="eyebrow">О проекте</span>
-                <h2 id="principles-title" class="section-title">
-                    Писание и жизнь Церкви
-                </h2>
+                <h2 id="principles-title" class="section-title">Писание и жизнь Церкви</h2>
                 <p>
                     В библиотеке собраны материалы для чтения Священного Писания и знакомства с
                     православным вероучением. В статьях можно найти ссылки на святоотеческие
@@ -46,14 +44,12 @@ export default {
                 {
                     number: '02',
                     title: 'Святые отцы',
-                    description:
-                        'Святоотеческие сочинения о вере и христианской жизни.'
+                    description: 'Святоотеческие сочинения о вере и христианской жизни.'
                 },
                 {
                     number: '03',
                     title: 'Жизнь Церкви',
-                    description:
-                        'Богослужение, церковные праздники и история Церкви.'
+                    description: 'Богослужение, церковные праздники и история Церкви.'
                 }
             ]
         };

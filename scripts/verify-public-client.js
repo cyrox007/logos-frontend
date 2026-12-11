@@ -130,7 +130,7 @@ const checks = [
                     page.includes(x)
                 ) &&
                 content.includes('buildArticleToc') &&
-                read('src/domain/toc.mjs').includes("querySelectorAll('h2, h3')") &&
+                read('src/domain/toc.mjs').includes('querySelectorAll(ARTICLE_HEADINGS)') &&
                 page.includes('buildToc()')
             );
         }
