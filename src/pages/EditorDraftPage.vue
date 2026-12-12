@@ -4,8 +4,8 @@
             <div>
                 <p class="draft-label">Логос · Редакция</p>
                 <h1>{{ listMode ? 'Материалы редакции' : 'Черновик материала' }}</h1>
-                <RouterLink v-if="!listMode" :to="{ name: 'editor-drafts' }">
-                    Все материалы
+                <RouterLink v-if="!listMode" :to="{ name: 'editor-drafts', query: materialQuery }">
+                    К списку материалов
                 </RouterLink>
             </div>
             <button
@@ -239,53 +239,102 @@
             aria-labelledby="materials-heading"
         >
             <h2 id="materials-heading">Материалы</h2>
-            <div class="draft-actions" role="group" aria-label="Статус материалов">
-                <button
-                    v-for="filter in materialFilters"
-                    :key="filter.value"
-                    class="button button--outline"
-                    type="button"
-                    :aria-disabled="busy ? 'true' : null"
-                    :aria-pressed="materialStatus === filter.value"
-                    @click="filterMaterials(filter.value)"
-                >
-                    {{ filter.label }}
-                </button>
+            <div class="materials-workspace">
+                <nav aria-label="Рубрики материалов" class="material-rubrics">
+                    <h3>Рубрики</h3>
+                    <ul>
+                        <li>
+                            <button
+                                class="button button--outline"
+                                type="button"
+                                :aria-disabled="busy ? 'true' : null"
+                                :aria-pressed="materialCategory === ''"
+                                @click="filterMaterialCategory('')"
+                            >
+                                Все рубрики
+                            </button>
+                        </li>
+                        <li v-for="category in categoryOptions" :key="category.id">
+                            <button
+                                class="button button--outline"
+                                type="button"
+                                :aria-label="category.label"
+                                :data-depth="Math.min(category.depth, 3)"
+                                :aria-disabled="busy ? 'true' : null"
+                                :aria-pressed="materialCategory === category.id"
+                                @click="filterMaterialCategory(category.id)"
+                            >
+                                {{ category.title }}
+                            </button>
+                        </li>
+                    </ul>
+                    <p v-if="categoriesLoading" class="muted" role="status">Загружаем рубрики…</p>
+                    <button
+                        v-else-if="categoriesError"
+                        class="button button--outline"
+                        type="button"
+                        @click="loadCategories"
+                    >
+                        Повторить загрузку рубрик
+                    </button>
+                </nav>
+                <div class="material-results">
+                    <div class="draft-actions" role="group" aria-label="Статус материалов">
+                        <button
+                            v-for="filter in materialFilters"
+                            :key="filter.value"
+                            class="button button--outline"
+                            type="button"
+                            :aria-disabled="busy ? 'true' : null"
+                            :aria-pressed="materialStatus === filter.value"
+                            @click="filterMaterials(filter.value)"
+                        >
+                            {{ filter.label }}
+                        </button>
+                    </div>
+                    <AsyncState v-if="!draftRows.length" :title="emptyMaterials" />
+                    <ul v-else class="history-list draft-list" aria-label="Материалы">
+                        <li v-for="row in draftRows" :key="row.publication_id">
+                            <RouterLink
+                                v-if="row.status === 'draft'"
+                                class="button button--outline"
+                                :to="{
+                                    name: 'editor-draft',
+                                    params: { uid: row.publication_id },
+                                    query: materialQuery
+                                }"
+                            >
+                                {{ row.title || 'Без названия' }}
+                            </RouterLink>
+                            <RouterLink
+                                v-else-if="row.status === 'published'"
+                                class="button button--outline"
+                                :to="{
+                                    name: 'publication',
+                                    params: {
+                                        catName: row.category_slug || 'materials',
+                                        slug: row.slug
+                                    }
+                                }"
+                            >
+                                {{ row.title || 'Без названия' }}
+                            </RouterLink>
+                            <strong v-else>{{ row.title || 'Без названия' }}</strong>
+                            <span class="muted">{{ materialStatusLabels[row.status] }}</span>
+                            <time :datetime="row.updated_at">{{ formatDate(row.updated_at) }}</time>
+                        </li>
+                    </ul>
+                    <button
+                        v-if="draftBefore !== null"
+                        class="button button--outline"
+                        type="button"
+                        :disabled="busy"
+                        @click="loadMoreDrafts"
+                    >
+                        {{ busy ? 'Загружаем…' : error ? 'Повторить загрузку' : 'Показать ещё' }}
+                    </button>
+                </div>
             </div>
-            <AsyncState v-if="!draftRows.length" :title="emptyMaterials" />
-            <ul v-else class="history-list draft-list" aria-label="Материалы">
-                <li v-for="row in draftRows" :key="row.publication_id">
-                    <RouterLink
-                        v-if="row.status === 'draft'"
-                        class="button button--outline"
-                        :to="{ name: 'editor-draft', params: { uid: row.publication_id } }"
-                    >
-                        {{ row.title || 'Без названия' }}
-                    </RouterLink>
-                    <RouterLink
-                        v-else-if="row.status === 'published'"
-                        class="button button--outline"
-                        :to="{
-                            name: 'publication',
-                            params: { catName: row.category_slug || 'materials', slug: row.slug }
-                        }"
-                    >
-                        {{ row.title || 'Без названия' }}
-                    </RouterLink>
-                    <strong v-else>{{ row.title || 'Без названия' }}</strong>
-                    <span class="muted">{{ materialStatusLabels[row.status] }}</span>
-                    <time :datetime="row.updated_at">{{ formatDate(row.updated_at) }}</time>
-                </li>
-            </ul>
-            <button
-                v-if="draftBefore !== null"
-                class="button button--outline"
-                type="button"
-                :disabled="busy"
-                @click="loadMoreDrafts"
-            >
-                {{ busy ? 'Загружаем…' : error ? 'Повторить загрузку' : 'Показать ещё' }}
-            </button>
         </section>
 
         <EditorMediaPanel
@@ -597,7 +646,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router';
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import ArticleContent from '@/components/article/ArticleContent.vue';
 import ArticleBlockEditor from '@/components/article/ArticleBlockEditor.vue';
@@ -618,6 +667,7 @@ import {
 const props = defineProps({ uid: { type: String, default: null } });
 const uidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const router = useRouter();
+const route = useRoute();
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const listMode = props.uid === null;
 const blocked = (!listMode && !uidPattern.test(props.uid)) || window.location.protocol !== 'https:';
@@ -629,7 +679,18 @@ const materialFilters = [
     { value: 'published', label: 'Опубликованные' }
 ];
 const materialStatusLabels = { draft: 'Черновик', published: 'На сайте', pending: 'Не на сайте' };
-const materialStatus = ref('all');
+const materialStatus = ref(
+    materialFilters.some(item => item.value === route.query.status) ? route.query.status : 'all'
+);
+const materialCategory = ref(
+    typeof route.query.category === 'string' && uidPattern.test(route.query.category)
+        ? route.query.category.toLowerCase()
+        : ''
+);
+const materialQuery = computed(() => ({
+    ...(materialStatus.value === 'all' ? {} : { status: materialStatus.value }),
+    ...(materialCategory.value ? { category: materialCategory.value } : {})
+}));
 const emptyMaterials = computed(
     () =>
         ({
@@ -901,8 +962,16 @@ async function openDraft() {
     }
 }
 
-async function openDraftList(before = null, status = materialStatus.value) {
-    const query = new URLSearchParams({ status, ...(before === null ? {} : { before }) });
+async function openDraftList(
+    before = null,
+    status = materialStatus.value,
+    category = materialCategory.value
+) {
+    const query = new URLSearchParams({
+        status,
+        ...(category ? { category_id: category } : {}),
+        ...(before === null ? {} : { before })
+    });
     const unavailable = 'Не удалось загрузить список материалов.';
     const result = await request(materialListPath + '?' + query).catch(() => {
         throw new Error(unavailable);
@@ -944,6 +1013,7 @@ async function openDraftList(before = null, status = materialStatus.value) {
     }
     draftRows.value = [...unique.values()];
     materialStatus.value = status;
+    materialCategory.value = category;
     draftBefore.value = cursor;
     draftListLoaded.value = true;
     needsLogin.value = false;
@@ -983,7 +1053,12 @@ async function loadCategories() {
                     parts.push(parent.title);
                     parent = byId.get(parent.parent_id);
                 }
-                return { id: row.id, label: parts.reverse().join(' › ') };
+                return {
+                    id: row.id,
+                    title: row.title,
+                    depth: parts.length - 1,
+                    label: parts.reverse().join(' › ')
+                };
             })
             .sort((a, b) => a.label.localeCompare(b.label, 'ru'));
         if (!byId.has(createCategory.value)) createCategory.value = '';
@@ -1014,9 +1089,11 @@ function acceptCategory(row) {
     if (!categoryOptions.value.some(option => option.id === row.id)) {
         const parent = categoryOptions.value.find(option => option.id === row.parent_id);
         const label = parent ? parent.label + ' › ' + row.title : row.title;
-        categoryOptions.value = [...categoryOptions.value, { id: row.id, label }].sort((a, b) =>
-            a.label.localeCompare(b.label, 'ru')
-        );
+        const depth = parent ? parent.depth + 1 : 0;
+        categoryOptions.value = [
+            ...categoryOptions.value,
+            { id: row.id, title: row.title, depth, label }
+        ].sort((a, b) => a.label.localeCompare(b.label, 'ru'));
     }
     createCategory.value = row.id;
     categoryTitle.value = '';
@@ -1106,13 +1183,20 @@ async function checkCategoryOutcome() {
 const openWorkspace = listMode ? openDraftList : openDraft;
 const refresh = () => execute(openWorkspace);
 const loadMoreDrafts = () => execute(() => openDraftList(draftBefore.value));
-const filterMaterials = status => {
-    if (status !== materialStatus.value) return execute(() => openDraftList(null, status));
+const applyMaterialFilters = (status, category) => {
+    if (status === materialStatus.value && category === materialCategory.value) return;
+    return execute(async () => {
+        await openDraftList(null, status, category);
+        if (authorized.value) await router.replace({ query: materialQuery.value });
+    });
 };
+const filterMaterials = status => applyMaterialFilters(status, materialCategory.value);
+const filterMaterialCategory = category => applyMaterialFilters(materialStatus.value, category);
 const checkCreation = () =>
     execute(async () => {
-        await openDraftList(null, 'draft');
+        await openDraftList(null, 'draft', '');
         if (!authorized.value) return;
+        await router.replace({ query: materialQuery.value });
         creationUnknown.value = false;
     });
 
@@ -1162,7 +1246,7 @@ const createDraft = () =>
             return;
         }
         createTitle.value = createSlug.value = createCategory.value = '';
-        await router.push({ name: 'editor-draft', params: { uid } });
+        await router.push({ name: 'editor-draft', params: { uid }, query: materialQuery.value });
     });
 
 const login = () =>
@@ -1765,6 +1849,47 @@ onBeforeUnmount(() => {
 .history-list {
     padding: 0;
     list-style: none;
+}
+.materials-workspace {
+    display: grid;
+    gap: 18px;
+}
+.material-rubrics,
+.material-results {
+    min-width: 0;
+}
+.material-rubrics h3 {
+    margin: 0 0 8px;
+}
+.material-rubrics ul {
+    display: grid;
+    gap: 6px;
+    list-style: none;
+    padding: 0;
+    margin: 0 0 8px;
+}
+.material-rubrics button {
+    width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: start;
+}
+.material-rubrics [aria-pressed='true'] {
+    font-weight: 700;
+}
+.material-rubrics [data-depth='1'] {
+    padding-inline-start: 1.5rem;
+}
+.material-rubrics [data-depth='2'] {
+    padding-inline-start: 2rem;
+}
+.material-rubrics [data-depth='3'] {
+    padding-inline-start: 2.5rem;
+}
+@media (min-width: 760px) {
+    .materials-workspace {
+        grid-template-columns: minmax(160px, 1fr) minmax(0, 3fr);
+    }
 }
 .history-list button,
 .draft-list a {
