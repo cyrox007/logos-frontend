@@ -3,9 +3,9 @@
         <header class="draft-heading">
             <div>
                 <p class="draft-label">Логос · Редакция</p>
-                <h1>{{ listMode ? 'Черновики редакции' : 'Черновик материала' }}</h1>
+                <h1>{{ listMode ? 'Материалы редакции' : 'Черновик материала' }}</h1>
                 <RouterLink v-if="!listMode" :to="{ name: 'editor-drafts' }">
-                    Все черновики
+                    Все материалы
                 </RouterLink>
             </div>
             <button
@@ -236,17 +236,44 @@
         <section
             v-if="listMode && authorized && draftListLoaded"
             class="draft-panel"
-            aria-label="Список черновиков"
+            aria-labelledby="materials-heading"
         >
-            <AsyncState v-if="!draftRows.length" title="Черновиков пока нет" />
-            <ul v-else class="history-list draft-list" aria-label="Черновики">
+            <h2 id="materials-heading">Материалы</h2>
+            <div class="draft-actions" role="group" aria-label="Статус материалов">
+                <button
+                    v-for="filter in materialFilters"
+                    :key="filter.value"
+                    class="button button--outline"
+                    type="button"
+                    :aria-disabled="busy ? 'true' : null"
+                    :aria-pressed="materialStatus === filter.value"
+                    @click="filterMaterials(filter.value)"
+                >
+                    {{ filter.label }}
+                </button>
+            </div>
+            <AsyncState v-if="!draftRows.length" :title="emptyMaterials" />
+            <ul v-else class="history-list draft-list" aria-label="Материалы">
                 <li v-for="row in draftRows" :key="row.publication_id">
                     <RouterLink
+                        v-if="row.status === 'draft'"
                         class="button button--outline"
                         :to="{ name: 'editor-draft', params: { uid: row.publication_id } }"
                     >
                         {{ row.title || 'Без названия' }}
                     </RouterLink>
+                    <RouterLink
+                        v-else-if="row.status === 'published'"
+                        class="button button--outline"
+                        :to="{
+                            name: 'publication',
+                            params: { catName: row.category_slug || 'materials', slug: row.slug }
+                        }"
+                    >
+                        {{ row.title || 'Без названия' }}
+                    </RouterLink>
+                    <strong v-else>{{ row.title || 'Без названия' }}</strong>
+                    <span class="muted">{{ materialStatusLabels[row.status] }}</span>
                     <time :datetime="row.updated_at">{{ formatDate(row.updated_at) }}</time>
                 </li>
             </ul>
@@ -595,6 +622,23 @@ const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const listMode = props.uid === null;
 const blocked = (!listMode && !uidPattern.test(props.uid)) || window.location.protocol !== 'https:';
 const draftListPath = '/api/editor/drafts';
+const materialListPath = '/api/editor/materials';
+const materialFilters = [
+    { value: 'all', label: 'Все' },
+    { value: 'draft', label: 'Черновики' },
+    { value: 'published', label: 'Опубликованные' }
+];
+const materialStatusLabels = { draft: 'Черновик', published: 'На сайте', pending: 'Не на сайте' };
+const materialStatus = ref('all');
+const emptyMaterials = computed(
+    () =>
+        ({
+            all: 'Материалов пока нет',
+            draft: 'Черновиков пока нет',
+            published: 'Опубликованных статей пока нет'
+        }[materialStatus.value])
+);
+
 const draftPath = draftListPath + '/' + encodeURIComponent(props.uid);
 const draftRows = ref([]);
 const draftBefore = ref(null);
@@ -857,10 +901,10 @@ async function openDraft() {
     }
 }
 
-async function openDraftList(before = null) {
-    const query = before === null ? '' : '?' + new URLSearchParams({ before });
-    const unavailable = 'Не удалось загрузить список черновиков.';
-    const result = await request(draftListPath + query).catch(() => {
+async function openDraftList(before = null, status = materialStatus.value) {
+    const query = new URLSearchParams({ status, ...(before === null ? {} : { before }) });
+    const unavailable = 'Не удалось загрузить список материалов.';
+    const result = await request(materialListPath + '?' + query).catch(() => {
         throw new Error(unavailable);
     });
     if (result.status === 401) return askForKey();
@@ -880,7 +924,13 @@ async function openDraftList(before = null) {
                 !Number.isSafeInteger(row.version) ||
                 row.version < 0 ||
                 typeof row.updated_at !== 'string' ||
-                !Number.isFinite(Date.parse(row.updated_at))
+                !Number.isFinite(Date.parse(row.updated_at)) ||
+                !Object.prototype.hasOwnProperty.call(materialStatusLabels, row.status) ||
+                (status !== 'all' && row.status !== status) ||
+                (row.status === 'published' &&
+                    (typeof row.slug !== 'string' ||
+                        !row.slug ||
+                        (row.category_slug !== null && typeof row.category_slug !== 'string')))
         )
     ) {
         throw new Error(unavailable);
@@ -893,6 +943,7 @@ async function openDraftList(before = null) {
         if (!unique.has(row.publication_id)) unique.set(row.publication_id, row);
     }
     draftRows.value = [...unique.values()];
+    materialStatus.value = status;
     draftBefore.value = cursor;
     draftListLoaded.value = true;
     needsLogin.value = false;
@@ -1055,9 +1106,12 @@ async function checkCategoryOutcome() {
 const openWorkspace = listMode ? openDraftList : openDraft;
 const refresh = () => execute(openWorkspace);
 const loadMoreDrafts = () => execute(() => openDraftList(draftBefore.value));
+const filterMaterials = status => {
+    if (status !== materialStatus.value) return execute(() => openDraftList(null, status));
+};
 const checkCreation = () =>
     execute(async () => {
-        await openDraftList();
+        await openDraftList(null, 'draft');
         if (!authorized.value) return;
         creationUnknown.value = false;
     });
@@ -1681,6 +1735,13 @@ onBeforeUnmount(() => {
 }
 .draft-blocks > * + * {
     margin-top: 12px;
+}
+[aria-label='Статус материалов'] [aria-disabled='true'] {
+    opacity: 0.65;
+}
+[aria-label='Статус материалов'] [aria-pressed='true'] {
+    font-weight: 700;
+    border-color: var(--color-accent-dark);
 }
 .draft-create {
     margin-bottom: 18px;
