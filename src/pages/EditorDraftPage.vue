@@ -676,7 +676,8 @@ const materialListPath = '/api/editor/materials';
 const materialFilters = [
     { value: 'all', label: 'Все' },
     { value: 'draft', label: 'Черновики' },
-    { value: 'published', label: 'Опубликованные' }
+    { value: 'published', label: 'Опубликованные' },
+    { value: 'pending', label: 'Не на сайте' }
 ];
 const materialStatusLabels = { draft: 'Черновик', published: 'На сайте', pending: 'Не на сайте' };
 const materialStatus = ref(
@@ -696,7 +697,8 @@ const emptyMaterials = computed(
         ({
             all: 'Материалов пока нет',
             draft: 'Черновиков пока нет',
-            published: 'Опубликованных статей пока нет'
+            published: 'Опубликованных статей пока нет',
+            pending: 'Нет материалов, недоступных на сайте'
         }[materialStatus.value])
 );
 
