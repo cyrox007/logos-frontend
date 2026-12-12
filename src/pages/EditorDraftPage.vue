@@ -90,6 +90,7 @@
             <label for="create-category">Категория (необязательно)</label>
             <select
                 id="create-category"
+                ref="categorySelect"
                 v-model="createCategory"
                 :disabled="busy || categoriesLoading || !!categoriesError"
             >
@@ -119,6 +120,20 @@
             >
                 Обновить категории
             </button>
+            <button
+                ref="categoryOpen"
+                type="button"
+                class="button button--outline"
+                :aria-expanded="categoryFormOpen"
+                aria-controls="editor-category-form"
+                :disabled="busy || categoriesLoading || !!categoriesError"
+                @click="toggleCategoryForm"
+            >
+                {{ categoryFormOpen ? 'Скрыть форму рубрики' : 'Новая рубрика' }}
+            </button>
+            <p v-if="categoryNotice && !categoryFormOpen" class="muted" role="status">
+                {{ categoryNotice }}
+            </p>
             <button type="submit" class="button button--primary" :disabled="busy || !canCreate">
                 {{ creating ? 'Создаём…' : 'Создать черновик' }}
             </button>
@@ -136,6 +151,86 @@
                     Обновить список
                 </button>
             </div>
+        </form>
+
+        <form
+            v-if="listMode && authorized && draftListLoaded"
+            v-show="categoryFormOpen"
+            id="editor-category-form"
+            class="draft-panel draft-create"
+            aria-labelledby="category-create-heading"
+            aria-describedby="category-public-visibility"
+            @submit.prevent="submitCategory"
+            @keydown.esc.prevent.stop="toggleCategoryForm"
+        >
+            <h2 id="category-create-heading">Создание рубрики</h2>
+            <p id="category-public-visibility" class="muted">
+                Новая рубрика сразу появится в публичном каталоге. Статья не будет опубликована.
+            </p>
+            <label for="category-title">Название рубрики</label>
+            <input
+                id="category-title"
+                ref="categoryTitleInput"
+                v-model="categoryTitle"
+                required
+                maxlength="50"
+                :readonly="busy || !!categoryOutcomeUnknown"
+            />
+            <label for="category-slug">Короткий адрес рубрики</label>
+            <input
+                id="category-slug"
+                v-model="categorySlug"
+                required
+                maxlength="255"
+                :pattern="slugPattern.source"
+                autocapitalize="none"
+                spellcheck="false"
+                aria-describedby="category-slug-help"
+                :readonly="busy || !!categoryOutcomeUnknown"
+            />
+            <p id="category-slug-help" class="muted">Латинские строчные буквы, цифры и дефисы.</p>
+            <label for="category-parent">Родительская рубрика</label>
+            <select
+                id="category-parent"
+                v-model="categoryParent"
+                :disabled="
+                    busy || categoriesLoading || !!categoriesError || !!categoryOutcomeUnknown
+                "
+            >
+                <option value="">Верхний уровень</option>
+                <option v-for="category in categoryOptions" :key="category.id" :value="category.id">
+                    {{ category.label }}
+                </option>
+            </select>
+            <p v-if="categoryError" role="alert">{{ categoryError }}</p>
+            <p v-if="categoryOutcomeUnknown" role="status">
+                Создание не подтверждено. Проверьте список рубрик перед повтором.
+            </p>
+            <button
+                v-if="categoryOutcomeUnknown"
+                type="button"
+                class="button button--outline"
+                :disabled="busy || categoriesLoading"
+                @click="checkCategoryOutcome"
+            >
+                Проверить, создана ли рубрика
+            </button>
+            <button
+                v-else
+                type="submit"
+                class="button button--primary"
+                :disabled="busy || !canCreateCategory"
+            >
+                Создать рубрику
+            </button>
+            <button
+                type="button"
+                class="button button--outline"
+                :disabled="busy"
+                @click="toggleCategoryForm"
+            >
+                Закрыть форму
+            </button>
         </form>
 
         <section
@@ -511,6 +606,29 @@ const categoryOptions = ref([]);
 const categoriesLoading = ref(false);
 const categoriesError = ref('');
 const categoryRejected = ref(false);
+const categoryFormOpen = ref(false);
+const categoryOpen = ref(null);
+const categorySelect = ref(null);
+const categoryTitleInput = ref(null);
+const categoryTitle = ref('');
+const categorySlug = ref('');
+const categoryParent = ref('');
+const categoryError = ref('');
+const categoryNotice = ref('');
+const categoryOutcomeUnknown = ref(null);
+const canCreateCategory = computed(
+    () =>
+        !categoriesLoading.value &&
+        !categoriesError.value &&
+        !categoryOutcomeUnknown.value &&
+        !!categoryTitle.value.trim() &&
+        categoryTitle.value.trim().length <= 50 &&
+        categorySlug.value.length <= 255 &&
+        slugPattern.test(categorySlug.value) &&
+        (!categoryParent.value ||
+            categoryOptions.value.some(option => option.id === categoryParent.value))
+);
+
 const creating = ref(false);
 const creationUnknown = ref(false);
 const canCreate = computed(
@@ -819,6 +937,7 @@ async function loadCategories() {
             .sort((a, b) => a.label.localeCompare(b.label, 'ru'));
         if (!byId.has(createCategory.value)) createCategory.value = '';
         categoryRejected.value = false;
+        return items;
     } catch {
         if (requests.signal.aborted || !authorized.value) return;
         categoryOptions.value = [];
@@ -832,6 +951,106 @@ async function loadCategories() {
 watch(authorized, value => {
     if (value && listMode) loadCategories();
 });
+
+async function toggleCategoryForm() {
+    if (busy.value) return;
+    categoryFormOpen.value = !categoryFormOpen.value;
+    await nextTick();
+    (categoryFormOpen.value ? categoryTitleInput.value : categoryOpen.value)?.focus();
+}
+
+function acceptCategory(row) {
+    if (!categoryOptions.value.some(option => option.id === row.id)) {
+        const parent = categoryOptions.value.find(option => option.id === row.parent_id);
+        const label = parent ? parent.label + ' › ' + row.title : row.title;
+        categoryOptions.value = [...categoryOptions.value, { id: row.id, label }].sort((a, b) =>
+            a.label.localeCompare(b.label, 'ru')
+        );
+    }
+    createCategory.value = row.id;
+    categoryTitle.value = '';
+    categorySlug.value = '';
+    categoryParent.value = '';
+    categoryOutcomeUnknown.value = null;
+    categoryFormOpen.value = false;
+    categoryNotice.value = 'Рубрика создана и выбрана для нового черновика.';
+}
+
+async function submitCategory() {
+    if (!listMode || !authorized.value || !categoryFormOpen.value || !canCreateCategory.value)
+        return;
+    let selected = false;
+    await execute(async () => {
+        categoryError.value = '';
+        const payload = {
+            title: categoryTitle.value.trim(),
+            slug: categorySlug.value,
+            parent_id: categoryParent.value || null
+        };
+        let result;
+        try {
+            result = await request('/api/editor/categories', 'POST', payload);
+        } catch {
+            if (!requests.signal.aborted) categoryOutcomeUnknown.value = payload;
+            return;
+        }
+        if (result.status === 401) return askForKey();
+        if (result.status === 409) {
+            categoryError.value =
+                result.body?.detail === 'Достигнут предел числа рубрик'
+                    ? 'Достигнут предел числа рубрик.'
+                    : 'Этот адрес рубрики уже занят. Выберите другой.';
+        } else if (result.status === 422) {
+            categoryError.value = 'Проверьте название, адрес и родительскую рубрику.';
+        } else if (result.status === 403 || result.status === 413) {
+            categoryError.value = 'Сервер отклонил создание рубрики.';
+        } else if (
+            result.status !== 201 ||
+            typeof result.body?.id !== 'string' ||
+            !uidPattern.test(result.body.id) ||
+            result.body.slug !== payload.slug ||
+            result.body.title !== payload.title ||
+            result.body.parent_id !== payload.parent_id
+        ) {
+            categoryOutcomeUnknown.value = payload;
+        } else {
+            acceptCategory(result.body);
+            selected = true;
+        }
+    });
+    if (selected) {
+        await nextTick();
+        categorySelect.value?.focus();
+    }
+}
+
+async function checkCategoryOutcome() {
+    if (busy.value || !authorized.value || !categoryOutcomeUnknown.value) return;
+    let selected = false;
+    await execute(async () => {
+        categoryError.value = '';
+        const pending = categoryOutcomeUnknown.value;
+        const items = await loadCategories();
+        if (!items) {
+            categoryError.value = 'Не удалось прочитать список. Проверьте рубрики ещё раз.';
+            return;
+        }
+        const found = items.find(row => row.slug === pending.slug);
+        categoryOutcomeUnknown.value = null;
+        if (found && found.title === pending.title && found.parent_id === pending.parent_id) {
+            acceptCategory(found);
+            selected = true;
+        } else {
+            categoryError.value = found
+                ? 'Этот адрес занят другой рубрикой.'
+                : 'Рубрика не найдена. Можно повторить создание.';
+        }
+    });
+    if (selected) {
+        await nextTick();
+        categorySelect.value?.focus();
+    }
+}
 
 const openWorkspace = listMode ? openDraftList : openDraft;
 const refresh = () => execute(openWorkspace);
