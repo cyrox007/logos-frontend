@@ -44,6 +44,41 @@ export function draftImageBlock(id, alt, caption = '') {
         : image;
 }
 
+// Only insert at a complete paragraph boundary; never split existing markup.
+export function draftImageParagraphEnd(value, offset) {
+    if (!Number.isInteger(offset) || offset < 0 || offset > value.length) return null;
+    if (/(?:^|\n)[ \t]{0,3}(?:```|~~~)/.test(value)) return null;
+    if (!/<(?:!|\/?[a-z])/i.test(value)) {
+        let start = 0;
+        for (const separator of value.matchAll(/\r?\n[ \t]*\r?\n/g)) {
+            if (offset <= separator.index)
+                return value.slice(start, separator.index).trim() ? separator.index : null;
+            start = separator.index + separator[0].length;
+            if (offset < start) return null;
+        }
+        return value.slice(start).trim() ? value.length : null;
+    }
+
+    const tags = /<!--[\s\S]*?-->|<(\/?)([a-z][a-z0-9-]*)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+    const containers = [];
+    for (const match of value.matchAll(tags)) {
+        const [token, close, name] = match;
+        if (!name) continue;
+        const tag = name.toLowerCase();
+        const end = match.index + token.length;
+        if (tag === 'img' || tag === 'br' || tag === 'hr') continue;
+        if (!close) {
+            if (!token.endsWith('/>')) containers.push({ tag, start: end });
+            continue;
+        }
+        const opened = containers.pop();
+        if (opened?.tag !== tag) return null;
+        if (tag === 'p' && !containers.length && offset >= opened.start && offset <= match.index)
+            return end;
+    }
+    return null;
+}
+
 export const hasDraftImage = (value, id) => imageReferenceCount(value, id) > 0;
 
 function captionPlacement(value, id) {

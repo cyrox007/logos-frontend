@@ -10,6 +10,7 @@ import {
     draftImageBlock,
     draftImageCount,
     draftImageLimitReached,
+    draftImageParagraphEnd,
     hasDraftImage,
     removeDraftImage,
     updateDraftImageAlt,
@@ -59,6 +60,19 @@ test('Закрытое изображение хранит только ID и б
     assert.equal(removeDraftImage(text, uid), '<p>До</p>\n\n<p>После</p>');
     assert.equal(draftImageBlock(uid, 'ю'.repeat(301)), null);
     assert.equal(draftImageBlock('not-an-id', ''), null);
+});
+
+test('Место иллюстрации вычисляется только после целого абзаца вне составных блоков', () => {
+    const html = '<p>А <em>вместе</em></p><table><tr><td><p>Таблица</p></td></tr></table><p>Б</p>';
+    assert.equal(draftImageParagraphEnd(html, html.indexOf('вместе')), html.indexOf('<table>'));
+    assert.equal(draftImageParagraphEnd(html, html.indexOf('Таблица')), null);
+    assert.equal(draftImageParagraphEnd(html, html.indexOf('Б')), html.length);
+    assert.equal(draftImageParagraphEnd('<p>Незакрытый', 4), null);
+    assert.equal(draftImageParagraphEnd('<p>А</p>\n<pre>Код</pre>', 14), null);
+    const plain = 'Первый абзац\nвторая строка\n\nВторой абзац';
+    assert.equal(draftImageParagraphEnd(plain, plain.indexOf('вторая')), plain.indexOf('\n\n'));
+    assert.equal(draftImageParagraphEnd(plain, plain.indexOf('Второй')), plain.length);
+    assert.equal(draftImageParagraphEnd('```js\nconst x = 1;\n```', 8), null);
 });
 
 test('Лимит черновика учитывает каждую вставку, включая повтор одного изображения', () => {

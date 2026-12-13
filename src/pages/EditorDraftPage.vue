@@ -354,6 +354,7 @@
             :request="request"
             :draft-content="content"
             :edit-disabled="!canEditImage"
+            :has-paragraph-position="imageParagraphEnd !== null"
             @insert-image="insertImage"
             @update-image-alt="updateImageAlt"
             @update-image-caption="updateImageCaption"
@@ -385,6 +386,7 @@
                     ref="editorBody"
                     v-model="content"
                     rows="14"
+                    @blur="rememberImageParagraph"
                     :readonly="
                         publishing ||
                         publicationUnknown ||
@@ -705,6 +707,7 @@ import {
     draftImageBlock,
     draftImageCount,
     draftImageLimitReached,
+    draftImageParagraphEnd,
     hasDraftImage,
     removeDraftImage,
     updateDraftImageAlt,
@@ -808,6 +811,7 @@ const draft = ref(null);
 const serverDraft = ref(null);
 const conflict = ref(null);
 const editorBody = ref(null);
+const imageSpot = ref(null);
 const busy = ref(false);
 const saving = ref(false);
 const restoring = ref(false);
@@ -892,7 +896,21 @@ function approvePublicationImages(event) {
             : null;
 }
 
-function insertImage(id, alt, caption) {
+const imageParagraphEnd = computed(() => {
+    const spot = imageSpot.value;
+    if (!spot || spot.uid !== props.uid || spot.source !== content.value) return null;
+    return spot.end;
+});
+
+function rememberImageParagraph({ target }) {
+    const end =
+        target.selectionStart === target.selectionEnd
+            ? draftImageParagraphEnd(content.value, target.selectionStart)
+            : null;
+    imageSpot.value = end === null ? null : { uid: props.uid, source: content.value, end };
+}
+
+async function insertImage(id, alt, caption, afterParagraph = false) {
     if (
         !canEditImage.value ||
         draftImageLimitReached(content.value) ||
@@ -900,7 +918,25 @@ function insertImage(id, alt, caption) {
     )
         return;
     const block = draftImageBlock(id, alt, caption);
-    if (block) content.value += (content.value ? '\n\n' : '') + block;
+    if (!block) return;
+    if (!afterParagraph) {
+        content.value += (content.value ? '\n\n' : '') + block;
+        return;
+    }
+    const end = imageParagraphEnd.value;
+    if (end === null) return;
+    const uid = props.uid;
+    const inserted = content.value.slice(0, end) + '\n\n' + block;
+    const suffix = content.value.slice(end);
+    const next = inserted + (suffix ? '\n\n' : '') + suffix;
+    imageSpot.value = null;
+    content.value = next;
+    await nextTick();
+    const input = editorBody.value;
+    if (props.uid === uid && input && content.value === next) {
+        input.focus();
+        input.setSelectionRange(inserted.length, inserted.length);
+    }
 }
 
 function updateImageAlt(id, alt) {

@@ -143,11 +143,26 @@
                 >
                     Применить подпись
                 </button>
+                <template v-if="!imageAttached">
+                    <p v-if="!hasParagraphPosition" class="muted">
+                        Чтобы вставить изображение в середину статьи, поставьте курсор в обычном
+                        абзаце текста.
+                    </p>
+                    <button
+                        v-else
+                        type="button"
+                        class="button button--outline"
+                        :aria-disabled="attachmentDisabled"
+                        @click="toggleAttachment(true)"
+                    >
+                        Вставить после абзаца
+                    </button>
+                </template>
                 <button
                     type="button"
                     class="button button--outline"
                     :aria-disabled="attachmentDisabled"
-                    @click="toggleAttachment"
+                    @click="toggleAttachment(false)"
                 >
                     {{ imageAttached ? 'Убрать из черновика' : 'Вставить в конец черновика' }}
                 </button>
@@ -173,7 +188,8 @@ import {
 const props = defineProps({
     request: { type: Function, required: true },
     draftContent: { type: String, required: true },
-    editDisabled: { type: Boolean, default: false }
+    editDisabled: { type: Boolean, default: false },
+    hasParagraphPosition: { type: Boolean, default: false }
 });
 const emit = defineEmits([
     'session-expired',
@@ -277,10 +293,15 @@ const attachmentDisabled = computed(
         (imageAttached.value ? attachedAlt.value === null : imageLimitReached.value)
 );
 
-function toggleAttachment() {
-    if (!selected.value || attachmentDisabled.value) return;
+function toggleAttachment(afterParagraph) {
+    if (
+        !selected.value ||
+        attachmentDisabled.value ||
+        (afterParagraph && !props.hasParagraphPosition)
+    )
+        return;
     if (imageAttached.value) emit('remove-image', selected.value.id);
-    else emit('insert-image', selected.value.id, alt.value, caption.value);
+    else emit('insert-image', selected.value.id, alt.value, caption.value, afterParagraph);
 }
 
 function releaseImage() {
