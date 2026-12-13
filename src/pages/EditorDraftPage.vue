@@ -397,8 +397,24 @@
                     "
                 ></textarea>
                 <details class="draft-blocks">
-                    <summary>Добавить сноску</summary>
-                    <p class="muted">Поставьте курсор в тексте, где нужна цифра сноски.</p>
+                    <summary>Сноски</summary>
+                    <template v-if="footnotes.length">
+                        <label for="editor-footnote-select">Выбрать сноску</label>
+                        <select
+                            id="editor-footnote-select"
+                            :value="selectedFootnote"
+                            @change="selectFootnote($event.target.value)"
+                            :disabled="!canEditImage"
+                        >
+                            <option value="">Новая сноска</option>
+                            <option v-for="note in footnotes" :key="note.id" :value="note.id">
+                                {{ note.number }}. {{ note.detail.slice(0, 80) }}
+                            </option>
+                        </select>
+                    </template>
+                    <p v-if="!selectedFootnote" class="muted">
+                        Поставьте курсор в тексте, где нужна цифра сноски.
+                    </p>
                     <label for="editor-footnote">Текст сноски</label>
                     <textarea
                         id="editor-footnote"
@@ -422,9 +438,18 @@
                         type="button"
                         class="button button--outline"
                         :disabled="!canEditImage || !footnoteText.trim()"
-                        @click="insertFootnote"
+                        @click="commitFootnote()"
                     >
-                        Вставить сноску
+                        {{ selectedFootnote ? 'Применить изменения сноски' : 'Вставить сноску' }}
+                    </button>
+                    <button
+                        v-if="selectedFootnote"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="!canEditImage"
+                        @click="commitFootnote(true)"
+                    >
+                        Удалить сноску
                     </button>
                     <p v-if="footnoteError" role="status">{{ footnoteError }}</p>
                 </details>
@@ -737,6 +762,8 @@ import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import PublicContentService from '@/API/PublicContentService';
 import {
+    changeDraftFootnote,
+    draftFootnotes,
     draftImageBlock,
     draftImageCount,
     draftImageLimitReached,
@@ -852,6 +879,9 @@ const footnoteSpot = ref(null);
 const footnoteText = ref('');
 const footnoteSource = ref('');
 const footnoteError = ref('');
+const selectedFootnote = ref('');
+const footnotes = computed(() => draftFootnotes(content.value));
+let footnoteSnapshot = null;
 const busy = ref(false);
 const saving = ref(false);
 const restoring = ref(false);
@@ -956,34 +986,57 @@ function rememberImageParagraph({ target }) {
     imageSpot.value = end === null ? null : { uid: props.uid, source: content.value, end };
 }
 
-async function insertFootnote() {
-    const spot = footnoteSpot.value;
+function selectFootnote(id) {
+    const note = footnotes.value.find(item => item.id === id);
+    selectedFootnote.value = note?.id ?? '';
+    footnoteText.value = note?.detail ?? '';
+    footnoteSource.value = note?.source ?? '';
+    footnoteError.value = '';
+    footnoteSnapshot = note ? { uid: props.uid, content: content.value } : null;
+}
+
+async function commitFootnote(remove = false) {
     if (!canEditImage.value) return;
-    if (footnoteSource.value.trim() && !footnoteSourceUrl(footnoteSource.value.trim())) {
+    if (!remove && footnoteSource.value.trim() && !footnoteSourceUrl(footnoteSource.value.trim())) {
         footnoteError.value = 'Укажите полную HTTPS-ссылку на источник без логина и пароля.';
         return;
     }
-    const result =
-        spot?.uid === props.uid && spot.source === content.value
-            ? insertDraftFootnote(
-                  content.value,
-                  spot.end,
-                  'note-' + crypto.randomUUID().replace(/-/g, ''),
-                  footnoteText.value,
-                  footnoteSource.value
-              )
-            : null;
+    const uid = props.uid;
+    const spot = footnoteSpot.value;
+    let result = null;
+    if (selectedFootnote.value) {
+        if (footnoteSnapshot?.uid !== uid || footnoteSnapshot.content !== content.value) {
+            footnoteError.value = 'Текст изменился. Выберите сноску заново.';
+            return;
+        }
+        if (remove && !window.confirm('Удалить сноску и её отметки в тексте?')) return;
+        result = changeDraftFootnote(
+            content.value,
+            selectedFootnote.value,
+            footnoteText.value,
+            footnoteSource.value,
+            remove
+        );
+    } else if (spot?.uid === uid && spot.source === content.value && !remove) {
+        result = insertDraftFootnote(
+            content.value,
+            spot.end,
+            'note-' + crypto.randomUUID().replace(/-/g, ''),
+            footnoteText.value,
+            footnoteSource.value
+        );
+    }
     if (!result) {
-        footnoteError.value = 'Поставьте курсор внутри обычного текста, не в ссылке или разметке.';
+        footnoteError.value = selectedFootnote.value
+            ? 'Сноску нельзя изменить. Проверьте текст и выберите сноску заново.'
+            : 'Поставьте курсор внутри обычного текста, не в ссылке или разметке.';
         return;
     }
-    footnoteText.value = '';
-    footnoteSource.value = '';
-    footnoteError.value = '';
+    selectFootnote('');
     footnoteSpot.value = null;
     content.value = result.content;
     await nextTick();
-    if (props.uid === spot.uid && content.value === result.content) {
+    if (props.uid === uid && content.value === result.content) {
         editorBody.value?.focus({ preventScroll: true });
         editorBody.value?.setSelectionRange(result.caret, result.caret);
     }

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     DRAFT_IMAGE_PLACEMENT_LIMIT,
+    changeDraftFootnote,
+    draftFootnotes,
     draftArticleOptions,
     draftNavigationBlock,
     draftSectionOptions,
@@ -342,4 +344,53 @@ test('Сноска принимает HTTPS-источник, но не акти
         assert.equal(footnoteSourceUrl(value), null);
         assert.equal(insertDraftFootnote('<p>Example</p>', 9, id, 'Section 4', value), null);
     }
+});
+
+test('Сохранённая сноска правится по ID и удаляет только свои отметки', () => {
+    const a = 'note-' + 'a'.repeat(32);
+    const b = 'note-' + 'b'.repeat(32);
+    const reference = id => '<sup><a href="#' + id + '">[*]</a></sup>';
+    const fakeCode = '<pre>&lt;sup&gt;показать разметку&lt;/sup&gt;</pre>';
+    const unrelated = '<p id="bibliography">Библиография</p>';
+    const src =
+        '<p>Сначала' +
+        reference(b) +
+        '</p><p>Затем' +
+        reference(a) +
+        reference(b) +
+        '</p>' +
+        fakeCode +
+        '<p id="' +
+        a +
+        '">А</p><p id="' +
+        b +
+        '">Б</p>' +
+        unrelated;
+    assert.deepEqual(
+        draftFootnotes(src).map(({ id, number }) => [id, number]),
+        [
+            [b, 1],
+            [a, 2]
+        ]
+    );
+    const changed = changeDraftFootnote(src, b, 'Правка & новое', 'https://example.test/a?b=1&c=2');
+    assert.equal(
+        changed.content,
+        src.replace('>Б</p>', '>Правка &amp; новое<br>https://example.test/a?b=1&amp;c=2</p>')
+    );
+    assert.equal(changed.caret, src.indexOf(reference(b)));
+    const removed = changeDraftFootnote(changed.content, b, '', '', true);
+    assert.equal(
+        removed.content,
+        src.replaceAll(reference(b), '').replace('<p id="' + b + '">Б</p>', '')
+    );
+    assert.deepEqual(
+        draftFootnotes(removed.content).map(({ id, number }) => [id, number]),
+        [[a, 1]]
+    );
+    assert.equal(
+        changeDraftFootnote(src + '<p id="' + b + '"><strong>Дубль</strong></p>', b, 'тест'),
+        null
+    );
+    assert.equal(changeDraftFootnote(src, b, 'текст', 'javascript:foo()'), null);
 });

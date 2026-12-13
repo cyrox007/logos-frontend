@@ -104,19 +104,106 @@ export function footnoteSourceUrl(value) {
     return null;
 }
 
-export function insertDraftFootnote(value, offset, id, detail, source = '') {
+function footnoteDefinition(id, detail, source) {
     detail = detail.trim();
     source = source.trim();
     const sourceUrl = source ? footnoteSourceUrl(source) : null;
-    if (
-        !footnoteId.test(id) ||
-        !detail ||
-        detail.length > 1000 ||
-        detail.includes('\0') ||
-        (source && !sourceUrl) ||
-        hasDraftNavigationAnchor(value, id)
-    )
-        return null;
+    return footnoteId.test(id) &&
+        detail &&
+        detail.length <= 1000 &&
+        !detail.includes('\0') &&
+        (!source || sourceUrl)
+        ? '<p id="' +
+              id +
+              '">' +
+              text(detail) +
+              (sourceUrl ? '<br>' + escapeBlockText(sourceUrl) : '') +
+              '</p>'
+        : null;
+}
+
+function locateDraftFootnotes(value) {
+    const definitions = new Map();
+    const references = new Map();
+    const stack = [];
+    for (const tag of value.matchAll(draftHtmlTags)) {
+        const [markup, close, name] = tag;
+        if (!name) continue;
+        const kind = name.toLowerCase(),
+            start = tag.index;
+        if (close) {
+            if (stack.at(-1) === kind) stack.pop();
+            else return [];
+            continue;
+        }
+        if (!stack.length && kind === 'p') {
+            const id = /^<p id="(note-[a-f0-9]{32})">$/.exec(markup)?.[1];
+            const body =
+                id &&
+                /^([^<>]{1,6000})(?:<br>([^<>]{1,3000}))?<\/p>/.exec(
+                    value.slice(start + markup.length, start + markup.length + 9008)
+                );
+            const duplicate = definitions.has(id);
+            if (id) definitions.set(id, null);
+            if (body && !duplicate) {
+                const detail = decodeBlockText(body[1]);
+                const source = body[2] ? decodeBlockText(body[2]) : '';
+                const definition = footnoteDefinition(id, detail, source);
+                const end = start + markup.length + body[0].length;
+                if (definition === value.slice(start, end)) {
+                    definitions.set(id, { id, detail, source, start, end });
+                }
+            }
+        }
+        if (stack.length === 1 && stack[0] === 'p' && markup === '<sup>') {
+            const next = /^<a href="#(note-[a-f0-9]{32})">\[\*\]<\/a><\/sup>/.exec(
+                value.slice(start + markup.length, start + markup.length + 90)
+            );
+            if (next) {
+                const id = next[1];
+                if (!references.has(id)) references.set(id, []);
+                references.get(id).push({ start, end: start + markup.length + next[0].length });
+            }
+        }
+        if (!['img', 'br', 'hr'].includes(kind) && !markup.endsWith('/>')) stack.push(kind);
+    }
+    if (stack.length) return [];
+    return [...references].flatMap(([id, refs]) => {
+        const definition = definitions.get(id);
+        return definition &&
+            refs.every(ref => ref.end <= definition.start || ref.start >= definition.end)
+            ? [{ ...definition, refs }]
+            : [];
+    });
+}
+
+export const draftFootnotes = value =>
+    locateDraftFootnotes(value).map(({ id, detail, source }, index) => ({
+        id,
+        detail,
+        source,
+        number: index + 1
+    }));
+
+export function changeDraftFootnote(value, id, detail, source = '', remove = false) {
+    const selected = locateDraftFootnotes(value).find(note => note.id === id);
+    if (!selected) return null;
+    const body = remove ? '' : footnoteDefinition(id, detail, source);
+    if (body === null) return null;
+    const ranges = [{ start: selected.start, end: selected.end, body }];
+    if (remove) ranges.push(...selected.refs.map(ref => ({ ...ref, body: '' })));
+    ranges.sort((a, b) => b.start - a.start);
+    const caret =
+        selected.refs[0].start -
+        (remove && selected.end <= selected.refs[0].start ? selected.end - selected.start : 0);
+    for (const range of ranges)
+        value = value.slice(0, range.start) + range.body + value.slice(range.end);
+    return { content: value, caret };
+}
+
+export function insertDraftFootnote(value, offset, id, detail, source = '') {
+    const definition = footnoteDefinition(id, detail, source);
+    if (!definition || hasDraftNavigationAnchor(value, id)) return null;
     const paragraph = draftParagraph(value, offset);
     if (!paragraph) return null;
 
@@ -154,17 +241,7 @@ export function insertDraftFootnote(value, offset, id, detail, source = '') {
         ? escapeBlockText(value.slice(offset, paragraph.end)) + '</p>' + value.slice(paragraph.end)
         : value.slice(offset);
     return {
-        // The API already preserves harmless text and BR. No new href validator or exception is needed.
-        content:
-            prefix +
-            marker +
-            suffix +
-            '\n\n<p id="' +
-            id +
-            '">' +
-            text(detail) +
-            (sourceUrl ? '<br>' + escapeBlockText(sourceUrl) : '') +
-            '</p>',
+        content: prefix + marker + suffix + '\n\n' + definition,
         caret: prefix.length + marker.length
     };
 }
