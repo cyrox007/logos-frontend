@@ -887,6 +887,7 @@ const saving = ref(false);
 const restoring = ref(false);
 const restoreUnknown = ref(false);
 const autosavePaused = ref(false);
+let uncertainSave = null;
 const publishing = ref(false);
 const publishedVersion = ref(null);
 const publicationUnknown = ref(false);
@@ -1124,6 +1125,7 @@ async function request(
 }
 
 function accept(result) {
+    uncertainSave = null;
     draft.value = result;
     publicationNotice.value = '';
     title.value = result.title;
@@ -1170,6 +1172,24 @@ async function execute(action) {
     }
 }
 
+function reconcileSave(current) {
+    const submitted = uncertainSave;
+    uncertainSave = null;
+    if (current.version === submitted.expected_version) return;
+    if (
+        current.version === submitted.expected_version + 1 &&
+        current.title === submitted.title &&
+        current.content === submitted.content
+    ) {
+        // The server received our save. Keep edits made while it was in flight.
+        draft.value = current;
+        autosavePaused.value = false;
+        return;
+    }
+    conflict.value = current.version;
+    serverDraft.value = current;
+}
+
 async function openDraft() {
     const result = await request(draftPath);
     if (result.status === 401) return askForKey();
@@ -1183,7 +1203,8 @@ async function openDraft() {
     restoreUnknown.value = false;
     needsLogin.value = false;
     authorized.value = true;
-    if (!dirty.value) accept(current);
+    if (uncertainSave) reconcileSave(current);
+    else if (!dirty.value) accept(current);
     else if (current.version !== draft.value.version) {
         conflict.value = current.version;
         serverDraft.value = current;
@@ -1575,6 +1596,17 @@ const login = () =>
 const save = () =>
     execute(async () => {
         if (!canSave.value) return;
+        if (uncertainSave) {
+            const result = await request(draftPath).catch(() => {
+                throw new Error('Не удалось проверить сохранение. Правки остались в форме.');
+            });
+            if (result.status === 401) return askForKey();
+            if (result.status !== 200) {
+                throw new Error('Не удалось проверить сохранение. Правки остались в форме.');
+            }
+            reconcileSave(readResult(result));
+            if (!canSave.value) return;
+        }
         return writeDraft({
             expected_version: draft.value.version,
             title: title.value,
@@ -1643,8 +1675,10 @@ async function writeDraft(submitted, restore = false) {
             );
         if (!restore) {
             autosavePaused.value = true;
-            if (failure instanceof TypeError)
+            if (failure instanceof TypeError) {
+                uncertainSave = submitted;
                 throw new Error('Нет подтверждения сохранения. Правки остались в форме.');
+            }
         }
         throw failure;
     } finally {
@@ -1726,6 +1760,7 @@ const logout = () =>
         if (dirty.value) return;
         const result = await request(sessionPath, 'DELETE');
         if (result.status !== 204) throw new Error('Не удалось завершить сеанс.');
+        uncertainSave = null;
         draft.value = null;
         publishedVersion.value = null;
         publicationUnknown.value = false;
