@@ -625,10 +625,27 @@
                     @action="loadRevision(selectedVersion)"
                 />
                 <section v-if="revision" aria-labelledby="revision-heading">
-                    <h3 id="revision-heading">
-                        Версия {{ revision.version }} · {{ revision.title }}
-                    </h3>
-                    <pre>{{ revision.content }}</pre>
+                    <h3 id="revision-heading">Сравнение версий</h3>
+                    <div class="revision-comparison">
+                        <section aria-labelledby="selected-revision-heading">
+                            <h4 id="selected-revision-heading">
+                                Выбранная версия {{ revision.version }}
+                            </h4>
+                            <p>{{ revision.title }}</p>
+                            <pre tabindex="0" aria-labelledby="selected-revision-heading">{{
+                                revision.content
+                            }}</pre>
+                        </section>
+                        <section aria-labelledby="saved-revision-heading">
+                            <h4 id="saved-revision-heading">
+                                Текущая сохранённая версия {{ draft.version }}
+                            </h4>
+                            <p>{{ draft.title }}</p>
+                            <pre tabindex="0" aria-labelledby="saved-revision-heading">{{
+                                draft.content
+                            }}</pre>
+                        </section>
+                    </div>
                     <p v-if="dirty" class="muted">Сначала сохраните или отмените свои правки.</p>
                     <button
                         class="button button--outline"
@@ -1936,6 +1953,22 @@ onBeforeUnmount(() => {
 }
 .draft-panel label {
     font-weight: 700;
+}
+.revision-comparison {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+.revision-comparison h4 {
+    margin: 0;
+}
+.revision-comparison p {
+    overflow-wrap: anywhere;
+}
+@media (max-width: 750px) {
+    .revision-comparison {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 .draft-panel pre {
     white-space: pre-wrap;
