@@ -1,0 +1,2297 @@
+<template>
+    <main class="container draft-workspace">
+        <header class="draft-heading">
+            <div>
+                <p class="draft-label">Логос · Редакция</p>
+                <h1>{{ listMode ? 'Материалы редакции' : 'Черновик материала' }}</h1>
+                <RouterLink v-if="!listMode" :to="{ name: 'editor-drafts', query: materialQuery }">
+                    К списку материалов
+                </RouterLink>
+            </div>
+            <button
+                v-if="authorized"
+                class="button button--outline"
+                type="button"
+                :disabled="busy || mayLoseDraft"
+                @click="logout"
+            >
+                Выйти
+            </button>
+        </header>
+
+        <AsyncState
+            v-if="blocked"
+            type="error"
+            title="Редактор недоступен"
+            message="Проверьте адрес черновика и подключение HTTPS."
+        />
+        <form v-else-if="needsLogin" class="draft-panel draft-login" @submit.prevent="login">
+            <h2>Вход в редакцию</h2>
+            <p>Введите выданный ключ редактора. Он не сохраняется в браузере.</p>
+            <label for="editor-key">Ключ редактора</label>
+            <input
+                id="editor-key"
+                ref="keyInput"
+                v-model="key"
+                type="password"
+                required
+                autocomplete="off"
+            />
+            <button class="button button--primary" :disabled="busy" type="submit">
+                {{ busy ? 'Входим…' : 'Войти' }}
+            </button>
+        </form>
+
+        <LoadingSkeleton
+            v-if="busy && !needsLogin && !draft && !draftListLoaded"
+            variant="article"
+            :label="listMode ? 'Загружаем черновики…' : 'Открываем черновик…'"
+        />
+        <AsyncState v-if="error" type="error" title="Операция не завершена" :message="error" />
+        <button
+            v-if="!busy && !draft && !draftListLoaded && !blocked && !needsLogin && error"
+            class="button button--outline"
+            type="button"
+            @click="refresh"
+        >
+            {{ listMode ? 'Повторить загрузку' : 'Повторить открытие' }}
+        </button>
+
+        <form
+            v-if="listMode && authorized && draftListLoaded"
+            class="draft-panel draft-create"
+            aria-labelledby="create-heading"
+            @submit.prevent="createDraft"
+        >
+            <h2 id="create-heading">Новый черновик</h2>
+            <label for="create-title">Заголовок</label>
+            <input
+                id="create-title"
+                v-model="createTitle"
+                required
+                maxlength="255"
+                :readonly="busy"
+            />
+            <label for="create-slug">Короткий адрес материала</label>
+            <input
+                id="create-slug"
+                v-model="createSlug"
+                required
+                maxlength="255"
+                :pattern="slugPattern.source"
+                autocapitalize="none"
+                spellcheck="false"
+                aria-describedby="create-slug-help"
+                :readonly="busy"
+            />
+            <p id="create-slug-help" class="muted">
+                Латинские строчные буквы, цифры и дефисы. Например, pervaya-statya.
+            </p>
+            <label for="create-category">Категория (необязательно)</label>
+            <select
+                id="create-category"
+                ref="categorySelect"
+                v-model="createCategory"
+                :disabled="busy || categoriesLoading || !!categoriesError"
+            >
+                <option value="">Без категории</option>
+                <option v-for="category in categoryOptions" :key="category.id" :value="category.id">
+                    {{ category.label }}
+                </option>
+            </select>
+            <p v-if="categoriesLoading" class="muted" role="status">Загружаем категории…</p>
+            <p v-else-if="!categoriesError && !categoryOptions.length" class="muted" role="status">
+                Категорий пока нет.
+            </p>
+            <AsyncState
+                v-if="categoriesError"
+                type="error"
+                title="Категории недоступны"
+                :message="categoriesError"
+                action-label="Повторить загрузку категорий"
+                @action="loadCategories"
+            />
+            <button
+                v-else-if="categoryRejected"
+                type="button"
+                class="button button--outline"
+                :disabled="busy"
+                @click="loadCategories"
+            >
+                Обновить категории
+            </button>
+            <button
+                ref="categoryOpen"
+                type="button"
+                class="button button--outline"
+                :aria-expanded="categoryFormOpen"
+                aria-controls="editor-category-form"
+                :disabled="busy || categoriesLoading || !!categoriesError"
+                @click="toggleCategoryForm"
+            >
+                {{ categoryFormOpen ? 'Скрыть форму рубрики' : 'Новая рубрика' }}
+            </button>
+            <p v-if="categoryNotice && !categoryFormOpen" class="muted" role="status">
+                {{ categoryNotice }}
+            </p>
+            <button type="submit" class="button button--primary" :disabled="busy || !canCreate">
+                {{ creating ? 'Создаём…' : 'Создать черновик' }}
+            </button>
+            <div v-if="creationUnknown">
+                <p role="status">
+                    Не удалось подтвердить создание. Обновите список и найдите черновик по
+                    заголовку, прежде чем отправлять форму снова.
+                </p>
+                <button
+                    type="button"
+                    class="button button--outline"
+                    :disabled="busy"
+                    @click="checkCreation"
+                >
+                    Обновить список
+                </button>
+            </div>
+        </form>
+
+        <form
+            v-if="listMode && authorized && draftListLoaded"
+            v-show="categoryFormOpen"
+            id="editor-category-form"
+            class="draft-panel draft-create"
+            aria-labelledby="category-create-heading"
+            aria-describedby="category-public-visibility"
+            @submit.prevent="submitCategory"
+            @keydown.esc.prevent.stop="toggleCategoryForm"
+        >
+            <h2 id="category-create-heading">Создание рубрики</h2>
+            <p id="category-public-visibility" class="muted">
+                Новая рубрика сразу появится в публичном каталоге. Статья не будет опубликована.
+            </p>
+            <label for="category-title">Название рубрики</label>
+            <input
+                id="category-title"
+                ref="categoryTitleInput"
+                v-model="categoryTitle"
+                required
+                maxlength="50"
+                :readonly="busy || !!categoryOutcomeUnknown"
+            />
+            <label for="category-slug">Короткий адрес рубрики</label>
+            <input
+                id="category-slug"
+                v-model="categorySlug"
+                required
+                maxlength="255"
+                :pattern="slugPattern.source"
+                autocapitalize="none"
+                spellcheck="false"
+                aria-describedby="category-slug-help"
+                :readonly="busy || !!categoryOutcomeUnknown"
+            />
+            <p id="category-slug-help" class="muted">Латинские строчные буквы, цифры и дефисы.</p>
+            <label for="category-parent">Родительская рубрика</label>
+            <select
+                id="category-parent"
+                v-model="categoryParent"
+                :disabled="
+                    busy || categoriesLoading || !!categoriesError || !!categoryOutcomeUnknown
+                "
+            >
+                <option value="">Верхний уровень</option>
+                <option v-for="category in categoryOptions" :key="category.id" :value="category.id">
+                    {{ category.label }}
+                </option>
+            </select>
+            <p v-if="categoryError" role="alert">{{ categoryError }}</p>
+            <p v-if="categoryOutcomeUnknown" role="status">
+                Создание не подтверждено. Проверьте список рубрик перед повтором.
+            </p>
+            <button
+                v-if="categoryOutcomeUnknown"
+                type="button"
+                class="button button--outline"
+                :disabled="busy || categoriesLoading"
+                @click="checkCategoryOutcome"
+            >
+                Проверить, создана ли рубрика
+            </button>
+            <button
+                v-else
+                type="submit"
+                class="button button--primary"
+                :disabled="busy || !canCreateCategory"
+            >
+                Создать рубрику
+            </button>
+            <button
+                type="button"
+                class="button button--outline"
+                :disabled="busy"
+                @click="toggleCategoryForm"
+            >
+                Закрыть форму
+            </button>
+        </form>
+
+        <section
+            v-if="listMode && authorized && draftListLoaded"
+            class="draft-panel"
+            aria-labelledby="materials-heading"
+        >
+            <h2 id="materials-heading">Материалы</h2>
+            <div class="materials-workspace">
+                <nav aria-label="Рубрики материалов" class="material-rubrics">
+                    <h3>Рубрики</h3>
+                    <ul>
+                        <li>
+                            <button
+                                class="button button--outline"
+                                type="button"
+                                :aria-disabled="busy ? 'true' : null"
+                                :aria-pressed="materialCategory === ''"
+                                @click="filterMaterialCategory('')"
+                            >
+                                Все рубрики
+                            </button>
+                        </li>
+                        <li v-for="category in categoryOptions" :key="category.id">
+                            <button
+                                class="button button--outline"
+                                type="button"
+                                :aria-label="category.label"
+                                :data-depth="Math.min(category.depth, 3)"
+                                :aria-disabled="busy ? 'true' : null"
+                                :aria-pressed="materialCategory === category.id"
+                                @click="filterMaterialCategory(category.id)"
+                            >
+                                {{ category.title }}
+                            </button>
+                        </li>
+                    </ul>
+                    <p v-if="categoriesLoading" class="muted" role="status">Загружаем рубрики…</p>
+                    <button
+                        v-else-if="categoriesError"
+                        class="button button--outline"
+                        type="button"
+                        @click="loadCategories"
+                    >
+                        Повторить загрузку рубрик
+                    </button>
+                </nav>
+                <div class="material-results">
+                    <div class="draft-actions" role="group" aria-label="Статус материалов">
+                        <button
+                            v-for="filter in materialFilters"
+                            :key="filter.value"
+                            class="button button--outline"
+                            type="button"
+                            :aria-disabled="busy ? 'true' : null"
+                            :aria-pressed="materialStatus === filter.value"
+                            @click="filterMaterials(filter.value)"
+                        >
+                            {{ filter.label }}
+                        </button>
+                    </div>
+                    <AsyncState v-if="!draftRows.length" :title="emptyMaterials" />
+                    <ul
+                        v-else
+                        ref="materialList"
+                        class="history-list draft-list"
+                        aria-label="Материалы"
+                    >
+                        <li v-for="row in draftRows" :key="row.publication_id" tabindex="-1">
+                            <RouterLink
+                                v-if="row.status === 'draft'"
+                                class="button button--outline"
+                                :to="{
+                                    name: 'editor-draft',
+                                    params: { uid: row.publication_id },
+                                    query: materialQuery
+                                }"
+                            >
+                                {{ row.title || 'Без названия' }}
+                            </RouterLink>
+                            <RouterLink
+                                v-else-if="row.status === 'published'"
+                                class="button button--outline"
+                                :to="{
+                                    name: 'publication',
+                                    params: {
+                                        catName: row.category_slug || 'materials',
+                                        slug: row.slug
+                                    }
+                                }"
+                            >
+                                {{ row.title || 'Без названия' }}
+                            </RouterLink>
+                            <strong v-else>{{ row.title || 'Без названия' }}</strong>
+                            <span class="muted">{{ materialStatusLabels[row.status] }}</span>
+                            <time :datetime="row.updated_at">{{ formatDate(row.updated_at) }}</time>
+                        </li>
+                    </ul>
+                    <button
+                        v-if="draftBefore !== null"
+                        class="button button--outline"
+                        type="button"
+                        :aria-disabled="busy ? 'true' : null"
+                        @click="loadMoreDrafts"
+                    >
+                        {{
+                            materialPageLoading
+                                ? 'Загружаем…'
+                                : materialPageFailed
+                                ? 'Повторить загрузку'
+                                : 'Показать ещё'
+                        }}
+                    </button>
+                    <p class="muted" role="status">{{ materialPageNotice }}</p>
+                </div>
+            </div>
+        </section>
+
+        <EditorMediaPanel
+            v-if="draft && authorized"
+            :request="request"
+            :draft-content="content"
+            :edit-disabled="!canEditImage"
+            :has-paragraph-position="imageParagraphEnd !== null"
+            @insert-image="insertImage"
+            @update-image-alt="updateImageAlt"
+            @update-image-caption="updateImageCaption"
+            @remove-image="removeImage"
+            @toggle-image-pair="changeImagePair"
+            class="draft-panel"
+            @session-expired="askForKey"
+        />
+
+        <form v-if="draft" class="draft-grid" @submit.prevent="save">
+            <section class="draft-panel draft-fields" aria-label="Содержимое черновика">
+                <label for="editor-title">Заголовок</label>
+                <input
+                    id="editor-title"
+                    v-model="title"
+                    type="text"
+                    required
+                    maxlength="255"
+                    :readonly="
+                        publishing ||
+                        publicationUnknown ||
+                        restoring ||
+                        restoreUnknown ||
+                        publishedVersion !== null
+                    "
+                />
+                <label for="editor-body">Текст</label>
+                <textarea
+                    id="editor-body"
+                    ref="editorBody"
+                    v-model="content"
+                    rows="14"
+                    @blur="rememberImageParagraph"
+                    :readonly="
+                        publishing ||
+                        publicationUnknown ||
+                        restoring ||
+                        restoreUnknown ||
+                        publishedVersion !== null
+                    "
+                ></textarea>
+                <details class="draft-blocks">
+                    <summary>Сноски</summary>
+                    <template v-if="footnotes.length">
+                        <label for="editor-footnote-select">Выбрать сноску</label>
+                        <select
+                            id="editor-footnote-select"
+                            :value="selectedFootnote"
+                            @change="selectFootnote($event.target.value)"
+                            :disabled="!canEditImage"
+                        >
+                            <option value="">Новая сноска</option>
+                            <option v-for="note in footnotes" :key="note.id" :value="note.id">
+                                {{ note.number }}. {{ note.detail.slice(0, 80) }}
+                            </option>
+                        </select>
+                    </template>
+                    <p v-if="!selectedFootnote" class="muted">
+                        Поставьте курсор в тексте, где нужна цифра сноски.
+                    </p>
+                    <label for="editor-footnote">Текст сноски</label>
+                    <textarea
+                        id="editor-footnote"
+                        v-model="footnoteText"
+                        rows="3"
+                        maxlength="1000"
+                        :disabled="!canEditImage"
+                    ></textarea>
+                    <label for="editor-footnote-source"
+                        >HTTPS-ссылка на источник (необязательно)</label
+                    >
+                    <input
+                        id="editor-footnote-source"
+                        v-model="footnoteSource"
+                        type="text"
+                        inputmode="url"
+                        maxlength="500"
+                        :disabled="!canEditImage"
+                    />
+                    <button
+                        type="button"
+                        class="button button--outline"
+                        :disabled="!canEditImage || !footnoteText.trim()"
+                        @click="commitFootnote()"
+                    >
+                        {{ selectedFootnote ? 'Применить изменения сноски' : 'Вставить сноску' }}
+                    </button>
+                    <button
+                        v-if="selectedFootnote"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="!canEditImage"
+                        @click="commitFootnote(true)"
+                    >
+                        Удалить сноску
+                    </button>
+                    <p v-if="footnoteError" role="status">{{ footnoteError }}</p>
+                </details>
+                <details open class="draft-blocks">
+                    <summary>Вставить блок</summary>
+                    <FlowBlockEditor
+                        v-model="content"
+                        @editing-change="flowEditing = $event"
+                        v-if="!articleBlockEditing"
+                        :disabled="
+                            busy ||
+                            publishing ||
+                            publicationUnknown ||
+                            restoring ||
+                            restoreUnknown ||
+                            publishedVersion !== null
+                        "
+                    />
+                    <ArticleBlockEditor
+                        v-model="content"
+                        @editing-change="articleBlockEditing = $event"
+                        @navigation-insert="editorBody?.focus({ preventScroll: true })"
+                        v-if="!flowEditing"
+                        :disabled="
+                            busy ||
+                            publishing ||
+                            publicationUnknown ||
+                            restoring ||
+                            restoreUnknown ||
+                            publishedVersion !== null
+                        "
+                    />
+                </details>
+            </section>
+            <aside
+                class="draft-panel draft-actions"
+                :class="{ 'draft-actions--sticky': conflict === null }"
+                aria-label="Действия с материалом"
+            >
+                <p class="draft-label">Статус</p>
+                <p ref="draftStatus" role="status" aria-live="polite" tabindex="-1">{{ status }}</p>
+                <p v-if="publishedVersion === null" class="muted">
+                    Черновик сохраняется после паузы в наборе. Сохранение не публикует материал.
+                </p>
+                <button
+                    class="button button--primary"
+                    v-if="publishedVersion === null"
+                    type="submit"
+                    :disabled="busy || !canSave"
+                >
+                    {{ saving ? 'Сохраняем…' : 'Сохранить черновик' }}
+                </button>
+                <button
+                    v-if="publishedVersion === null"
+                    ref="previewToggle"
+                    class="button button--outline"
+                    type="button"
+                    :disabled="!canUseSavedVersion"
+                    :aria-expanded="previewOpen"
+                    aria-controls="editor-preview"
+                    @click="togglePreview"
+                >
+                    {{ previewOpen ? 'Скрыть предпросмотр' : 'Предпросмотр статьи' }}
+                </button>
+                <div
+                    v-if="publicationImageCount && publishedVersion === null"
+                    class="publication-images"
+                >
+                    <p id="publication-images-note" class="muted">
+                        Изображений в сохранённой версии: {{ publicationImageCount }}. Читателям
+                        будут доступны только их копии в этой статье. Оригиналы останутся в закрытой
+                        медиатеке.
+                    </p>
+                    <label>
+                        <input
+                            type="checkbox"
+                            :checked="imagesApproved"
+                            :disabled="!canUseSavedVersion"
+                            aria-describedby="publication-images-note"
+                            @change="approvePublicationImages"
+                        />
+                        Опубликовать копии изображений
+                    </label>
+                </div>
+                <button
+                    v-if="publishedVersion === null"
+                    class="button button--outline"
+                    type="button"
+                    :disabled="!canPublish"
+                    @click="publish"
+                >
+                    {{ publishing ? 'Публикуем…' : 'Опубликовать' }}
+                </button>
+                <button
+                    v-if="(publicationUnknown || restoreUnknown) && authorized"
+                    class="button button--outline"
+                    type="button"
+                    :disabled="busy"
+                    @click="refresh"
+                >
+                    {{
+                        publicationUnknown
+                            ? 'Проверить публикацию'
+                            : 'Проверить состояние черновика'
+                    }}
+                </button>
+                <template v-if="conflict !== null">
+                    <p role="alert">
+                        На сервере версия {{ conflict }}.
+                        <span v-if="dirty">Ваши правки остались в форме.</span>
+                    </p>
+                    <button
+                        class="button button--outline"
+                        type="button"
+                        :disabled="busy || !authorized"
+                        @click="compare"
+                    >
+                        Посмотреть версию сервера
+                    </button>
+                    <details v-if="serverDraft" open>
+                        <summary>Версия {{ serverDraft.version }} на сервере</summary>
+                        <strong>{{ serverDraft.title }}</strong>
+                        <pre>{{ serverDraft.content }}</pre>
+                        <button
+                            class="button button--outline"
+                            type="button"
+                            :disabled="busy"
+                            @click="useServer"
+                        >
+                            {{ dirty ? 'Отбросить мои правки' : 'Принять версию сервера' }}
+                        </button>
+                    </details>
+                </template>
+            </aside>
+        </form>
+
+        <section
+            v-if="previewOpen && canUseSavedVersion"
+            id="editor-preview"
+            class="draft-panel draft-preview"
+            aria-labelledby="preview-heading"
+        >
+            <h2 id="preview-heading" ref="previewHeading" tabindex="-1">Предпросмотр статьи</h2>
+            <p class="muted">Сохранённая версия {{ draft.version }}. Материал не опубликован.</p>
+            <button type="button" class="button button--outline" @click="dismissPreview">
+                Вернуться к редактору
+            </button>
+            <LoadingSkeleton
+                v-if="previewLoading"
+                variant="article"
+                label="Загружаем предпросмотр…"
+            />
+            <AsyncState
+                v-else-if="previewStale"
+                type="error"
+                title="На сервере другая версия черновика"
+                message="Обновите черновик, затем откройте предпросмотр снова."
+                action-label="Обновить черновик"
+                @action="refreshForPreview"
+            />
+            <AsyncState
+                v-else-if="previewError"
+                type="error"
+                title="Не удалось открыть предпросмотр"
+                action-label="Повторить предпросмотр"
+                @action="loadPreview"
+            />
+            <article v-else-if="preview" class="article-sheet" aria-labelledby="preview-title">
+                <h3 id="preview-title">{{ preview.title }}</h3>
+                <details v-if="previewSections.length" class="preview-outline">
+                    <summary>Оглавление предпросмотра</summary>
+                    <nav aria-label="Разделы предпросмотра">
+                        <ul>
+                            <li v-for="section in previewSections" :key="section.id">
+                                <button
+                                    type="button"
+                                    :class="{ 'preview-outline__subsection': section.level === 3 }"
+                                    @click="previewContent?.goToSection(section.id)"
+                                >
+                                    {{ section.title }}
+                                </button>
+                            </li>
+                        </ul>
+                    </nav>
+                </details>
+                <ArticleContent ref="previewContent" :html="preview.html" />
+            </article>
+        </section>
+
+        <section
+            v-if="canReadHistory"
+            class="draft-panel draft-history"
+            aria-labelledby="history-heading"
+        >
+            <h2 id="history-heading">История версий</h2>
+            <p class="muted">Просмотр версии не изменяет и не публикует черновик.</p>
+            <button
+                type="button"
+                class="button button--outline"
+                aria-controls="editor-history"
+                ref="historyToggle"
+                :aria-expanded="historyOpen"
+                @click="toggleHistory"
+            >
+                {{ historyOpen ? 'Скрыть историю' : 'Показать историю' }}
+            </button>
+            <div v-if="historyOpen" id="editor-history" class="history-body">
+                <LoadingSkeleton
+                    v-if="historyLoading"
+                    variant="article"
+                    label="Загружаем историю…"
+                />
+                <AsyncState
+                    v-if="historyError"
+                    type="error"
+                    title="Не удалось загрузить версии"
+                    :action-label="historyBefore === null ? 'Повторить загрузку' : ''"
+                    @action="loadHistory"
+                />
+                <AsyncState
+                    v-if="historyLoaded && !historyRows.length"
+                    title="Сохранённых версий пока нет"
+                />
+                <ul
+                    v-if="historyRows.length"
+                    ref="historyList"
+                    class="history-list"
+                    aria-label="Сохранённые версии"
+                >
+                    <li v-for="row in historyRows" :key="row.version">
+                        <button
+                            class="button button--outline"
+                            type="button"
+                            :aria-pressed="selectedVersion === row.version"
+                            :data-history-version="row.version"
+                            @click="loadRevision(row.version)"
+                        >
+                            Версия {{ row.version }} · {{ row.title }}
+                        </button>
+                        <time :datetime="row.created_at">{{ formatDate(row.created_at) }}</time>
+                    </li>
+                </ul>
+                <button
+                    v-if="historyBefore !== null"
+                    ref="historyMore"
+                    :aria-disabled="historyLoading"
+                    class="button button--outline"
+                    type="button"
+                    @click="loadHistory"
+                >
+                    {{ historyError ? 'Повторить загрузку' : 'Показать более ранние' }}
+                </button>
+                <LoadingSkeleton
+                    v-if="revisionLoading"
+                    variant="article"
+                    label="Загружаем версию…"
+                />
+                <AsyncState
+                    v-if="revisionError"
+                    type="error"
+                    title="Не удалось открыть версию"
+                    action-label="Повторить открытие"
+                    @action="loadRevision(selectedVersion)"
+                />
+                <section v-if="revision" aria-labelledby="revision-heading">
+                    <h3 id="revision-heading">Сравнение версий</h3>
+                    <div class="revision-comparison">
+                        <section aria-labelledby="selected-revision-heading">
+                            <h4 id="selected-revision-heading">
+                                Выбранная версия {{ revision.version }}
+                            </h4>
+                            <p>{{ revision.title }}</p>
+                            <pre tabindex="0" aria-labelledby="selected-revision-heading">{{
+                                revision.content
+                            }}</pre>
+                        </section>
+                        <section aria-labelledby="saved-revision-heading">
+                            <h4 id="saved-revision-heading">
+                                Текущая сохранённая версия {{ draft.version }}
+                            </h4>
+                            <p>{{ draft.title }}</p>
+                            <pre tabindex="0" aria-labelledby="saved-revision-heading">{{
+                                draft.content
+                            }}</pre>
+                        </section>
+                    </div>
+                    <p v-if="dirty" class="muted">Сначала сохраните или отмените свои правки.</p>
+                    <button
+                        class="button button--outline"
+                        type="button"
+                        :disabled="!canRestore"
+                        @click="restoreRevision"
+                    >
+                        {{ restoring ? 'Восстанавливаем…' : 'Восстановить как новую версию' }}
+                    </button>
+                </section>
+            </div>
+        </section>
+    </main>
+</template>
+
+<script setup>
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
+import AsyncState from '@/components/ui/AsyncState.vue';
+import ArticleContent from '@/components/article/ArticleContent.vue';
+import ArticleBlockEditor from '@/components/article/ArticleBlockEditor.vue';
+import EditorMediaPanel from '@/components/article/EditorMediaPanel.vue';
+import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
+import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
+import PublicContentService from '@/API/PublicContentService';
+import {
+    changeDraftFootnote,
+    draftFootnotes,
+    draftImageBlock,
+    draftImageCount,
+    draftImageLimitReached,
+    draftImageParagraphEnd,
+    footnoteSourceUrl,
+    hasDraftImage,
+    insertDraftFootnote,
+    removeDraftImage,
+    toggleDraftImagePair,
+    updateDraftImageAlt,
+    updateDraftImageCaption
+} from '@/domain/editor-blocks.mjs';
+
+const props = defineProps({ uid: { type: String, default: null } });
+const uidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const router = useRouter();
+const route = useRoute();
+const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const listMode = props.uid === null;
+const blocked = (!listMode && !uidPattern.test(props.uid)) || window.location.protocol !== 'https:';
+const draftListPath = '/api/editor/drafts';
+const materialListPath = '/api/editor/materials';
+const materialFilters = [
+    { value: 'all', label: 'Все' },
+    { value: 'draft', label: 'Черновики' },
+    { value: 'published', label: 'Опубликованные' },
+    { value: 'pending', label: 'Не на сайте' }
+];
+const materialStatusLabels = { draft: 'Черновик', published: 'На сайте', pending: 'Не на сайте' };
+const materialStatus = ref(
+    materialFilters.some(item => item.value === route.query.status) ? route.query.status : 'all'
+);
+const materialCategory = ref(
+    typeof route.query.category === 'string' && uidPattern.test(route.query.category)
+        ? route.query.category.toLowerCase()
+        : ''
+);
+const materialQuery = computed(() => ({
+    ...(materialStatus.value === 'all' ? {} : { status: materialStatus.value }),
+    ...(materialCategory.value ? { category: materialCategory.value } : {})
+}));
+const emptyMaterials = computed(
+    () =>
+        ({
+            all: 'Материалов пока нет',
+            draft: 'Черновиков пока нет',
+            published: 'Опубликованных статей пока нет',
+            pending: 'Нет материалов, недоступных на сайте'
+        }[materialStatus.value])
+);
+
+const draftPath = draftListPath + '/' + encodeURIComponent(props.uid);
+const draftRows = ref([]);
+const materialList = ref(null);
+const materialPageNotice = ref('');
+const materialPageLoading = ref(false);
+const materialPageFailed = ref(false);
+const draftBefore = ref(null);
+const draftListLoaded = ref(false);
+const createTitle = ref('');
+const createSlug = ref('');
+const createCategory = ref('');
+const categoryOptions = ref([]);
+const categoriesLoading = ref(false);
+const categoriesError = ref('');
+const categoryRejected = ref(false);
+const categoryFormOpen = ref(false);
+const categoryOpen = ref(null);
+const categorySelect = ref(null);
+const categoryTitleInput = ref(null);
+const categoryTitle = ref('');
+const categorySlug = ref('');
+const categoryParent = ref('');
+const categoryError = ref('');
+const categoryNotice = ref('');
+const categoryOutcomeUnknown = ref(null);
+const canCreateCategory = computed(
+    () =>
+        !categoriesLoading.value &&
+        !categoriesError.value &&
+        !categoryOutcomeUnknown.value &&
+        !!categoryTitle.value.trim() &&
+        categoryTitle.value.trim().length <= 50 &&
+        categorySlug.value.length <= 255 &&
+        slugPattern.test(categorySlug.value) &&
+        (!categoryParent.value ||
+            categoryOptions.value.some(option => option.id === categoryParent.value))
+);
+
+const creating = ref(false);
+const creationUnknown = ref(false);
+const canCreate = computed(
+    () =>
+        !creationUnknown.value &&
+        !!createTitle.value.trim() &&
+        createTitle.value.length <= 255 &&
+        createSlug.value.length <= 255 &&
+        slugPattern.test(createSlug.value)
+);
+const sessionPath = '/api/editor/session';
+const key = ref('');
+const keyInput = ref(null);
+const title = ref('');
+const content = ref('');
+const flowEditing = ref(false);
+const articleBlockEditing = ref(false);
+const draft = ref(null);
+const serverDraft = ref(null);
+const conflict = ref(null);
+const editorBody = ref(null);
+const imageSpot = ref(null);
+const footnoteSpot = ref(null);
+const footnoteText = ref('');
+const footnoteSource = ref('');
+const footnoteError = ref('');
+const selectedFootnote = ref('');
+const footnotes = computed(() => draftFootnotes(content.value));
+let footnoteSnapshot = null;
+const busy = ref(false);
+const saving = ref(false);
+const restoring = ref(false);
+const restoreUnknown = ref(false);
+const autosavePaused = ref(false);
+const publishing = ref(false);
+const publishedVersion = ref(null);
+const publicationUnknown = ref(false);
+const draftStatus = ref(null);
+const publicationNotice = ref('');
+const needsLogin = ref(false);
+const authorized = ref(false);
+const error = ref('');
+const exitWarning = 'Есть несохранённые изменения. Покинуть редактор?';
+const requests = new AbortController();
+const dirty = computed(
+    () =>
+        draft.value !== null &&
+        (title.value !== draft.value.title || content.value !== draft.value.content)
+);
+const mayLoseDraft = computed(
+    () => dirty.value || saving.value || flowEditing.value || articleBlockEditing.value
+);
+const canSave = computed(
+    () =>
+        authorized.value &&
+        !flowEditing.value &&
+        !articleBlockEditing.value &&
+        dirty.value &&
+        !!title.value.trim() &&
+        conflict.value === null &&
+        publishedVersion.value === null &&
+        !publicationUnknown.value &&
+        !restoreUnknown.value
+);
+const canAutosave = computed(() => canSave.value && !busy.value && !autosavePaused.value);
+const canUseSavedVersion = computed(
+    () =>
+        authorized.value &&
+        !flowEditing.value &&
+        !articleBlockEditing.value &&
+        !busy.value &&
+        draft.value !== null &&
+        !dirty.value &&
+        conflict.value === null &&
+        publishedVersion.value === null &&
+        !publicationUnknown.value &&
+        !restoreUnknown.value
+);
+const canEditImage = computed(
+    () =>
+        authorized.value &&
+        !!draft.value &&
+        !flowEditing.value &&
+        !articleBlockEditing.value &&
+        !busy.value &&
+        conflict.value === null &&
+        publishedVersion.value === null &&
+        !publicationUnknown.value &&
+        !restoreUnknown.value
+);
+const publicationImageCount = computed(() => draftImageCount(draft.value?.content ?? ''));
+const approvedImageVersion = ref(null);
+const imagesApproved = computed(
+    () => approvedImageVersion.value !== null && approvedImageVersion.value === draft.value?.version
+);
+const canPublish = computed(
+    () => canUseSavedVersion.value && (!publicationImageCount.value || imagesApproved.value)
+);
+watch(
+    [draft, canUseSavedVersion],
+    () => {
+        approvedImageVersion.value = null;
+    },
+    { flush: 'sync' }
+);
+
+function approvePublicationImages(event) {
+    approvedImageVersion.value =
+        event.target.checked && canUseSavedVersion.value && publicationImageCount.value
+            ? draft.value.version
+            : null;
+}
+
+const imageParagraphEnd = computed(() => {
+    const spot = imageSpot.value;
+    if (!spot || spot.uid !== props.uid || spot.source !== content.value) return null;
+    return spot.end;
+});
+
+function rememberImageParagraph({ target }) {
+    footnoteSpot.value = {
+        uid: props.uid,
+        source: content.value,
+        end: target.selectionEnd
+    };
+    footnoteError.value = '';
+    const end =
+        target.selectionStart === target.selectionEnd
+            ? draftImageParagraphEnd(content.value, target.selectionStart)
+            : null;
+    imageSpot.value = end === null ? null : { uid: props.uid, source: content.value, end };
+}
+
+function selectFootnote(id) {
+    const note = footnotes.value.find(item => item.id === id);
+    selectedFootnote.value = note?.id ?? '';
+    footnoteText.value = note?.detail ?? '';
+    footnoteSource.value = note?.source ?? '';
+    footnoteError.value = '';
+    footnoteSnapshot = note ? { uid: props.uid, content: content.value } : null;
+}
+
+async function commitFootnote(remove = false) {
+    if (!canEditImage.value) return;
+    if (!remove && footnoteSource.value.trim() && !footnoteSourceUrl(footnoteSource.value.trim())) {
+        footnoteError.value = 'Укажите полную HTTPS-ссылку на источник без логина и пароля.';
+        return;
+    }
+    const uid = props.uid;
+    const spot = footnoteSpot.value;
+    let result = null;
+    if (selectedFootnote.value) {
+        if (footnoteSnapshot?.uid !== uid || footnoteSnapshot.content !== content.value) {
+            footnoteError.value = 'Текст изменился. Выберите сноску заново.';
+            return;
+        }
+        if (remove && !window.confirm('Удалить сноску и её отметки в тексте?')) return;
+        result = changeDraftFootnote(
+            content.value,
+            selectedFootnote.value,
+            footnoteText.value,
+            footnoteSource.value,
+            remove
+        );
+    } else if (spot?.uid === uid && spot.source === content.value && !remove) {
+        result = insertDraftFootnote(
+            content.value,
+            spot.end,
+            'note-' + crypto.randomUUID().replace(/-/g, ''),
+            footnoteText.value,
+            footnoteSource.value
+        );
+    }
+    if (!result) {
+        footnoteError.value = selectedFootnote.value
+            ? 'Сноску нельзя изменить. Проверьте текст и выберите сноску заново.'
+            : 'Поставьте курсор внутри обычного текста, не в ссылке или разметке.';
+        return;
+    }
+    selectFootnote('');
+    footnoteSpot.value = null;
+    content.value = result.content;
+    await nextTick();
+    if (props.uid === uid && content.value === result.content) {
+        editorBody.value?.focus({ preventScroll: true });
+        editorBody.value?.setSelectionRange(result.caret, result.caret);
+    }
+}
+
+async function insertImage(id, alt, caption, afterParagraph = false) {
+    if (
+        !canEditImage.value ||
+        draftImageLimitReached(content.value) ||
+        hasDraftImage(content.value, id)
+    )
+        return;
+    const block = draftImageBlock(id, alt, caption);
+    if (!block) return;
+    if (!afterParagraph) {
+        content.value += (content.value ? '\n\n' : '') + block;
+        return;
+    }
+    const end = imageParagraphEnd.value;
+    if (end === null) return;
+    const uid = props.uid;
+    const inserted = content.value.slice(0, end) + '\n\n' + block;
+    const suffix = content.value.slice(end);
+    const next = inserted + (suffix ? '\n\n' : '') + suffix;
+    imageSpot.value = null;
+    content.value = next;
+    await nextTick();
+    const input = editorBody.value;
+    if (props.uid === uid && input && content.value === next) {
+        input.focus();
+        input.setSelectionRange(inserted.length, inserted.length);
+    }
+}
+
+function updateImageAlt(id, alt) {
+    if (canEditImage.value) content.value = updateDraftImageAlt(content.value, id, alt);
+}
+
+function updateImageCaption(id, caption) {
+    if (canEditImage.value) content.value = updateDraftImageCaption(content.value, id, caption);
+}
+
+function changeImagePair(id) {
+    if (canEditImage.value) content.value = toggleDraftImagePair(content.value, id);
+}
+
+function removeImage(id) {
+    if (canEditImage.value) content.value = removeDraftImage(content.value, id);
+}
+
+const status = computed(() => {
+    if (publishedVersion.value !== null)
+        return 'Материал опубликован · версия ' + publishedVersion.value;
+    if (publicationUnknown.value) return 'Результат публикации пока не подтверждён';
+    if (restoring.value) return 'Восстанавливаем версию…';
+    if (restoreUnknown.value) return 'Результат восстановления пока не подтверждён';
+    if (saving.value) return 'Сохраняем черновик…';
+    if (dirty.value && autosavePaused.value) return 'Автосохранение приостановлено';
+    return dirty.value
+        ? 'Есть несохранённые изменения'
+        : publicationNotice.value || 'Черновик сохранён · версия ' + draft.value?.version;
+});
+
+async function request(
+    path,
+    method = 'GET',
+    payload,
+    signal = requests.signal,
+    read = null,
+    rawHeaders = null
+) {
+    const response = await fetch(path, {
+        method,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        signal,
+        headers: rawHeaders || (payload ? { 'Content-Type': 'application/json' } : {}),
+        body: rawHeaders ? payload : payload ? JSON.stringify(payload) : undefined
+    });
+    let body;
+    if (read && response.status === 200) body = await read(response);
+    else if (!read && [200, 201, 409].includes(response.status)) body = await response.json();
+    return { status: response.status, body };
+}
+
+function accept(result) {
+    draft.value = result;
+    publicationNotice.value = '';
+    title.value = result.title;
+    content.value = result.content;
+    conflict.value = null;
+    serverDraft.value = null;
+    autosavePaused.value = false;
+}
+
+function readResult(result) {
+    const item = result.body;
+    if (
+        item?.publication_id !== props.uid.toLowerCase() ||
+        !Number.isInteger(item.version) ||
+        item.version < 0 ||
+        typeof item.title !== 'string' ||
+        typeof item.content !== 'string'
+    ) {
+        throw new Error('Сервер не вернул черновик.');
+    }
+    return item;
+}
+
+async function askForKey() {
+    draftRows.value = [];
+    draftBefore.value = null;
+    draftListLoaded.value = false;
+    needsLogin.value = true;
+    authorized.value = false;
+    await nextTick();
+    keyInput.value?.focus();
+}
+
+async function execute(action) {
+    if (busy.value || blocked) return;
+    busy.value = true;
+    error.value = '';
+    try {
+        await action();
+    } catch (failure) {
+        if (!requests.signal.aborted) error.value = failure?.message || 'Повторите попытку.';
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function openDraft() {
+    const result = await request(draftPath);
+    if (result.status === 401) return askForKey();
+    if (result.status !== 200) {
+        throw new Error(
+            result.status === 404 ? 'Черновик не найден.' : 'Не удалось открыть черновик.'
+        );
+    }
+    const current = readResult(result);
+    publicationUnknown.value = false;
+    restoreUnknown.value = false;
+    needsLogin.value = false;
+    authorized.value = true;
+    if (!dirty.value) accept(current);
+    else if (current.version !== draft.value.version) {
+        conflict.value = current.version;
+        serverDraft.value = current;
+    }
+}
+
+async function openDraftList(
+    before = null,
+    status = materialStatus.value,
+    category = materialCategory.value
+) {
+    const query = new URLSearchParams({
+        status,
+        ...(category ? { category_id: category } : {}),
+        ...(before === null ? {} : { before })
+    });
+    const unavailable = 'Не удалось загрузить список материалов.';
+    const result = await request(materialListPath + '?' + query).catch(() => {
+        throw new Error(unavailable);
+    });
+    if (result.status === 401) return askForKey();
+    const rows = result.body?.items;
+    const cursor = result.body?.next_before;
+    if (
+        result.status !== 200 ||
+        !Array.isArray(rows) ||
+        rows.length > 20 ||
+        (cursor !== null && (typeof cursor !== 'string' || !cursor || cursor.length > 100)) ||
+        (cursor !== null && (!rows.length || cursor === before)) ||
+        rows.some(
+            row =>
+                typeof row?.publication_id !== 'string' ||
+                !uidPattern.test(row.publication_id) ||
+                typeof row.title !== 'string' ||
+                !Number.isSafeInteger(row.version) ||
+                row.version < 0 ||
+                typeof row.updated_at !== 'string' ||
+                !Number.isFinite(Date.parse(row.updated_at)) ||
+                !Object.prototype.hasOwnProperty.call(materialStatusLabels, row.status) ||
+                (status !== 'all' && row.status !== status) ||
+                (row.status === 'published' &&
+                    (typeof row.slug !== 'string' ||
+                        !row.slug ||
+                        (row.category_slug !== null && typeof row.category_slug !== 'string')))
+        )
+    ) {
+        throw new Error(unavailable);
+    }
+
+    const unique = new Map(
+        (before === null ? [] : draftRows.value).map(row => [row.publication_id, row])
+    );
+    for (const row of rows) {
+        if (!unique.has(row.publication_id)) unique.set(row.publication_id, row);
+    }
+    draftRows.value = [...unique.values()];
+    if (before === null) {
+        materialPageNotice.value = '';
+        materialPageFailed.value = false;
+    }
+    materialStatus.value = status;
+    materialCategory.value = category;
+    draftBefore.value = cursor;
+    draftListLoaded.value = true;
+    needsLogin.value = false;
+    authorized.value = true;
+}
+
+async function loadCategories() {
+    if (!authorized.value || categoriesLoading.value) return;
+    categoriesLoading.value = true;
+    categoriesError.value = '';
+    try {
+        const response = await PublicContentService.getCategories();
+        if (requests.signal.aborted || !authorized.value) return;
+        const items = response.data?.items;
+        if (
+            !Array.isArray(items) ||
+            items.some(
+                row =>
+                    typeof row?.id !== 'string' ||
+                    !uidPattern.test(row.id) ||
+                    typeof row.title !== 'string' ||
+                    (row.parent_id !== null &&
+                        (typeof row.parent_id !== 'string' || !uidPattern.test(row.parent_id)))
+            )
+        )
+            throw new Error('Invalid category list');
+
+        const byId = new Map(items.map(row => [row.id, row]));
+        if (byId.size !== items.length) throw new Error('Duplicate category');
+        categoryOptions.value = items
+            .map(row => {
+                const seen = new Set([row.id]);
+                const parts = [row.title];
+                let parent = byId.get(row.parent_id);
+                while (parent && !seen.has(parent.id)) {
+                    seen.add(parent.id);
+                    parts.push(parent.title);
+                    parent = byId.get(parent.parent_id);
+                }
+                return {
+                    id: row.id,
+                    title: row.title,
+                    depth: parts.length - 1,
+                    label: parts.reverse().join(' › ')
+                };
+            })
+            .sort((a, b) => a.label.localeCompare(b.label, 'ru'));
+        if (!byId.has(createCategory.value)) createCategory.value = '';
+        categoryRejected.value = false;
+        return items;
+    } catch {
+        if (requests.signal.aborted || !authorized.value) return;
+        categoryOptions.value = [];
+        createCategory.value = '';
+        categoriesError.value = 'Можно создать черновик без категории или повторить загрузку.';
+    } finally {
+        categoriesLoading.value = false;
+    }
+}
+
+watch(authorized, value => {
+    if (value && listMode) loadCategories();
+});
+
+async function toggleCategoryForm() {
+    if (busy.value) return;
+    categoryFormOpen.value = !categoryFormOpen.value;
+    await nextTick();
+    (categoryFormOpen.value ? categoryTitleInput.value : categoryOpen.value)?.focus();
+}
+
+function acceptCategory(row) {
+    if (!categoryOptions.value.some(option => option.id === row.id)) {
+        const parent = categoryOptions.value.find(option => option.id === row.parent_id);
+        const label = parent ? parent.label + ' › ' + row.title : row.title;
+        const depth = parent ? parent.depth + 1 : 0;
+        categoryOptions.value = [
+            ...categoryOptions.value,
+            { id: row.id, title: row.title, depth, label }
+        ].sort((a, b) => a.label.localeCompare(b.label, 'ru'));
+    }
+    createCategory.value = row.id;
+    categoryTitle.value = '';
+    categorySlug.value = '';
+    categoryParent.value = '';
+    categoryOutcomeUnknown.value = null;
+    categoryFormOpen.value = false;
+    categoryNotice.value = 'Рубрика создана и выбрана для нового черновика.';
+}
+
+async function submitCategory() {
+    if (!listMode || !authorized.value || !categoryFormOpen.value || !canCreateCategory.value)
+        return;
+    let selected = false;
+    await execute(async () => {
+        categoryError.value = '';
+        const payload = {
+            title: categoryTitle.value.trim(),
+            slug: categorySlug.value,
+            parent_id: categoryParent.value || null
+        };
+        let result;
+        try {
+            result = await request('/api/editor/categories', 'POST', payload);
+        } catch {
+            if (!requests.signal.aborted) categoryOutcomeUnknown.value = payload;
+            return;
+        }
+        if (result.status === 401) return askForKey();
+        if (result.status === 409) {
+            categoryError.value =
+                result.body?.detail === 'Достигнут предел числа рубрик'
+                    ? 'Достигнут предел числа рубрик.'
+                    : 'Этот адрес рубрики уже занят. Выберите другой.';
+        } else if (result.status === 422) {
+            categoryError.value = 'Проверьте название, адрес и родительскую рубрику.';
+        } else if (result.status === 403 || result.status === 413) {
+            categoryError.value = 'Сервер отклонил создание рубрики.';
+        } else if (
+            result.status !== 201 ||
+            typeof result.body?.id !== 'string' ||
+            !uidPattern.test(result.body.id) ||
+            result.body.slug !== payload.slug ||
+            result.body.title !== payload.title ||
+            result.body.parent_id !== payload.parent_id
+        ) {
+            categoryOutcomeUnknown.value = payload;
+        } else {
+            acceptCategory(result.body);
+            selected = true;
+        }
+    });
+    if (selected) {
+        await nextTick();
+        categorySelect.value?.focus();
+    }
+}
+
+async function checkCategoryOutcome() {
+    if (busy.value || !authorized.value || !categoryOutcomeUnknown.value) return;
+    let selected = false;
+    await execute(async () => {
+        categoryError.value = '';
+        const pending = categoryOutcomeUnknown.value;
+        const items = await loadCategories();
+        if (!items) {
+            categoryError.value = 'Не удалось прочитать список. Проверьте рубрики ещё раз.';
+            return;
+        }
+        const found = items.find(row => row.slug === pending.slug);
+        categoryOutcomeUnknown.value = null;
+        if (found && found.title === pending.title && found.parent_id === pending.parent_id) {
+            acceptCategory(found);
+            selected = true;
+        } else {
+            categoryError.value = found
+                ? 'Этот адрес занят другой рубрикой.'
+                : 'Рубрика не найдена. Можно повторить создание.';
+        }
+    });
+    if (selected) {
+        await nextTick();
+        categorySelect.value?.focus();
+    }
+}
+
+async function checkPublication() {
+    const uid = props.uid.toLowerCase();
+    const query = new URLSearchParams({ publication_id: uid });
+    const unavailable = 'Не удалось подтвердить публикацию. Повторите проверку позже.';
+    const result = await request(materialListPath + '?' + query).catch(() => {
+        throw new Error(unavailable);
+    });
+    if (result.status === 401) return askForKey();
+    const row = result.body?.items?.[0];
+    if (
+        result.status !== 200 ||
+        result.body?.items?.length !== 1 ||
+        result.body.next_before !== null ||
+        row?.publication_id !== uid ||
+        !Number.isSafeInteger(row?.version) ||
+        row.version < 0 ||
+        !['published', 'draft'].includes(row.status)
+    )
+        throw new Error(unavailable);
+    if (row.status === 'published') {
+        publishedVersion.value = row.version;
+        publicationUnknown.value = false;
+    } else {
+        await openDraft();
+        if (publicationUnknown.value) return;
+        publicationNotice.value = 'Материал пока не опубликован. Черновик доступен для работы.';
+    }
+    await nextTick();
+    draftStatus.value?.focus({ preventScroll: true });
+}
+
+const openWorkspace = listMode
+    ? openDraftList
+    : () => (publicationUnknown.value ? checkPublication() : openDraft());
+const refresh = () => execute(openWorkspace);
+const loadMoreDrafts = event => {
+    const trigger = event.currentTarget;
+    if (busy.value || draftBefore.value === null) return;
+    return execute(async () => {
+        const previousCount = draftRows.value.length;
+        let moveFocus = document.activeElement === trigger;
+        const cancelFocusMove = focusEvent => {
+            if (focusEvent.target !== trigger) moveFocus = false;
+        };
+        // Не перехватываем фокус, если во время запроса пользователь ушёл с кнопки.
+        document.addEventListener('focusin', cancelFocusMove);
+        materialPageLoading.value = true;
+        materialPageFailed.value = false;
+        materialPageNotice.value = '';
+        try {
+            await openDraftList(draftBefore.value);
+        } catch (failure) {
+            materialPageFailed.value = true;
+            throw failure;
+        } finally {
+            document.removeEventListener('focusin', cancelFocusMove);
+            materialPageLoading.value = false;
+        }
+        if (!authorized.value) return;
+        const added = draftRows.value.length - previousCount;
+        materialPageNotice.value =
+            added > 0
+                ? `Добавлено материалов: ${added}.`
+                : 'На этой странице нет новых материалов.';
+        if (!moveFocus) return;
+        await nextTick();
+        if (
+            document.activeElement !== trigger &&
+            (trigger.isConnected || document.activeElement !== document.body)
+        )
+            return;
+        const row = materialList.value?.children.item(previousCount);
+        if (row) (row.querySelector('a') || row).focus();
+    });
+};
+const applyMaterialFilters = (status, category) => {
+    if (status === materialStatus.value && category === materialCategory.value) return;
+    return execute(async () => {
+        await openDraftList(null, status, category);
+        if (authorized.value) await router.replace({ query: materialQuery.value });
+    });
+};
+const filterMaterials = status => applyMaterialFilters(status, materialCategory.value);
+const filterMaterialCategory = category => applyMaterialFilters(materialStatus.value, category);
+const checkCreation = () =>
+    execute(async () => {
+        await openDraftList(null, 'draft', '');
+        if (!authorized.value) return;
+        await router.replace({ query: materialQuery.value });
+        creationUnknown.value = false;
+    });
+
+const createDraft = () =>
+    execute(async () => {
+        if (!listMode || !authorized.value || !canCreate.value) return;
+        creating.value = true;
+        let result;
+        try {
+            result = await request(draftListPath, 'POST', {
+                title: createTitle.value.trim(),
+                slug: createSlug.value,
+                ...(createCategory.value ? { category_id: createCategory.value } : {})
+            });
+        } catch {
+            if (!requests.signal.aborted) creationUnknown.value = true;
+            return;
+        } finally {
+            creating.value = false;
+        }
+        if (result.status === 401) {
+            await askForKey();
+            throw new Error('Сессия истекла. Войдите снова перед созданием черновика.');
+        }
+        if (result.status === 409)
+            throw new Error('Этот короткий адрес уже занят. Выберите другой.');
+        if (result.status === 422) {
+            if (createCategory.value) {
+                categoryRejected.value = true;
+                throw new Error(
+                    'Проверьте заголовок, адрес и категорию. Если категория удалена, обновите список.'
+                );
+            }
+            throw new Error('Проверьте заголовок и короткий адрес черновика.');
+        }
+        if (result.status === 403 || result.status === 413)
+            throw new Error('Сервер отклонил запрос создания черновика.');
+
+        const uid = result.body?.publication_id;
+        if (
+            result.status !== 201 ||
+            typeof uid !== 'string' ||
+            !uidPattern.test(uid) ||
+            result.body.version !== 0
+        ) {
+            creationUnknown.value = true;
+            return;
+        }
+        createTitle.value = createSlug.value = createCategory.value = '';
+        await router.push({ name: 'editor-draft', params: { uid }, query: materialQuery.value });
+    });
+
+const login = () =>
+    execute(async () => {
+        const access_key = key.value.trim();
+        key.value = '';
+        const result = await request(sessionPath, 'POST', { access_key });
+        if (result.status !== 204) {
+            throw new Error(
+                result.status === 401
+                    ? 'Ключ редактора недействителен.'
+                    : result.status === 429
+                    ? 'Слишком много попыток. Попробуйте позже.'
+                    : 'Не удалось войти в редакцию.'
+            );
+        }
+        needsLogin.value = false;
+        authorized.value = true;
+        await openWorkspace();
+    });
+
+const save = () =>
+    execute(async () => {
+        if (!canSave.value) return;
+        return writeDraft({
+            expected_version: draft.value.version,
+            title: title.value,
+            content: content.value
+        });
+    });
+
+async function writeDraft(submitted, restore = false) {
+    saving.value = true;
+    restoring.value = restore;
+    if (restore) restoreUnknown.value = true;
+    try {
+        const result = await request(draftPath, 'PUT', submitted);
+        if (result.status === 401) {
+            if (restore) restoreUnknown.value = false;
+            await askForKey();
+            throw new Error(
+                restore
+                    ? 'Сессия истекла. Войдите снова перед восстановлением.'
+                    : 'Сессия истекла. Войдите снова: правки остались в форме.'
+            );
+        }
+        if (result.status === 409 && Number.isInteger(result.body?.current_version)) {
+            if (restore) restoreUnknown.value = false;
+            conflict.value = result.body.current_version;
+            return;
+        }
+        if (restore) {
+            if (
+                result.status !== 200 ||
+                result.body?.version !== submitted.expected_version + 1 ||
+                result.body?.title !== submitted.title ||
+                result.body?.content !== submitted.content
+            )
+                throw new Error('Восстановление не подтверждено.');
+            const current = readResult(result);
+            accept(current);
+            restoreUnknown.value = false;
+            closeHistory();
+            await nextTick();
+            historyToggle.value?.focus();
+            return;
+        }
+        if (result.status === 503) {
+            throw new Error(
+                'Черновики временно недоступны. Правки остались в форме. Повторите сохранение позже.'
+            );
+        }
+        if (result.status !== 200) {
+            throw new Error(
+                'Черновик не сохранён. Проверьте заголовок и объём текста, затем повторите.'
+            );
+        }
+        const current = readResult(result);
+        // Не теряем текст, введённый в процессе сохранения.
+        const titleUnchanged = title.value === submitted.title;
+        const textUnchanged = content.value === submitted.content;
+        draft.value = current;
+        if (titleUnchanged) title.value = current.title;
+        if (textUnchanged) content.value = current.content;
+        autosavePaused.value = false;
+    } catch (failure) {
+        if (restore && restoreUnknown.value)
+            throw new Error(
+                'Результат восстановления не подтверждён. Проверьте состояние черновика.'
+            );
+        if (!restore) {
+            autosavePaused.value = true;
+            if (failure instanceof TypeError)
+                throw new Error('Нет подтверждения сохранения. Правки остались в форме.');
+        }
+        throw failure;
+    } finally {
+        restoring.value = false;
+        saving.value = false;
+    }
+}
+
+watch([title, content, canAutosave], (_values, _previous, onCleanup) => {
+    if (!canAutosave.value) return;
+    const timeout = window.setTimeout(() => {
+        if (canAutosave.value) save();
+    }, 1400);
+    onCleanup(() => window.clearTimeout(timeout));
+});
+
+function publish() {
+    if (!canPublish.value) return;
+    const version = draft.value.version;
+    const includeImages = publicationImageCount.value > 0;
+    const message = 'Опубликовать сохранённую версию ' + version + '? Материал станет публичным.';
+    const accepted = window.confirm(
+        includeImages ? message + ' Копии изображений будут видны в статье.' : message
+    );
+    approvedImageVersion.value = null;
+    if (!accepted) return;
+    return execute(async () => {
+        publishing.value = true;
+        publicationUnknown.value = true;
+        try {
+            const result = await request(draftPath + '/publish', 'POST', {
+                expected_version: version,
+                ...(includeImages ? { include_images: true } : {})
+            });
+            if (result.status === 401) {
+                publicationUnknown.value = false;
+                await askForKey();
+                throw new Error('Сессия истекла. Войдите снова перед публикацией.');
+            }
+            if (result.status === 409 && Number.isInteger(result.body?.current_version)) {
+                publicationUnknown.value = false;
+                conflict.value = result.body.current_version;
+                return;
+            }
+            if (
+                result.status !== 200 ||
+                result.body?.publication_id !== props.uid.toLowerCase() ||
+                result.body?.version !== version
+            )
+                throw new Error('Исход публикации не подтверждён. Проверьте состояние черновика.');
+            publishedVersion.value = version;
+            publicationUnknown.value = false;
+        } catch (failure) {
+            if (publicationUnknown.value)
+                throw new Error('Исход публикации не подтверждён. Нажмите «Проверить публикацию».');
+            throw failure;
+        } finally {
+            publishing.value = false;
+        }
+    });
+}
+
+const compare = () =>
+    execute(async () => {
+        const result = await request(draftPath);
+        if (result.status === 401) return askForKey();
+        if (result.status !== 200) throw new Error('Не удалось получить серверную версию.');
+        serverDraft.value = readResult(result);
+        conflict.value = serverDraft.value.version;
+    });
+
+function useServer() {
+    if (serverDraft.value && (!dirty.value || window.confirm('Отбросить несохранённые изменения?')))
+        accept(serverDraft.value);
+}
+
+const logout = () =>
+    execute(async () => {
+        if (dirty.value) return;
+        const result = await request(sessionPath, 'DELETE');
+        if (result.status !== 204) throw new Error('Не удалось завершить сеанс.');
+        draft.value = null;
+        publishedVersion.value = null;
+        publicationUnknown.value = false;
+        restoreUnknown.value = false;
+        title.value = '';
+        content.value = '';
+        createTitle.value = createSlug.value = createCategory.value = '';
+        creationUnknown.value = false;
+        serverDraft.value = null;
+        conflict.value = null;
+        await askForKey();
+    });
+
+const previewOpen = ref(false);
+const previewToggle = ref(null);
+const previewHeading = ref(null);
+const preview = ref(null);
+const previewContent = ref(null);
+const previewSections = ref([]);
+watch(
+    [previewContent, () => preview.value?.html],
+    () => {
+        const seen = new Set();
+        previewSections.value = (previewContent.value?.buildToc() || []).filter(section => {
+            if (seen.has(section.id)) return false;
+            seen.add(section.id);
+            return true;
+        });
+    },
+    { flush: 'post' }
+);
+const previewLoading = ref(false);
+const previewStale = ref(false);
+const previewError = ref(false);
+let previewRequest;
+
+function closePreview() {
+    previewRequest?.abort();
+    previewRequest = undefined;
+    previewOpen.value = previewLoading.value = previewStale.value = previewError.value = false;
+    preview.value = null;
+}
+
+function dismissPreview() {
+    closePreview();
+    previewToggle.value?.focus();
+}
+
+async function togglePreview() {
+    if (previewOpen.value) return dismissPreview();
+    if (!canUseSavedVersion.value) return;
+    previewOpen.value = true;
+    const pending = loadPreview();
+    await nextTick();
+    previewHeading.value?.focus();
+    return pending;
+}
+
+async function refreshForPreview() {
+    closePreview();
+    await refresh();
+    previewToggle.value?.focus();
+}
+
+async function loadPreview() {
+    if (!previewOpen.value || !canUseSavedVersion.value || previewLoading.value) return;
+    const expectedVersion = draft.value.version;
+    const { signal } = (previewRequest = new AbortController());
+    previewLoading.value = true;
+    previewStale.value = previewError.value = false;
+    preview.value = null;
+    try {
+        const { status, body } = await request(
+            draftPath + '?view=preview',
+            'GET',
+            undefined,
+            signal
+        );
+        if (signal.aborted || !canUseSavedVersion.value || draft.value?.version !== expectedVersion)
+            return;
+        if (status === 401) return askForKey();
+        if (status === 409) {
+            previewStale.value = true;
+            return;
+        }
+        if (
+            status !== 200 ||
+            body?.publication_id !== props.uid.toLowerCase() ||
+            !Number.isSafeInteger(body.version) ||
+            body.version < 0 ||
+            typeof body.title !== 'string' ||
+            typeof body.html !== 'string'
+        ) {
+            throw new Error('Предпросмотр недоступен.');
+        }
+        if (body.version !== expectedVersion) {
+            previewStale.value = true;
+            return;
+        }
+        preview.value = body;
+    } catch {
+        if (!signal.aborted) previewError.value = true;
+    } finally {
+        if (!signal.aborted) previewLoading.value = false;
+    }
+}
+
+watch([canUseSavedVersion, () => draft.value?.version], closePreview, { flush: 'sync' });
+
+const historyOpen = ref(false);
+const historyToggle = ref(null);
+const historyMore = ref(null);
+const historyList = ref(null);
+const historyRows = ref([]);
+const historyBefore = ref(null);
+const historyLoaded = ref(false);
+const historyLoading = ref(false);
+const historyError = ref(false);
+const selectedVersion = ref(null);
+const revision = ref(null);
+const revisionLoading = ref(false);
+const revisionError = ref(false);
+const historyPath = draftPath + '/revisions';
+const canReadHistory = computed(
+    () =>
+        authorized.value &&
+        draft.value !== null &&
+        !publishing.value &&
+        publishedVersion.value === null &&
+        !publicationUnknown.value
+);
+const canRestore = computed(
+    () =>
+        canReadHistory.value &&
+        canUseSavedVersion.value &&
+        revision.value !== null &&
+        revision.value.version < draft.value.version &&
+        (revision.value.title !== draft.value.title ||
+            revision.value.content !== draft.value.content)
+);
+
+function restoreRevision() {
+    if (!canRestore.value) return;
+    const source = revision.value;
+    const currentVersion = draft.value.version;
+    if (
+        !window.confirm(
+            'Восстановить версию ' +
+                source.version +
+                ' как новую версию черновика? Текущая версия останется в истории.'
+        )
+    )
+        return;
+    return execute(() =>
+        writeDraft(
+            {
+                expected_version: currentVersion,
+                title: source.title,
+                content: source.content
+            },
+            true
+        )
+    );
+}
+
+const versionDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
+const formatDate = value => versionDate.format(new Date(value));
+let listRequest;
+let revisionRequest;
+
+function closeHistory() {
+    listRequest?.abort();
+    revisionRequest?.abort();
+    historyOpen.value = false;
+    historyRows.value = [];
+    historyBefore.value = null;
+    historyLoaded.value = historyLoading.value = historyError.value = false;
+    selectedVersion.value = revision.value = null;
+    revisionLoading.value = revisionError.value = false;
+}
+
+function toggleHistory() {
+    if (historyOpen.value) return closeHistory();
+    historyOpen.value = true;
+    return loadHistory();
+}
+
+function validVersion(item, upper) {
+    return (
+        Number.isSafeInteger(item?.version) &&
+        item.version >= 1 &&
+        item.version < upper &&
+        typeof item.title === 'string' &&
+        typeof item.created_at === 'string' &&
+        Number.isFinite(Date.parse(item.created_at))
+    );
+}
+
+async function loadHistory() {
+    if (!historyOpen.value || !canReadHistory.value || historyLoading.value) return;
+    const controller = new AbortController();
+    listRequest = controller;
+    const { signal } = controller;
+    const before = historyBefore.value;
+    historyLoading.value = true;
+    historyError.value = false;
+    try {
+        const { status, body } = await request(
+            historyPath + (before === null ? '' : '?before=' + before),
+            'GET',
+            undefined,
+            signal
+        );
+        if (signal.aborted) return;
+        if (status === 401) return askForKey();
+        if (
+            status !== 200 ||
+            body?.publication_id !== props.uid.toLowerCase() ||
+            !Array.isArray(body.items) ||
+            body.items.length > 20 ||
+            !Number.isSafeInteger(body.current_version) ||
+            body.current_version < 0 ||
+            !body.items.every(
+                (item, index, rows) =>
+                    validVersion(item, index ? rows[index - 1].version : before ?? Infinity) &&
+                    item.version <= body.current_version
+            ) ||
+            (body.next_before !== null &&
+                (body.items.length !== 20 || body.next_before !== body.items[19].version))
+        )
+            throw new Error('Некорректный список версий.');
+        const trigger = historyMore.value;
+        const continueWithKeyboard = before !== null && trigger === document.activeElement;
+        historyRows.value = [...historyRows.value, ...body.items];
+        historyBefore.value = body.next_before;
+        historyLoaded.value = true;
+        if (continueWithKeyboard) {
+            await nextTick();
+            if (
+                !signal.aborted &&
+                (document.activeElement === trigger || document.activeElement === document.body)
+            ) {
+                const version = body.items[0]?.version;
+                const firstNew = historyList.value?.querySelector(
+                    '[data-history-version="' + version + '"]'
+                );
+                (firstNew || historyToggle.value)?.focus();
+            }
+        }
+    } catch {
+        if (!signal.aborted) historyError.value = true;
+    } finally {
+        if (!signal.aborted) historyLoading.value = false;
+    }
+}
+
+async function loadRevision(version) {
+    if (
+        !historyOpen.value ||
+        !canReadHistory.value ||
+        !historyRows.value.some(row => row.version === version)
+    )
+        return;
+    revisionRequest?.abort();
+    const controller = new AbortController();
+    revisionRequest = controller;
+    const { signal } = controller;
+    selectedVersion.value = version;
+    revision.value = null;
+    revisionLoading.value = true;
+    revisionError.value = false;
+    try {
+        const result = await request(historyPath + '/' + version, 'GET', undefined, signal);
+        if (signal.aborted) return;
+        if (result.status === 401) return askForKey();
+        if (result.status !== 200) throw new Error('Версия недоступна.');
+        const item = readResult(result);
+        if (item.version !== version || !validVersion(item, Infinity))
+            throw new Error('Некорректная версия.');
+        revision.value = item;
+    } catch {
+        if (!signal.aborted) revisionError.value = true;
+    } finally {
+        if (!signal.aborted) revisionLoading.value = false;
+    }
+}
+
+watch(
+    canReadHistory,
+    allowed => {
+        if (!allowed) closeHistory();
+    },
+    { flush: 'sync' }
+);
+
+function beforeUnload(event) {
+    if (mayLoseDraft.value || publishing.value || creating.value) {
+        event.preventDefault();
+        event.returnValue = '';
+    }
+}
+
+const robots = document.createElement('meta');
+robots.name = 'robots';
+robots.content = 'noindex, nofollow';
+onMounted(() => {
+    document.title = listMode ? 'Черновики редакции · Логос' : 'Черновик · Логос';
+    document.head.appendChild(robots);
+    window.addEventListener('beforeunload', beforeUnload);
+    refresh();
+});
+function leaveDraft() {
+    if (creating.value || publishing.value || (mayLoseDraft.value && !window.confirm(exitWarning)))
+        return false;
+    closePreview();
+    return true;
+}
+
+onBeforeRouteLeave(leaveDraft);
+onBeforeRouteUpdate((to, from) => to.path === from.path || leaveDraft());
+onBeforeUnmount(() => {
+    closePreview();
+    closeHistory();
+    requests.abort();
+    window.removeEventListener('beforeunload', beforeUnload);
+    robots.remove();
+});
+</script>
+
+<style scoped>
+.draft-workspace {
+    padding-block: clamp(24px, 5vw, 66px);
+}
+@media (min-width: 1280px) {
+    .draft-workspace {
+        width: min(1440px, calc(100% - 64px));
+    }
+}
+@media (min-width: 1000px) and (min-height: 640px) {
+    .draft-actions--sticky {
+        align-self: start;
+        position: sticky;
+        top: 115px;
+    }
+}
+.draft-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+.draft-heading h1 {
+    margin: 0;
+    font-size: clamp(27px, 5vw, 42px);
+}
+.draft-label {
+    color: var(--color-accent-dark);
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+.draft-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+    gap: 18px;
+}
+.draft-panel {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    gap: 10px;
+    border: 1px solid var(--color-border);
+    border-radius: 20px;
+    background: var(--color-surface);
+    padding: clamp(14px, 3vw, 24px);
+}
+.draft-preview,
+.draft-history {
+    margin-top: 18px;
+}
+.preview-outline {
+    margin-bottom: 18px;
+}
+.preview-outline summary {
+    cursor: pointer;
+    font-weight: 700;
+}
+.preview-outline ul {
+    max-height: 16rem;
+    overflow: auto;
+    padding: 4px;
+    margin: 8px 0 0;
+    list-style: none;
+}
+.preview-outline button {
+    min-height: 44px;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--color-accent-dark);
+    cursor: pointer;
+    font: inherit;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+.preview-outline .preview-outline__subsection {
+    padding-inline-start: 24px;
+}
+.draft-blocks > * + * {
+    margin-top: 12px;
+}
+[aria-label='Статус материалов'] [aria-disabled='true'] {
+    opacity: 0.65;
+}
+[aria-label='Статус материалов'] [aria-pressed='true'] {
+    font-weight: 700;
+    border-color: var(--color-accent-dark);
+}
+.draft-create {
+    margin-bottom: 18px;
+}
+.draft-create h2 {
+    margin: 0;
+}
+.draft-preview h2,
+.draft-preview h3,
+.draft-history h2,
+.draft-history h3 {
+    overflow-wrap: anywhere;
+    margin: 0;
+}
+.history-body,
+.history-list,
+.history-list li {
+    display: grid;
+    gap: 10px;
+}
+.history-list {
+    padding: 0;
+    list-style: none;
+}
+.materials-workspace {
+    display: grid;
+    gap: 18px;
+}
+.material-rubrics,
+.material-results {
+    min-width: 0;
+}
+.material-rubrics h3 {
+    margin: 0 0 8px;
+}
+.material-rubrics ul {
+    display: grid;
+    gap: 6px;
+    list-style: none;
+    padding: 0;
+    margin: 0 0 8px;
+}
+.material-rubrics button {
+    width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: start;
+}
+.material-rubrics [aria-pressed='true'] {
+    font-weight: 700;
+}
+.material-rubrics [data-depth='1'] {
+    padding-inline-start: 1.5rem;
+}
+.material-rubrics [data-depth='2'] {
+    padding-inline-start: 2rem;
+}
+.material-rubrics [data-depth='3'] {
+    padding-inline-start: 2.5rem;
+}
+@media (min-width: 760px) {
+    .materials-workspace {
+        grid-template-columns: minmax(160px, 1fr) minmax(0, 3fr);
+    }
+}
+.history-list button,
+.draft-list a {
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: left;
+}
+.history-list time {
+    color: var(--color-text-muted);
+}
+.history-list [aria-pressed='true'] {
+    font-weight: 700;
+}
+.draft-panel p {
+    margin: 0;
+}
+.draft-panel input,
+.draft-panel textarea,
+.draft-panel select {
+    width: 100%;
+    max-width: 100%;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    padding: 10px;
+    font: inherit;
+    color: inherit;
+    background: var(--color-surface-muted);
+}
+.publication-images label {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+}
+.publication-images input[type='checkbox'] {
+    width: auto;
+    flex: none;
+    margin: 0;
+}
+.draft-panel textarea {
+    min-height: 240px;
+    resize: vertical;
+}
+.draft-panel label {
+    font-weight: 700;
+}
+.revision-comparison {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+.revision-comparison h4 {
+    margin: 0;
+}
+.revision-comparison p {
+    overflow-wrap: anywhere;
+}
+@media (max-width: 750px) {
+    .revision-comparison {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.draft-panel pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 230px;
+    overflow: auto;
+}
+.draft-panel button:disabled,
+.draft-heading button:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+.draft-login {
+    max-width: 490px;
+    margin-bottom: 18px;
+}
+.muted {
+    color: var(--color-text-muted);
+}
+@media (max-width: 750px) {
+    .draft-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+</style>

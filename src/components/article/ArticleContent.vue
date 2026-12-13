@@ -1,18 +1,189 @@
 <template>
     <div class="article-sheet__reading">
-        <!-- HTML публикации должен быть очищен на стороне JSInteractive до передачи публичному API. -->
+        <!-- HTML публикации должен быть очищен на стороне API Логоса до передачи публичному API. -->
         <div ref="contentRoot" class="article-sheet__content" v-html="html"></div>
     </div>
 </template>
 
 <script>
+import { flowGraphTargets, footnoteSourceUrl } from '@/domain/editor-blocks.mjs';
 import { buildArticleToc } from '@/domain/toc.mjs';
 export default {
     name: 'ArticleContent',
     props: { html: { type: String, default: '' } },
+    mounted() {
+        this.decorateArticleHtml();
+    },
+    watch: {
+        html: { handler: 'decorateArticleHtml', flush: 'post' }
+    },
     methods: {
+        decorateArticleHtml() {
+            this.renderFlowGraphs();
+            this.renderFootnotes();
+        },
+        renderFootnotes() {
+            const root = this.$refs.contentRoot;
+            if (!root || root.querySelector('.article-footnotes')) return;
+            const definitions = new Map();
+            for (const paragraph of root.querySelectorAll(':scope > p[id]')) {
+                if (/^logos-section-note-[0-9a-f]{32}$/.test(paragraph.id))
+                    definitions.set(paragraph.id, paragraph);
+            }
+            const notes = new Map();
+            for (const marker of root.querySelectorAll('p sup > a[href^="#logos-section-note-"]')) {
+                const id = marker.getAttribute('href').slice(1);
+                const definition = definitions.get(id);
+                const paragraph = marker.closest('p');
+                if (!definition || definitions.has(paragraph.id) || marker.textContent !== '[*]')
+                    continue;
+                if (!notes.has(id)) notes.set(id, { definition, references: [] });
+                notes.get(id).references.push({ marker, paragraph });
+            }
+            if (!notes.size) return;
+            const section = document.createElement('section');
+            section.className = 'article-footnotes';
+            section.setAttribute('aria-label', 'Сноски');
+            const heading = document.createElement('strong');
+            heading.textContent = 'Сноски';
+            const list = document.createElement('ol');
+            section.append(heading, list);
+            let number = 0;
+            for (const [id, { definition, references }] of notes) {
+                number++;
+                const n = number;
+                const entry = document.createElement('li');
+                entry.id = id;
+                entry.tabIndex = -1;
+                const children = [...definition.childNodes];
+                const source =
+                    children.length === 3 &&
+                    children[0].nodeType === Node.TEXT_NODE &&
+                    children[1].nodeName === 'BR' &&
+                    children[2].nodeType === Node.TEXT_NODE
+                        ? footnoteSourceUrl(children[2].textContent)
+                        : null;
+                const noteText = source ? children[0].textContent : definition.textContent;
+                const appendSource = element => {
+                    if (!source) return;
+                    const link = document.createElement('a');
+                    link.href = source;
+                    link.referrerPolicy = 'no-referrer';
+                    link.textContent = 'Источник';
+                    element.append(' ', link);
+                };
+                entry.append(document.createTextNode(noteText));
+                appendSource(entry);
+                definition.remove();
+                list.append(entry);
+                references.forEach(({ marker, paragraph }, index) => {
+                    const suffix = id.slice('logos-section-'.length) + '-' + (index + 1);
+                    marker.id = 'logos-ref-' + suffix;
+                    marker.textContent = String(n);
+                    marker.setAttribute('aria-label', 'Сноска ' + n);
+                    marker.setAttribute('aria-expanded', 'false');
+
+                    const aside = document.createElement('aside');
+                    aside.id = 'logos-inline-' + suffix;
+                    aside.className = 'article-footnotes__inline';
+                    aside.hidden = true;
+                    aside.textContent = n + '. ' + noteText;
+                    appendSource(aside);
+                    marker.setAttribute('aria-controls', aside.id);
+                    paragraph.after(aside);
+
+                    const goToEnd = document.createElement('a');
+                    goToEnd.href = '#' + id;
+                    goToEnd.textContent = 'К списку сносок';
+                    goToEnd.addEventListener('click', event => {
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                            return;
+                        event.preventDefault();
+                        entry.focus();
+                    });
+                    aside.append(' ', goToEnd);
+                    marker.addEventListener('click', event => {
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                            return;
+                        event.preventDefault();
+                        aside.hidden = !aside.hidden;
+                        marker.setAttribute('aria-expanded', String(!aside.hidden));
+                        if (
+                            !aside.hidden &&
+                            aside.getBoundingClientRect().bottom > window.innerHeight
+                        )
+                            aside.scrollIntoView({ block: 'nearest' });
+                    });
+                    const dismiss = event => {
+                        if (event.key !== 'Escape' || aside.hidden) return;
+                        event.preventDefault();
+                        aside.hidden = true;
+                        marker.setAttribute('aria-expanded', 'false');
+                        marker.focus();
+                    };
+                    marker.addEventListener('keydown', dismiss);
+                    aside.addEventListener('keydown', dismiss);
+
+                    const back = document.createElement('a');
+                    back.href = '#' + marker.id;
+                    back.className = 'article-footnotes__back';
+                    back.textContent = '↩';
+                    back.setAttribute(
+                        'aria-label',
+                        'Вернуться к ссылке ' + (index + 1) + ' на сноску ' + n
+                    );
+                    back.addEventListener('click', event => {
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                            return;
+                        event.preventDefault();
+                        marker.focus();
+                    });
+                    entry.append(' ', back);
+                });
+            }
+            root.append(section);
+        },
+        renderFlowGraphs() {
+            const lists = this.$refs.contentRoot?.querySelectorAll(
+                'ol[data-logos-block="flow-graph"]'
+            );
+            if (!lists) return;
+            for (const list of lists) {
+                const rows = [...list.children];
+                if (!rows.every(row => row.tagName === 'LI' && !row.querySelector('ol, ul')))
+                    continue;
+                const targets = flowGraphTargets(
+                    list.getAttribute('data-logos-edges'),
+                    rows.length
+                );
+                if (!targets || list.classList.contains('article-flow-graph')) continue;
+                list.classList.add('article-flow-graph');
+                rows.forEach((row, index) => {
+                    const caption = document.createElement('span');
+                    caption.className = 'article-flow-graph__next';
+                    caption.textContent = targets[index].length
+                        ? 'Далее → ' + targets[index].join(', ')
+                        : 'Конец ветки';
+                    row.append(caption);
+                });
+            }
+        },
         buildToc() {
             return buildArticleToc(this.$refs.contentRoot);
+        },
+        goToSection(id) {
+            const heading = Array.from(this.$refs.contentRoot.querySelectorAll('h2, h3')).find(
+                element => element.id === id
+            );
+            if (!heading) return;
+            if (!heading.hasAttribute('tabindex')) {
+                heading.setAttribute('tabindex', '-1');
+                heading.addEventListener('blur', () => heading.removeAttribute('tabindex'), {
+                    once: true
+                });
+            }
+            heading.focus({ preventScroll: true });
+            heading.scrollIntoView({ block: 'center', behavior: 'instant' });
         }
     }
 };
