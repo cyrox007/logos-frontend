@@ -293,8 +293,13 @@
                         </button>
                     </div>
                     <AsyncState v-if="!draftRows.length" :title="emptyMaterials" />
-                    <ul v-else class="history-list draft-list" aria-label="Материалы">
-                        <li v-for="row in draftRows" :key="row.publication_id">
+                    <ul
+                        v-else
+                        ref="materialList"
+                        class="history-list draft-list"
+                        aria-label="Материалы"
+                    >
+                        <li v-for="row in draftRows" :key="row.publication_id" tabindex="-1">
                             <RouterLink
                                 v-if="row.status === 'draft'"
                                 class="button button--outline"
@@ -328,11 +333,18 @@
                         v-if="draftBefore !== null"
                         class="button button--outline"
                         type="button"
-                        :disabled="busy"
+                        :aria-disabled="busy ? 'true' : null"
                         @click="loadMoreDrafts"
                     >
-                        {{ busy ? 'Загружаем…' : error ? 'Повторить загрузку' : 'Показать ещё' }}
+                        {{
+                            materialPageLoading
+                                ? 'Загружаем…'
+                                : materialPageFailed
+                                ? 'Повторить загрузку'
+                                : 'Показать ещё'
+                        }}
                     </button>
+                    <p class="muted" role="status">{{ materialPageNotice }}</p>
                 </div>
             </div>
         </section>
@@ -721,6 +733,10 @@ const emptyMaterials = computed(
 
 const draftPath = draftListPath + '/' + encodeURIComponent(props.uid);
 const draftRows = ref([]);
+const materialList = ref(null);
+const materialPageNotice = ref('');
+const materialPageLoading = ref(false);
+const materialPageFailed = ref(false);
 const draftBefore = ref(null);
 const draftListLoaded = ref(false);
 const createTitle = ref('');
@@ -1031,6 +1047,10 @@ async function openDraftList(
         if (!unique.has(row.publication_id)) unique.set(row.publication_id, row);
     }
     draftRows.value = [...unique.values()];
+    if (before === null) {
+        materialPageNotice.value = '';
+        materialPageFailed.value = false;
+    }
     materialStatus.value = status;
     materialCategory.value = category;
     draftBefore.value = cursor;
@@ -1201,7 +1221,46 @@ async function checkCategoryOutcome() {
 
 const openWorkspace = listMode ? openDraftList : openDraft;
 const refresh = () => execute(openWorkspace);
-const loadMoreDrafts = () => execute(() => openDraftList(draftBefore.value));
+const loadMoreDrafts = event => {
+    const trigger = event.currentTarget;
+    if (busy.value || draftBefore.value === null) return;
+    return execute(async () => {
+        const previousCount = draftRows.value.length;
+        let moveFocus = document.activeElement === trigger;
+        const cancelFocusMove = focusEvent => {
+            if (focusEvent.target !== trigger) moveFocus = false;
+        };
+        // Не перехватываем фокус, если во время запроса пользователь ушёл с кнопки.
+        document.addEventListener('focusin', cancelFocusMove);
+        materialPageLoading.value = true;
+        materialPageFailed.value = false;
+        materialPageNotice.value = '';
+        try {
+            await openDraftList(draftBefore.value);
+        } catch (failure) {
+            materialPageFailed.value = true;
+            throw failure;
+        } finally {
+            document.removeEventListener('focusin', cancelFocusMove);
+            materialPageLoading.value = false;
+        }
+        if (!authorized.value) return;
+        const added = draftRows.value.length - previousCount;
+        materialPageNotice.value =
+            added > 0
+                ? `Добавлено материалов: ${added}.`
+                : 'На этой странице нет новых материалов.';
+        if (!moveFocus) return;
+        await nextTick();
+        if (
+            document.activeElement !== trigger &&
+            (trigger.isConnected || document.activeElement !== document.body)
+        )
+            return;
+        const row = materialList.value?.children.item(previousCount);
+        if (row) (row.querySelector('a') || row).focus();
+    });
+};
 const applyMaterialFilters = (status, category) => {
     if (status === materialStatus.value && category === materialCategory.value) return;
     return execute(async () => {
