@@ -372,7 +372,11 @@
                     required
                     maxlength="255"
                     :readonly="
-                        publishing || restoring || restoreUnknown || publishedVersion !== null
+                        publishing ||
+                        publicationUnknown ||
+                        restoring ||
+                        restoreUnknown ||
+                        publishedVersion !== null
                     "
                 />
                 <label for="editor-body">Текст</label>
@@ -382,7 +386,11 @@
                     v-model="content"
                     rows="14"
                     :readonly="
-                        publishing || restoring || restoreUnknown || publishedVersion !== null
+                        publishing ||
+                        publicationUnknown ||
+                        restoring ||
+                        restoreUnknown ||
+                        publishedVersion !== null
                     "
                 ></textarea>
                 <details open class="draft-blocks">
@@ -394,6 +402,7 @@
                         :disabled="
                             busy ||
                             publishing ||
+                            publicationUnknown ||
                             restoring ||
                             restoreUnknown ||
                             publishedVersion !== null
@@ -407,6 +416,7 @@
                         :disabled="
                             busy ||
                             publishing ||
+                            publicationUnknown ||
                             restoring ||
                             restoreUnknown ||
                             publishedVersion !== null
@@ -420,7 +430,7 @@
                 aria-label="Действия с материалом"
             >
                 <p class="draft-label">Статус</p>
-                <p role="status" aria-live="polite">{{ status }}</p>
+                <p ref="draftStatus" role="status" aria-live="polite" tabindex="-1">{{ status }}</p>
                 <p v-if="publishedVersion === null" class="muted">
                     Черновик сохраняется после паузы в наборе. Сохранение не публикует материал.
                 </p>
@@ -480,7 +490,11 @@
                     :disabled="busy"
                     @click="refresh"
                 >
-                    Проверить состояние черновика
+                    {{
+                        publicationUnknown
+                            ? 'Проверить публикацию'
+                            : 'Проверить состояние черновика'
+                    }}
                 </button>
                 <template v-if="conflict !== null">
                     <p role="alert">
@@ -802,6 +816,8 @@ const autosavePaused = ref(false);
 const publishing = ref(false);
 const publishedVersion = ref(null);
 const publicationUnknown = ref(false);
+const draftStatus = ref(null);
+const publicationNotice = ref('');
 const needsLogin = ref(false);
 const authorized = ref(false);
 const error = ref('');
@@ -909,7 +925,7 @@ const status = computed(() => {
     if (dirty.value && autosavePaused.value) return 'Автосохранение приостановлено';
     return dirty.value
         ? 'Есть несохранённые изменения'
-        : 'Черновик сохранён · версия ' + draft.value?.version;
+        : publicationNotice.value || 'Черновик сохранён · версия ' + draft.value?.version;
 });
 
 async function request(
@@ -937,6 +953,7 @@ async function request(
 
 function accept(result) {
     draft.value = result;
+    publicationNotice.value = '';
     title.value = result.title;
     content.value = result.content;
     conflict.value = null;
@@ -1223,7 +1240,40 @@ async function checkCategoryOutcome() {
     }
 }
 
-const openWorkspace = listMode ? openDraftList : openDraft;
+async function checkPublication() {
+    const uid = props.uid.toLowerCase();
+    const query = new URLSearchParams({ publication_id: uid });
+    const unavailable = 'Не удалось подтвердить публикацию. Повторите проверку позже.';
+    const result = await request(materialListPath + '?' + query).catch(() => {
+        throw new Error(unavailable);
+    });
+    if (result.status === 401) return askForKey();
+    const row = result.body?.items?.[0];
+    if (
+        result.status !== 200 ||
+        result.body?.items?.length !== 1 ||
+        result.body.next_before !== null ||
+        row?.publication_id !== uid ||
+        !Number.isSafeInteger(row?.version) ||
+        row.version < 0 ||
+        !['published', 'draft'].includes(row.status)
+    )
+        throw new Error(unavailable);
+    if (row.status === 'published') {
+        publishedVersion.value = row.version;
+        publicationUnknown.value = false;
+    } else {
+        await openDraft();
+        if (publicationUnknown.value) return;
+        publicationNotice.value = 'Материал пока не опубликован. Черновик доступен для работы.';
+    }
+    await nextTick();
+    draftStatus.value?.focus({ preventScroll: true });
+}
+
+const openWorkspace = listMode
+    ? openDraftList
+    : () => (publicationUnknown.value ? checkPublication() : openDraft());
 const refresh = () => execute(openWorkspace);
 const loadMoreDrafts = event => {
     const trigger = event.currentTarget;
@@ -1475,6 +1525,10 @@ function publish() {
                 throw new Error('Исход публикации не подтверждён. Проверьте состояние черновика.');
             publishedVersion.value = version;
             publicationUnknown.value = false;
+        } catch (failure) {
+            if (publicationUnknown.value)
+                throw new Error('Исход публикации не подтверждён. Нажмите «Проверить публикацию».');
+            throw failure;
         } finally {
             publishing.value = false;
         }
