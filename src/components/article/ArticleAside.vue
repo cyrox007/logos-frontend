@@ -1,13 +1,31 @@
 <template>
     <aside class="article-aside" aria-label="Навигация по материалу">
-        <div v-if="tocItems.length" class="article-aside__panel">
-            <span class="article-aside__eyebrow">В этом материале</span>
-            <nav aria-label="Оглавление статьи">
+        <div
+            v-if="tocItems.length"
+            class="article-aside__panel article-aside__toc"
+            :class="{ 'is-expanded': expanded }"
+            @keydown.esc.prevent.stop="closeToc"
+        >
+            <span class="article-aside__eyebrow article-aside__toc-title">В этом материале</span>
+            <button
+                ref="toggle"
+                type="button"
+                class="article-aside__toc-toggle"
+                :aria-expanded="expanded"
+                aria-controls="article-contents-nav"
+                @click="toggleToc"
+            >
+                {{ expanded ? 'Закрыть оглавление' : 'Оглавление' }}
+            </button>
+            <nav id="article-contents-nav" ref="nav" aria-label="Оглавление статьи">
                 <a
                     v-for="item in tocItems"
                     :key="item.id"
-                    :href="'#' + item.id"
-                    :class="{ 'article-aside__subitem': item.level === 3 }"
+                    :href="'#' + encodeURIComponent(item.id)"
+                    :aria-current="item.id === activeId ? 'location' : undefined"
+                    :class="{ 'article-aside__subitem': item.level > 2 }"
+                    :style="{ '--toc-depth': Math.min(item.level - 2, 3) }"
+                    @click="navigate($event, item.id)"
                     >{{ item.title }}</a
                 >
             </nav>
@@ -25,6 +43,60 @@
 <script>
 export default {
     name: 'ArticleAside',
-    props: { tocItems: { type: Array, default: () => [] } }
+    props: {
+        tocItems: { type: Array, default: () => [] },
+        activeId: { type: String, default: '' }
+    },
+    emits: ['navigate'],
+    data() {
+        return { expanded: false };
+    },
+    watch: {
+        activeId() {
+            if (!this.$refs.toggle?.offsetWidth) this.revealCurrent();
+        }
+    },
+    methods: {
+        currentLink() {
+            const nav = this.$refs.nav;
+            return nav?.querySelector('[aria-current="location"]') || nav?.querySelector('a');
+        },
+        revealCurrent() {
+            const nav = this.$refs.nav;
+            const link = this.currentLink();
+            if (!nav || !link || !nav.clientHeight) return;
+            const bounds = nav.getBoundingClientRect();
+            const current = link.getBoundingClientRect();
+            if (current.top < bounds.top) nav.scrollTop += current.top - bounds.top;
+            else if (current.bottom > bounds.bottom)
+                nav.scrollTop += current.bottom - bounds.bottom;
+        },
+        async toggleToc() {
+            if (this.expanded) return this.closeToc();
+            this.expanded = true;
+            await this.$nextTick();
+            this.revealCurrent();
+            this.currentLink()?.focus({ preventScroll: true });
+        },
+        async closeToc() {
+            if (!this.expanded) return;
+            this.expanded = false;
+            await this.$nextTick();
+            this.$refs.toggle?.focus({ preventScroll: true });
+        },
+        navigate(event, id) {
+            if (
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+            )
+                return;
+            event.preventDefault();
+            this.expanded = false;
+            this.$emit('navigate', id);
+        }
+    }
 };
 </script>
