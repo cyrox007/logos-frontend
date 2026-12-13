@@ -396,6 +396,38 @@
                         publishedVersion !== null
                     "
                 ></textarea>
+                <details class="draft-blocks">
+                    <summary>Добавить сноску</summary>
+                    <p class="muted">Поставьте курсор в тексте, где нужна цифра сноски.</p>
+                    <label for="editor-footnote">Текст сноски</label>
+                    <textarea
+                        id="editor-footnote"
+                        v-model="footnoteText"
+                        rows="3"
+                        maxlength="1000"
+                        :disabled="!canEditImage"
+                    ></textarea>
+                    <label for="editor-footnote-source"
+                        >HTTPS-ссылка на источник (необязательно)</label
+                    >
+                    <input
+                        id="editor-footnote-source"
+                        v-model="footnoteSource"
+                        type="text"
+                        inputmode="url"
+                        maxlength="500"
+                        :disabled="!canEditImage"
+                    />
+                    <button
+                        type="button"
+                        class="button button--outline"
+                        :disabled="!canEditImage || !footnoteText.trim()"
+                        @click="insertFootnote"
+                    >
+                        Вставить сноску
+                    </button>
+                    <p v-if="footnoteError" role="status">{{ footnoteError }}</p>
+                </details>
                 <details open class="draft-blocks">
                     <summary>Вставить блок</summary>
                     <FlowBlockEditor
@@ -709,7 +741,9 @@ import {
     draftImageCount,
     draftImageLimitReached,
     draftImageParagraphEnd,
+    footnoteSourceUrl,
     hasDraftImage,
+    insertDraftFootnote,
     removeDraftImage,
     toggleDraftImagePair,
     updateDraftImageAlt,
@@ -814,6 +848,10 @@ const serverDraft = ref(null);
 const conflict = ref(null);
 const editorBody = ref(null);
 const imageSpot = ref(null);
+const footnoteSpot = ref(null);
+const footnoteText = ref('');
+const footnoteSource = ref('');
+const footnoteError = ref('');
 const busy = ref(false);
 const saving = ref(false);
 const restoring = ref(false);
@@ -905,11 +943,50 @@ const imageParagraphEnd = computed(() => {
 });
 
 function rememberImageParagraph({ target }) {
+    footnoteSpot.value = {
+        uid: props.uid,
+        source: content.value,
+        end: target.selectionEnd
+    };
+    footnoteError.value = '';
     const end =
         target.selectionStart === target.selectionEnd
             ? draftImageParagraphEnd(content.value, target.selectionStart)
             : null;
     imageSpot.value = end === null ? null : { uid: props.uid, source: content.value, end };
+}
+
+async function insertFootnote() {
+    const spot = footnoteSpot.value;
+    if (!canEditImage.value) return;
+    if (footnoteSource.value.trim() && !footnoteSourceUrl(footnoteSource.value.trim())) {
+        footnoteError.value = 'Укажите полную HTTPS-ссылку на источник без логина и пароля.';
+        return;
+    }
+    const result =
+        spot?.uid === props.uid && spot.source === content.value
+            ? insertDraftFootnote(
+                  content.value,
+                  spot.end,
+                  'note-' + crypto.randomUUID().replace(/-/g, ''),
+                  footnoteText.value,
+                  footnoteSource.value
+              )
+            : null;
+    if (!result) {
+        footnoteError.value = 'Поставьте курсор внутри обычного текста, не в ссылке или разметке.';
+        return;
+    }
+    footnoteText.value = '';
+    footnoteSource.value = '';
+    footnoteError.value = '';
+    footnoteSpot.value = null;
+    content.value = result.content;
+    await nextTick();
+    if (props.uid === spot.uid && content.value === result.content) {
+        editorBody.value?.focus({ preventScroll: true });
+        editorBody.value?.setSelectionRange(result.caret, result.caret);
+    }
 }
 
 async function insertImage(id, alt, caption, afterParagraph = false) {

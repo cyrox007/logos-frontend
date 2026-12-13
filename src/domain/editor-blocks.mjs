@@ -46,19 +46,23 @@ export function draftImageBlock(id, alt, caption = '', figure = false) {
         : image;
 }
 
-// Only insert at a complete paragraph boundary; never split existing markup.
-export function draftImageParagraphEnd(value, offset) {
+// Keep source boundaries shared by the image and note controls.
+export const draftImageParagraphEnd = (value, offset) => draftParagraph(value, offset)?.end ?? null;
+
+function draftParagraph(value, offset) {
     if (!Number.isInteger(offset) || offset < 0 || offset > value.length) return null;
     if (/(?:^|\n)[ \t]{0,3}(?:```|~~~)/.test(value)) return null;
     if (!/<(?:!|\/?[a-z])/i.test(value)) {
         let start = 0;
         for (const separator of value.matchAll(/\r?\n[ \t]*\r?\n/g)) {
             if (offset <= separator.index)
-                return value.slice(start, separator.index).trim() ? separator.index : null;
+                return value.slice(start, separator.index).trim()
+                    ? { start, end: separator.index, plain: true }
+                    : null;
             start = separator.index + separator[0].length;
             if (offset < start) return null;
         }
-        return value.slice(start).trim() ? value.length : null;
+        return value.slice(start).trim() ? { start, end: value.length, plain: true } : null;
     }
 
     const containers = [];
@@ -75,9 +79,94 @@ export function draftImageParagraphEnd(value, offset) {
         const opened = containers.pop();
         if (opened?.tag !== tag) return null;
         if (tag === 'p' && !containers.length && offset >= opened.start && offset <= match.index)
-            return end;
+            return { start: opened.start, end, bodyEnd: match.index };
     }
     return null;
+}
+
+const footnoteId = /^note-[0-9a-f]{32}$/;
+
+export function footnoteSourceUrl(value) {
+    if (!/^https:\/\//i.test(value) || value.length > 500 || /[\s\\]/.test(value)) return null;
+    try {
+        const url = new URL(value);
+        if (
+            url.protocol === 'https:' &&
+            url.hostname &&
+            !url.username &&
+            !url.password &&
+            url.href.length <= 500
+        )
+            return url.href;
+    } catch {
+        // Source is optional but malformed links must never become interactive.
+    }
+    return null;
+}
+
+export function insertDraftFootnote(value, offset, id, detail, source = '') {
+    detail = detail.trim();
+    source = source.trim();
+    const sourceUrl = source ? footnoteSourceUrl(source) : null;
+    if (
+        !footnoteId.test(id) ||
+        !detail ||
+        detail.length > 1000 ||
+        detail.includes('\0') ||
+        (source && !sourceUrl) ||
+        hasDraftNavigationAnchor(value, id)
+    )
+        return null;
+    const paragraph = draftParagraph(value, offset);
+    if (!paragraph) return null;
+
+    // Insert in paragraph text, never into an HTML tag, entity, link or code span.
+    if (!paragraph.plain) {
+        const body = value.slice(paragraph.start, paragraph.bodyEnd);
+        const local = offset - paragraph.start;
+        let depth = 0;
+        for (const match of body.matchAll(draftHtmlTags)) {
+            if (match.index >= local) break;
+            if (match.index + match[0].length > local) return null;
+            if (
+                !match[2] ||
+                ['img', 'br', 'hr'].includes(match[2].toLowerCase()) ||
+                match[0].endsWith('/>')
+            )
+                continue;
+            depth += match[1] ? -1 : 1;
+        }
+        if (
+            depth !== 0 ||
+            (/&(?:#?[a-z0-9]*)$/i.test(body.slice(0, local)) &&
+                /^[a-z0-9]*;/i.test(body.slice(local)))
+        )
+            return null;
+    }
+
+    const marker = '<sup><a href="#' + id + '">[*]</a></sup>';
+    const prefix = paragraph.plain
+        ? value.slice(0, paragraph.start) +
+          '<p>' +
+          escapeBlockText(value.slice(paragraph.start, offset))
+        : value.slice(0, offset);
+    const suffix = paragraph.plain
+        ? escapeBlockText(value.slice(offset, paragraph.end)) + '</p>' + value.slice(paragraph.end)
+        : value.slice(offset);
+    return {
+        // The API already preserves harmless text and BR. No new href validator or exception is needed.
+        content:
+            prefix +
+            marker +
+            suffix +
+            '\n\n<p id="' +
+            id +
+            '">' +
+            text(detail) +
+            (sourceUrl ? '<br>' + escapeBlockText(sourceUrl) : '') +
+            '</p>',
+        caret: prefix.length + marker.length
+    };
 }
 
 export const hasDraftImage = (value, id) => imageReferenceCount(value, id) > 0;

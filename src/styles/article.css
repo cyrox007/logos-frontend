@@ -355,3 +355,24 @@
 .article-sheet__content table[data-logos-block='table'] th {
     background: var(--color-surface-muted);
 }
+
+.article-sheet__content .article-footnotes {
+    margin-top: 2.5rem;
+    padding-top: 1rem;
+    border-top: 1px solid currentColor;
+}
+.article-sheet__content .article-footnotes__inline {
+    margin: 0.35rem 0 1rem;
+    padding: 0.55rem 0.85rem;
+    border-inline-start: 2px solid currentColor;
+    font-size: 0.94em;
+    overflow-wrap: anywhere;
+}
+.article-sheet__content .article-footnotes__back {
+    margin-inline-start: 0.35rem;
+}
+.article-sheet__content sup > a[aria-controls^='logos-inline-'] {
+    display: inline-block;
+    min-width: 1.25em;
+    text-align: center;
+}

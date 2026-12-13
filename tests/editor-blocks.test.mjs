@@ -14,6 +14,8 @@ import {
     draftImageLimitReached,
     draftImageParagraphEnd,
     hasDraftImage,
+    insertDraftFootnote,
+    footnoteSourceUrl,
     removeDraftImage,
     updateDraftImageAlt,
     updateDraftImageCaption,
@@ -288,5 +290,56 @@ test('Пара сохраняет позиции, две независимые 
     ]) {
         assert.equal(draftImagePairAction(unsafe, a), null);
         assert.equal(toggleDraftImagePair(unsafe, a), unsafe);
+    }
+});
+
+test('The footnote keeps a stable reference and never changes adjacent markup', () => {
+    const source = '<h2 id="first">Intro</h2><p>One &amp; two <em>three</em>.</p>';
+    const id = 'note-' + 'd'.repeat(32);
+    const offset = source.indexOf(' &amp;');
+    const result = insertDraftFootnote(source, offset, id, ' Довод <источник> & проверка ');
+    const marker = '<sup><a href="#' + id + '">[*]</a></sup>';
+    assert.equal(
+        result.content,
+        source.slice(0, offset) +
+            marker +
+            source.slice(offset) +
+            '\n\n<p id="' +
+            id +
+            '">Довод &lt;источник&gt; &amp; проверка</p>'
+    );
+    assert.equal(result.caret, offset + marker.length);
+    assert.equal(insertDraftFootnote(source, source.indexOf('&amp;') + 3, id, 'Text'), null);
+    assert.equal(insertDraftFootnote(source, source.indexOf('<em>') + 2, id, 'Text'), null);
+    assert.equal(insertDraftFootnote(source, source.indexOf('three') + 1, id, 'Text'), null);
+    assert.equal(insertDraftFootnote(source, source.indexOf('Intro'), id, 'Text'), null);
+    assert.equal(insertDraftFootnote(result.content, offset, id, 'Other'), null);
+    assert.equal(insertDraftFootnote(source, offset, id, ' '), null);
+    assert.equal(
+        insertDraftFootnote('Simple text', 6, id, 'Valid').content.startsWith(
+            '<p>Simple' + marker + ' text</p>'
+        ),
+        true
+    );
+});
+
+test('Сноска принимает HTTPS-источник, но не активную разметку или реквизиты', () => {
+    const id = 'note-' + 'a'.repeat(32);
+    const href = 'https://example.test/item?a=1&b=2#p';
+    assert.equal(footnoteSourceUrl(href), href);
+    assert.match(
+        insertDraftFootnote('<p>Example</p>', 9, id, 'Section 4', href).content,
+        /<br>https:\/\/example.test\/item\?a=1&amp;b=2#p<\/p>$/
+    );
+    for (const value of [
+        'http://example.test/',
+        'javascript:doThing()',
+        'https://u:p@example.test/',
+        'https://example.test/a b',
+        '//example.test',
+        'https://example.test/' + 'а'.repeat(100)
+    ]) {
+        assert.equal(footnoteSourceUrl(value), null);
+        assert.equal(insertDraftFootnote('<p>Example</p>', 9, id, 'Section 4', value), null);
     }
 });
