@@ -414,7 +414,11 @@
                     />
                 </details>
             </section>
-            <aside class="draft-panel draft-actions">
+            <aside
+                class="draft-panel draft-actions"
+                :class="{ 'draft-actions--sticky': conflict === null }"
+                aria-label="Действия с материалом"
+            >
                 <p class="draft-label">Статус</p>
                 <p role="status" aria-live="polite">{{ status }}</p>
                 <p v-if="publishedVersion === null" class="muted">
@@ -1828,6 +1832,18 @@ onBeforeUnmount(() => {
 <style scoped>
 .draft-workspace {
     padding-block: clamp(24px, 5vw, 66px);
+}
+@media (min-width: 1280px) {
+    .draft-workspace {
+        width: min(1440px, calc(100% - 64px));
+    }
+}
+@media (min-width: 1000px) and (min-height: 640px) {
+    .draft-actions--sticky {
+        align-self: start;
+        position: sticky;
+        top: 115px;
+    }
 }
 .draft-heading {
     display: flex;
