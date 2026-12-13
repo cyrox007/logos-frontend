@@ -28,6 +28,7 @@
                 <p id="editor-media-upload-limit">Один PNG или JPEG, не больше 4 МиБ.</p>
                 <button
                     class="button button--outline"
+                    ref="uploadButton"
                     type="submit"
                     :aria-disabled="uploading || !file || uploadUnknown"
                 >
@@ -196,6 +197,7 @@ const uploadErrors = {
     429: 'Загрузка занята. Попробуйте позже.'
 };
 const fileInput = ref(null);
+const uploadButton = ref(null);
 const file = ref(null);
 const uploading = ref(false);
 const uploadError = ref('');
@@ -397,6 +399,8 @@ async function refreshMediaList() {
 async function uploadImage() {
     if (!open.value || uploading.value || uploadUnknown.value || !file.value) return;
     const candidate = file.value;
+    const trigger = uploadButton.value;
+    const continueToPreview = trigger === document.activeElement;
     const { signal } = (uploadController = new AbortController());
     uploading.value = true;
     uploadError.value = uploadNotice.value = '';
@@ -417,6 +421,14 @@ async function uploadImage() {
         rows.value = [body, ...rows.value.filter(row => row.id !== body.id)];
         clearFile();
         uploadNotice.value = 'Изображение добавлено в закрытую медиатеку.';
+        if (continueToPreview) {
+            await nextTick();
+            if (!signal.aborted && document.activeElement === trigger) {
+                const added = mediaList.value?.querySelector('[data-media-id="' + body.id + '"]');
+                added?.focus();
+                void showImage(body);
+            }
+        }
     } catch {
         if (signal.aborted) return;
         clearFile();
