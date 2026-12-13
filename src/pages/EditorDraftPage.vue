@@ -359,6 +359,7 @@
             @update-image-alt="updateImageAlt"
             @update-image-caption="updateImageCaption"
             @remove-image="removeImage"
+            @toggle-image-pair="changeImagePair"
             class="draft-panel"
             @session-expired="askForKey"
         />
@@ -710,6 +711,7 @@ import {
     draftImageParagraphEnd,
     hasDraftImage,
     removeDraftImage,
+    toggleDraftImagePair,
     updateDraftImageAlt,
     updateDraftImageCaption
 } from '@/domain/editor-blocks.mjs';
@@ -945,6 +947,10 @@ function updateImageAlt(id, alt) {
 
 function updateImageCaption(id, caption) {
     if (canEditImage.value) content.value = updateDraftImageCaption(content.value, id, caption);
+}
+
+function changeImagePair(id) {
+    if (canEditImage.value) content.value = toggleDraftImagePair(content.value, id);
 }
 
 function removeImage(id) {

@@ -143,6 +143,19 @@
                 >
                     Применить подпись
                 </button>
+                <button
+                    v-if="pairAction"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="editDisabled"
+                    @click="changeImagePair"
+                >
+                    {{
+                        pairAction === 'pair'
+                            ? 'Объединить со следующей иллюстрацией'
+                            : 'Разъединить иллюстрации'
+                    }}
+                </button>
                 <template v-if="!imageAttached">
                     <p v-if="!hasParagraphPosition" class="muted">
                         Чтобы вставить изображение в середину статьи, поставьте курсор в обычном
@@ -181,6 +194,7 @@ import {
     DRAFT_IMAGE_PLACEMENT_LIMIT,
     draftImageAlt,
     draftImageCaption,
+    draftImagePairAction,
     hasDraftImage,
     draftImageLimitReached
 } from '@/domain/editor-blocks.mjs';
@@ -196,7 +210,8 @@ const emit = defineEmits([
     'insert-image',
     'remove-image',
     'update-image-alt',
-    'update-image-caption'
+    'update-image-caption',
+    'toggle-image-pair'
 ]);
 const alt = ref('');
 const caption = ref('');
@@ -257,6 +272,14 @@ const imageAttached = computed(() =>
 const attachedCaption = computed(() =>
     selected.value ? draftImageCaption(props.draftContent, selected.value.id) : null
 );
+const pairAction = computed(() =>
+    selected.value && imageAttached.value
+        ? draftImagePairAction(props.draftContent, selected.value.id)
+        : null
+);
+function changeImagePair() {
+    if (pairAction.value && !props.editDisabled) emit('toggle-image-pair', selected.value.id);
+}
 const captionUnavailable = computed(() => imageAttached.value && attachedCaption.value === null);
 watch(attachedCaption, value => {
     caption.value = value ?? '';

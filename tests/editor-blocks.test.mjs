@@ -7,6 +7,8 @@ import {
     draftSectionOptions,
     draftImageAlt,
     draftImageCaption,
+    draftImagePairAction,
+    toggleDraftImagePair,
     draftImageBlock,
     draftImageCount,
     draftImageLimitReached,
@@ -254,4 +256,37 @@ test('Редактор не перезаписывает якоря абзаца
             '<h2 id="' + id + '">Новый</h2>'
         );
     assert.equal(draftNavigationBlock('link', 'К сноске', '#note-first', body), null);
+});
+
+test('Пара сохраняет позиции, две независимые подписи и лимит вставок', () => {
+    const a = '5b82b7bf-0463-4f27-9c38-31cffc8dfcc1';
+    const b = '5b82b7bf-0463-4f27-9c38-31cffc8dfcc2';
+    const left = draftImageBlock(a, 'Схема A', 'Левая & часть');
+    const right = draftImageBlock(b, 'Схема B');
+    const from = '<p>До</p>\n\n' + left + '\n\n' + right + '\n\n<p>После</p>';
+    assert.equal(draftImagePairAction(from, a), 'pair');
+    const result = toggleDraftImagePair(from, a);
+    assert.match(result, /<p>До<\/p>\n\n<figure>\n<figure>/);
+    assert.equal(draftImagePairAction(result, b), 'split');
+    assert.equal(draftImageCount(result), 2);
+    assert.equal(draftImageCaption(result, a), 'Левая & часть');
+    assert.equal(draftImageCaption(result, b), '');
+    assert.equal(toggleDraftImagePair(result, b), from);
+    const edited = updateDraftImageCaption(result, b, '<Вторая>');
+    assert.equal(draftImageCaption(edited, b), '<Вторая>');
+    assert.equal(draftImagePairAction(updateDraftImageCaption(edited, b, ''), a), 'split');
+    assert.equal(removeDraftImage(result, a), '<p>До</p>\n\n' + right + '\n\n<p>После</p>');
+    assert.equal(draftImageAlt(updateDraftImageAlt(result, b, 'Другое'), b), 'Другое');
+
+    for (const unsafe of [
+        '<pre>' + left + right + '</pre>',
+        '<!-- ' + left + right + ' -->',
+        left + '<p>Разделяющий текст</p>' + right,
+        left + right + left,
+        left + right + right,
+        left + '<figure class="manual">' + right + '</figure>'
+    ]) {
+        assert.equal(draftImagePairAction(unsafe, a), null);
+        assert.equal(toggleDraftImagePair(unsafe, a), unsafe);
+    }
 });

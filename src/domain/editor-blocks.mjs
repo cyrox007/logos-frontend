@@ -15,6 +15,8 @@ const draftImageMarkup = /<img data-logos-editor-image="([0-9a-f-]+)" alt="([^"]
 export const DRAFT_IMAGE_PLACEMENT_LIMIT = 48;
 export const DRAFT_IMAGE_CAPTION_LIMIT = 500;
 
+const draftHtmlTags =
+    /<!--[\s\S]*?-->|<(\/?)([a-z][a-z0-9-]*)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 const plainCaption = /^<figcaption>([^<>]{0,3000})<\/figcaption><\/figure>/;
 const imageReference = /<img\b[^<>]*?\sdata-logos-editor-image\s*=\s*["']([0-9a-f-]+)["'][^<>]*>/gi;
 const imageReferenceCount = (value, id) =>
@@ -26,7 +28,7 @@ export const draftImageCount = value =>
 export const draftImageLimitReached = value =>
     draftImageCount(value) >= DRAFT_IMAGE_PLACEMENT_LIMIT;
 
-export function draftImageBlock(id, alt, caption = '') {
+export function draftImageBlock(id, alt, caption = '', figure = false) {
     if (
         !draftImageId.test(id) ||
         typeof alt !== 'string' ||
@@ -39,7 +41,7 @@ export function draftImageBlock(id, alt, caption = '') {
         return null;
     const image = `<img data-logos-editor-image="${id}" alt="${escapeBlockText(alt)}">`;
     const label = caption.trim();
-    return label
+    return label || figure
         ? `<figure>${image}<figcaption>${escapeBlockText(label)}</figcaption></figure>`
         : image;
 }
@@ -59,9 +61,8 @@ export function draftImageParagraphEnd(value, offset) {
         return value.slice(start).trim() ? value.length : null;
     }
 
-    const tags = /<!--[\s\S]*?-->|<(\/?)([a-z][a-z0-9-]*)(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
     const containers = [];
-    for (const match of value.matchAll(tags)) {
+    for (const match of value.matchAll(draftHtmlTags)) {
         const [token, close, name] = match;
         if (!name) continue;
         const tag = name.toLowerCase();
@@ -102,12 +103,99 @@ function captionPlacement(value, id) {
     };
 }
 
+// A pair consists only of two canonical editor figures. The API already accepts
+// nesting figure/figcaption and resolves every image through the same asset path.
+const pairItem =
+    '<figure>' + draftImageMarkup.source + '<figcaption>([^<>]{0,3000})<\\/figcaption><\\/figure>';
+const pairPattern = new RegExp('<figure>\n' + pairItem + '\n' + pairItem + '\n<\\/figure>', 'g');
+
+function topLevelOffset(value, index) {
+    if (/(?:^|\n)[ \t]{0,3}(?:`{3}|~{3})/.test(value)) return false;
+    const tags = [];
+    for (const token of value.matchAll(draftHtmlTags)) {
+        const [markup, closing, name] = token;
+        if (token.index === index) return tags.length === 0;
+        if (token.index > index || token.index + markup.length > index) return false;
+        if (!name) continue;
+        const tag = name.toLowerCase();
+        if (['img', 'br', 'hr'].includes(tag)) continue;
+        if (closing) {
+            if (tags.pop() !== tag) return false;
+        } else if (!markup.endsWith('/>')) tags.push(tag);
+    }
+    return false;
+}
+
+function findImagePair(value, id) {
+    for (const match of value.matchAll(pairPattern)) {
+        const [source, left, leftAlt, leftCaption, right, rightAlt, rightCaption] = match;
+        if (left !== id && right !== id) continue;
+        if (
+            left === right ||
+            imageReferenceCount(value, left) !== 1 ||
+            imageReferenceCount(value, right) !== 1 ||
+            !topLevelOffset(value, match.index)
+        )
+            return null;
+        const images = [
+            [left, leftAlt, leftCaption],
+            [right, rightAlt, rightCaption]
+        ].map(([uid, alt, caption]) =>
+            draftImageBlock(uid, decodeBlockText(alt), decodeBlockText(caption))
+        );
+        if (images.some(block => block === null)) return null;
+        return { start: match.index, end: match.index + source.length, images };
+    }
+    return null;
+}
+
+function nextImagePlacement(value, id) {
+    const first = captionPlacement(value, id);
+    if (!first || !topLevelOffset(value, first.start)) return null;
+    const startOfNext = first.end + (value.slice(first.end).match(/^\s*/)?.[0].length ?? 0);
+    const match = [...value.matchAll(draftImageMarkup)].find(image => image.index >= startOfNext);
+    if (!match || match[1] === id) return null;
+    const next = captionPlacement(value, match[1]);
+    if (!next || next.start !== startOfNext || !topLevelOffset(value, next.start)) return null;
+    return { first, next, nextId: match[1] };
+}
+
+export function draftImagePairAction(value, id) {
+    if (findImagePair(value, id)) return 'split';
+    return nextImagePlacement(value, id) ? 'pair' : null;
+}
+
+export function toggleDraftImagePair(value, id) {
+    const pair = findImagePair(value, id);
+    if (pair) return value.slice(0, pair.start) + pair.images.join('\n\n') + value.slice(pair.end);
+    const adjacent = nextImagePlacement(value, id);
+    if (!adjacent) return value;
+    const { first, next, nextId } = adjacent;
+    const left = draftImageBlock(id, first.alt, first.caption, true);
+    const right = draftImageBlock(nextId, next.alt, next.caption, true);
+    if (!left || !right) return value;
+    return (
+        value.slice(0, first.start) +
+        '<figure>\n' +
+        left +
+        '\n' +
+        right +
+        '\n</figure>' +
+        value.slice(next.end)
+    );
+}
+
 export const draftImageCaption = (value, id) => captionPlacement(value, id)?.caption ?? null;
 
 export function updateDraftImageCaption(value, id, caption) {
     const placement = captionPlacement(value, id);
     if (!placement || caption === placement.caption) return value;
-    const replacement = draftImageBlock(id, placement.alt, caption);
+    const replacement = draftImageBlock(
+        id,
+        placement.alt,
+        caption,
+        Boolean(findImagePair(value, id))
+    );
     return replacement
         ? value.slice(0, placement.start) + replacement + value.slice(placement.end)
         : value;
@@ -130,6 +218,8 @@ export function updateDraftImageAlt(value, id, alt) {
 }
 
 export function removeDraftImage(value, id) {
+    const pair = findImagePair(value, id);
+    if (pair) value = value.slice(0, pair.start) + pair.images.join('') + value.slice(pair.end);
     const editorFigure = new RegExp(
         '<figure>' +
             draftImageMarkup.source +
