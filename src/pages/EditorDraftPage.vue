@@ -25,22 +25,113 @@
             title="Редактор недоступен"
             message="Проверьте адрес черновика и подключение HTTPS."
         />
-        <form v-else-if="needsLogin" class="draft-panel draft-login" @submit.prevent="login">
+        <section v-else-if="qrPhoneId && !needsLogin" class="draft-panel draft-login">
+            <h2>Подтвердить вход в Логос</h2>
+            <p v-if="qrApproved" role="status">Вход подтверждён. Продолжайте на компьютере.</p>
+            <template v-else-if="qrPhoneCode">
+                <p>Сравните код с тем, который показан на вашем компьютере.</p>
+                <p class="qr-code-number">
+                    <strong>{{ qrPhoneCode }}</strong>
+                </p>
+                <p>Если вы не начинали этот вход, ничего не подтверждайте.</p>
+                <button
+                    class="button button--primary"
+                    type="button"
+                    :disabled="busy"
+                    @click="approvePhone"
+                >
+                    Подтвердить вход
+                </button>
+            </template>
+            <p v-else-if="!busy && !error" role="status">
+                Запрос устарел. Отсканируйте новый QR на компьютере.
+            </p>
+            <RouterLink
+                class="button button--outline"
+                :to="{ name: 'editor-drafts' }"
+                @click="leaveQrPhone"
+            >
+                К редакции
+            </RouterLink>
+        </section>
+        <section v-else-if="needsLogin" class="draft-panel draft-login">
             <h2>Вход в редакцию</h2>
-            <p>Введите выданный ключ редактора. Он не сохраняется в браузере.</p>
-            <label for="editor-key">Ключ редактора</label>
-            <input
-                id="editor-key"
-                ref="keyInput"
-                v-model="key"
-                type="password"
-                required
-                autocomplete="off"
-            />
-            <button class="button button--primary" :disabled="busy" type="submit">
-                {{ busy ? 'Входим…' : 'Войти' }}
-            </button>
-        </form>
+            <p v-if="qrPhoneId">Войдите на телефоне, чтобы подтвердить вход на компьютере.</p>
+            <form v-if="!useKey" @submit.prevent="login">
+                <label for="editor-login">Логин</label>
+                <input
+                    id="editor-login"
+                    ref="loginInput"
+                    v-model="loginName"
+                    maxlength="64"
+                    required
+                    autocomplete="username"
+                    autocapitalize="none"
+                    spellcheck="false"
+                />
+                <label for="editor-password">Пароль</label>
+                <input
+                    id="editor-password"
+                    v-model="password"
+                    type="password"
+                    maxlength="128"
+                    required
+                    autocomplete="current-password"
+                />
+                <button class="button button--primary" :disabled="busy" type="submit">
+                    {{ busy ? 'Входим…' : 'Войти' }}
+                </button>
+            </form>
+            <form v-else @submit.prevent="login">
+                <label for="editor-key">Ключ редактора</label>
+                <input
+                    id="editor-key"
+                    ref="keyInput"
+                    v-model="key"
+                    type="password"
+                    required
+                    autocomplete="off"
+                />
+                <button class="button button--primary" :disabled="busy" type="submit">
+                    {{ busy ? 'Входим…' : 'Войти' }}
+                </button>
+            </form>
+            <div class="draft-actions">
+                <button
+                    class="button button--outline"
+                    type="button"
+                    :disabled="busy"
+                    @click="toggleLoginMode"
+                >
+                    {{ useKey ? 'Войти по логину и паролю' : 'Войти по ключу редактора' }}
+                </button>
+                <button
+                    v-if="!qrPhoneId && !qrDesktop"
+                    class="button button--outline"
+                    type="button"
+                    :disabled="busy"
+                    @click="startDesktopQr"
+                >
+                    Войти по QR-коду
+                </button>
+            </div>
+            <section v-if="qrDesktop" class="editor-qr" aria-label="Вход через телефон">
+                <img
+                    :src="qrDesktop.image"
+                    width="200"
+                    height="200"
+                    alt="QR-код для подтверждения входа с телефона"
+                />
+                <p>Отсканируйте код телефоном и подтвердите только если коды совпадают.</p>
+                <p class="qr-code-number">
+                    <strong>{{ qrDesktop.code }}</strong>
+                </p>
+                <p role="status">Ожидаем подтверждение на телефоне. Код действует 3 минуты.</p>
+                <button class="button button--outline" type="button" @click="cancelDesktopQr">
+                    Отмена
+                </button>
+            </section>
+        </section>
 
         <LoadingSkeleton
             v-if="busy && !needsLogin && !draft && !draftListLoaded"
@@ -866,6 +957,24 @@ const canCreate = computed(
 const sessionPath = '/api/editor/session';
 const key = ref('');
 const keyInput = ref(null);
+const loginName = ref('');
+const password = ref('');
+const loginInput = ref(null);
+const useKey = ref(false);
+const qrPhoneId = ref('');
+function scannedQr() {
+    const hash = route.hash;
+    return route.name === 'editor-drafts' &&
+        hash.startsWith('#qr=') &&
+        uidPattern.test(hash.slice(4))
+        ? hash.slice(4).toLowerCase()
+        : '';
+}
+const qrPhoneCode = ref('');
+const qrApproved = ref(false);
+const qrDesktop = ref(null);
+let qrPoll = null;
+let qrTimer = null;
 const title = ref('');
 const content = ref('');
 const flowEditing = ref(false);
@@ -1154,7 +1263,7 @@ async function askForKey() {
     needsLogin.value = true;
     authorized.value = false;
     await nextTick();
-    keyInput.value?.focus();
+    (useKey.value ? keyInput : loginInput).value?.focus();
 }
 
 async function execute(action) {
@@ -1553,21 +1662,131 @@ const createDraft = () =>
         await router.push({ name: 'editor-draft', params: { uid }, query: materialQuery.value });
     });
 
+async function toggleLoginMode() {
+    useKey.value = !useKey.value;
+    password.value = key.value = '';
+    error.value = '';
+    await nextTick();
+    (useKey.value ? keyInput : loginInput).value?.focus();
+}
+
+async function previewPhone() {
+    const result = await request(sessionPath + '/qr/preview', 'POST', { id: qrPhoneId.value });
+    if (result.status === 401) return askForKey();
+    if (result.status === 410) {
+        needsLogin.value = false;
+        qrPhoneCode.value = '';
+        return;
+    }
+    if (result.status !== 200 || !/^[0-9]{6}$/.test(result.body?.code || '')) {
+        throw new Error('Не удалось открыть подтверждение. Отсканируйте новый QR.');
+    }
+    needsLogin.value = false;
+    qrPhoneCode.value = result.body.code;
+}
+
+const approvePhone = () =>
+    execute(async () => {
+        const result = await request(sessionPath + '/qr/approve', 'POST', { id: qrPhoneId.value });
+        if (result.status === 401) return askForKey();
+        if (result.status === 410) {
+            qrPhoneCode.value = '';
+            return;
+        }
+        if (result.status !== 204) throw new Error('Не удалось подтвердить вход.');
+        qrApproved.value = true;
+    });
+
+function leaveQrPhone() {
+    qrPhoneId.value = '';
+    qrApproved.value = false;
+    qrPhoneCode.value = '';
+    refresh();
+}
+
+function cancelDesktopQr() {
+    clearTimeout(qrTimer);
+    qrPoll?.abort();
+    qrPoll = null;
+    qrDesktop.value = null;
+}
+
+const startDesktopQr = () =>
+    execute(async () => {
+        cancelDesktopQr();
+        const result = await request(sessionPath + '/qr', 'POST', {});
+        const qr = result.body;
+        if (
+            result.status !== 201 ||
+            !uidPattern.test(qr?.id || '') ||
+            !/^[0-9]{6}$/.test(qr?.code || '') ||
+            !/^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+=*$/.test(qr?.image || '') ||
+            !Number.isInteger(qr?.seconds) ||
+            qr.seconds < 1 ||
+            qr.seconds > 180
+        ) {
+            throw new Error('QR-вход сейчас недоступен. Можно войти по логину и паролю.');
+        }
+        qrDesktop.value = qr;
+        const controller = new AbortController();
+        qrPoll = controller;
+        const expires = performance.now() + qr.seconds * 1000;
+        async function poll() {
+            if (controller.signal.aborted) return;
+            if (performance.now() >= expires) {
+                cancelDesktopQr();
+                error.value = 'Срок действия QR истёк. Откройте новый код.';
+                return;
+            }
+            try {
+                const state = await request(
+                    sessionPath + '/qr/finish',
+                    'POST',
+                    { id: qr.id },
+                    controller.signal
+                );
+                if (controller.signal.aborted) return;
+                if (state.status === 204) {
+                    cancelDesktopQr();
+                    await execute(openWorkspace);
+                } else if ([202, 429, 503].includes(state.status)) {
+                    qrTimer = setTimeout(poll, 2200);
+                } else {
+                    cancelDesktopQr();
+                    error.value = 'Запрос QR больше недоступен. Откройте новый код.';
+                }
+            } catch {
+                if (!controller.signal.aborted) qrTimer = setTimeout(poll, 3000);
+            }
+        }
+        qrTimer = setTimeout(poll, 1500);
+    });
+
 const login = () =>
     execute(async () => {
-        const access_key = key.value.trim();
-        key.value = '';
-        const result = await request(sessionPath, 'POST', { access_key });
+        cancelDesktopQr();
+        const credential = useKey.value
+            ? { access_key: key.value.trim() }
+            : { login: loginName.value.trim(), password: password.value };
+        key.value = password.value = '';
+        const result = await request(
+            useKey.value ? sessionPath : sessionPath + '/password',
+            'POST',
+            credential
+        );
         if (result.status !== 204) {
             throw new Error(
                 result.status === 401
-                    ? 'Ключ редактора недействителен.'
+                    ? useKey.value
+                        ? 'Ключ редактора недействителен.'
+                        : 'Неверный логин или пароль.'
                     : result.status === 429
                     ? 'Слишком много попыток. Попробуйте позже.'
                     : 'Не удалось войти в редакцию.'
             );
         }
         needsLogin.value = false;
+        if (qrPhoneId.value) return previewPhone();
         authorized.value = true;
         await openWorkspace();
     });
@@ -2035,8 +2254,25 @@ onMounted(() => {
     document.title = listMode ? 'Черновики редакции · Логос' : 'Черновик · Логос';
     document.head.appendChild(robots);
     window.addEventListener('beforeunload', beforeUnload);
-    refresh();
+    if (!openScannedQr()) refresh();
 });
+
+function openScannedQr() {
+    const id = scannedQr();
+    if (!id || busy.value || blocked) return false;
+    cancelDesktopQr();
+    qrPhoneId.value = id;
+    qrPhoneCode.value = '';
+    qrApproved.value = false;
+    needsLogin.value = false;
+    authorized.value = false;
+    void router.replace({ hash: '' });
+    execute(previewPhone);
+    return true;
+}
+
+watch([() => route.hash, busy], () => openScannedQr());
+
 function leaveDraft() {
     if (creating.value || publishing.value || (mayLoseDraft.value && !window.confirm(exitWarning)))
         return false;
@@ -2047,6 +2283,7 @@ function leaveDraft() {
 onBeforeRouteLeave(leaveDraft);
 onBeforeRouteUpdate((to, from) => to.path === from.path || leaveDraft());
 onBeforeUnmount(() => {
+    cancelDesktopQr();
     closePreview();
     closeHistory();
     requests.abort();
@@ -2285,6 +2522,24 @@ onBeforeUnmount(() => {
 .draft-login {
     max-width: 490px;
     margin-bottom: 18px;
+}
+.draft-login form {
+    display: grid;
+    gap: 10px;
+}
+.editor-qr {
+    display: grid;
+    justify-items: start;
+    gap: 6px;
+}
+.editor-qr img {
+    max-width: 100%;
+    height: auto;
+    background: #fff;
+}
+.qr-code-number {
+    font-size: 1.35rem;
+    letter-spacing: 0.16em;
 }
 .muted {
     color: var(--color-text-muted);
