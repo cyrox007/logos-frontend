@@ -21,6 +21,31 @@ export default {
         decorateArticleHtml() {
             this.renderFlowGraphs();
             this.renderFootnotes();
+            this.wrapWideTables();
+        },
+        wrapWideTables() {
+            const tables = this.$refs.contentRoot?.querySelectorAll(
+                'table[data-logos-block="table"]'
+            );
+            if (!tables) return;
+            let number = 0;
+            for (const table of tables) {
+                const columns = table.tHead?.rows[0]?.cells.length || 0;
+                if (columns < 5) continue;
+                number++;
+                if (table.parentElement.classList.contains('article-table-scroll')) continue;
+                const wrapper = document.createElement('div');
+                wrapper.className = 'article-table-scroll';
+                wrapper.tabIndex = 0;
+                wrapper.setAttribute('role', 'region');
+                wrapper.setAttribute(
+                    'aria-label',
+                    'Широкая таблица ' + number + '. Горизонтальная прокрутка'
+                );
+                wrapper.style.setProperty('--article-table-columns', columns);
+                table.before(wrapper);
+                wrapper.append(table);
+            }
         },
         renderFootnotes() {
             const root = this.$refs.contentRoot;

@@ -400,6 +400,20 @@
     background: var(--color-surface-muted);
 }
 
+.article-sheet__content .article-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+}
+.article-sheet__content .article-table-scroll:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+.article-sheet__content .article-table-scroll > table[data-logos-block='table'] {
+    display: table;
+    min-width: calc(var(--article-table-columns) * 5.5rem);
+    max-width: none;
+}
+
 .article-sheet__content .article-footnotes {
     margin-top: 2.5rem;
     padding-top: 1rem;
