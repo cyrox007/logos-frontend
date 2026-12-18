@@ -996,6 +996,7 @@ const saving = ref(false);
 const restoring = ref(false);
 const restoreUnknown = ref(false);
 const autosavePaused = ref(false);
+const uncertainSave = ref(null);
 const publishing = ref(false);
 const publishedVersion = ref(null);
 const publicationUnknown = ref(false);
@@ -1012,15 +1013,19 @@ const dirty = computed(
         (title.value !== draft.value.title || content.value !== draft.value.content)
 );
 const mayLoseDraft = computed(
-    () => dirty.value || saving.value || flowEditing.value || articleBlockEditing.value
+    () =>
+        dirty.value ||
+        saving.value ||
+        uncertainSave.value !== null ||
+        flowEditing.value ||
+        articleBlockEditing.value
 );
 const canSave = computed(
     () =>
         authorized.value &&
         !flowEditing.value &&
         !articleBlockEditing.value &&
-        dirty.value &&
-        !!title.value.trim() &&
+        (uncertainSave.value !== null || (dirty.value && !!title.value.trim())) &&
         conflict.value === null &&
         publishedVersion.value === null &&
         !publicationUnknown.value &&
@@ -1034,6 +1039,7 @@ const canUseSavedVersion = computed(
         !articleBlockEditing.value &&
         !busy.value &&
         draft.value !== null &&
+        uncertainSave.value === null &&
         !dirty.value &&
         conflict.value === null &&
         publishedVersion.value === null &&
@@ -1203,6 +1209,7 @@ const status = computed(() => {
     if (restoring.value) return 'Восстанавливаем версию…';
     if (restoreUnknown.value) return 'Результат восстановления пока не подтверждён';
     if (saving.value) return 'Сохраняем черновик…';
+    if (uncertainSave.value) return 'Сохранение не подтверждено';
     if (dirty.value && autosavePaused.value) return 'Автосохранение приостановлено';
     return dirty.value
         ? 'Есть несохранённые изменения'
@@ -1233,6 +1240,7 @@ async function request(
 }
 
 function accept(result) {
+    uncertainSave.value = null;
     draft.value = result;
     publicationNotice.value = '';
     title.value = result.title;
@@ -1279,6 +1287,46 @@ async function execute(action) {
     }
 }
 
+// Match Python str.strip() on the server, including its non-JS whitespace.
+function canonicalDraftTitle(value) {
+    const padding = code =>
+        (code >= 9 && code <= 13) ||
+        (code >= 28 && code <= 32) ||
+        code === 0x85 ||
+        code === 0xa0 ||
+        code === 0x1680 ||
+        (code >= 0x2000 && code <= 0x200a) ||
+        code === 0x2028 ||
+        code === 0x2029 ||
+        code === 0x202f ||
+        code === 0x205f ||
+        code === 0x3000;
+    let start = 0;
+    let end = value.length;
+    while (start < end && padding(value.charCodeAt(start))) start++;
+    while (end > start && padding(value.charCodeAt(end - 1))) end--;
+    return value.slice(start, end);
+}
+
+function reconcileSave(current) {
+    const submitted = uncertainSave.value;
+    uncertainSave.value = null;
+    if (current.version === submitted.expected_version) return;
+    if (
+        current.version === submitted.expected_version + 1 &&
+        current.title === canonicalDraftTitle(submitted.title) &&
+        current.content === submitted.content
+    ) {
+        // The server received our save. Keep edits made while it was in flight.
+        if (title.value === submitted.title) title.value = current.title;
+        draft.value = current;
+        autosavePaused.value = false;
+        return;
+    }
+    conflict.value = current.version;
+    serverDraft.value = current;
+}
+
 async function openDraft() {
     const result = await request(draftPath);
     if (result.status === 401) return askForKey();
@@ -1292,7 +1340,8 @@ async function openDraft() {
     restoreUnknown.value = false;
     needsLogin.value = false;
     authorized.value = true;
-    if (!dirty.value) accept(current);
+    if (uncertainSave.value) reconcileSave(current);
+    else if (!dirty.value) accept(current);
     else if (current.version !== draft.value.version) {
         conflict.value = current.version;
         serverDraft.value = current;
@@ -1794,6 +1843,17 @@ const login = () =>
 const save = () =>
     execute(async () => {
         if (!canSave.value) return;
+        if (uncertainSave.value) {
+            const result = await request(draftPath).catch(() => {
+                throw new Error('Не удалось проверить сохранение. Правки остались в форме.');
+            });
+            if (result.status === 401) return askForKey();
+            if (result.status !== 200) {
+                throw new Error('Не удалось проверить сохранение. Правки остались в форме.');
+            }
+            reconcileSave(readResult(result));
+            if (!canSave.value) return;
+        }
         return writeDraft({
             expected_version: draft.value.version,
             title: title.value,
@@ -1862,8 +1922,10 @@ async function writeDraft(submitted, restore = false) {
             );
         if (!restore) {
             autosavePaused.value = true;
-            if (failure instanceof TypeError)
+            if (failure instanceof TypeError) {
+                uncertainSave.value = submitted;
                 throw new Error('Нет подтверждения сохранения. Правки остались в форме.');
+            }
         }
         throw failure;
     } finally {
@@ -1945,6 +2007,7 @@ const logout = () =>
         if (dirty.value) return;
         const result = await request(sessionPath, 'DELETE');
         if (result.status !== 204) throw new Error('Не удалось завершить сеанс.');
+        uncertainSave.value = null;
         draft.value = null;
         publishedVersion.value = null;
         publicationUnknown.value = false;
