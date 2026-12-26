@@ -49,7 +49,12 @@ def check(origin, browser, width):
         elif path == DRAFT and req.method == 'PUT':
             payload = req.post_data_json
             writes.append(payload)
-            assert payload['expected_version'] == draft['version']
+            if payload['expected_version'] != draft['version']:
+                reply({'detail':'Synthetic optimistic conflict','current_version':draft['version']},409)
+                return
+            if mode['put'] == 'reject':
+                reply({'detail':'Доступно только загруженное закрытое изображение PNG, JPEG или WebP'},422)
+                return
             if mode['put'] == 'drop':
                 route.abort(); return
             draft.update(title=payload['title'], content=payload['content'], version=draft['version']+1)
@@ -96,6 +101,7 @@ def check(origin, browser, width):
         expect(page.get_by_text('Сохранение не подтверждено',exact=True)).to_be_visible()
         expect(preview).to_be_disabled()
         assert page.evaluate("() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
+        expect(page.get_by_role('button',name='Отменить изменение обложки',exact=True)).to_have_count(0)
     def version(n):
         expect(page.get_by_text(f'На сайте версия 4 · черновик версии {n}',exact=True)).to_be_visible()
         assert draft['version']==n
@@ -134,6 +140,49 @@ def check(origin, browser, width):
         assert draft['metadata']['abstract']=='Несохранённая аннотация'
         assert not errors,errors
         print(f'PASS width={width}: replacement, removal + text, committed response lost, later text, competing cover, known 413')
+        cancel=page.get_by_role('button',name='Отменить изменение обложки',exact=True)
+        mode['put']='reject'; choose(NEW)
+        expect(page.get_by_text('Изменение обложки отклонено сервером',exact=True)).to_be_visible()
+        expect(cancel).to_be_enabled()
+        expect(save).to_be_disabled()
+        expect(preview).to_be_disabled()
+        body.fill('<p>Текст после отказа</p>')
+        assert page.evaluate("() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
+        count=len(writes)
+        cancel.click()
+        expect(body).to_have_value('<p>Текст после отказа</p>')
+        expect(save).to_be_enabled()
+        mode['put']='normal';save.click();version(12)
+        assert len(writes)==count+1 and 'cover_asset_id' not in writes[-1]
+        assert draft['cover_asset_id']==COMPETING and draft['content']=='<p>Текст после отказа</p>'
+
+        # Explicit replacement after rejection; preserve new text and don't send
+        # a request until Save. The old rejected ID is never sent again.
+        mode['put']='reject';choose(NEW)
+        expect(cancel).to_be_enabled()
+        body.fill('<p>Текст перед заменой</p>')
+        count=len(writes)
+        mode['put']='normal';choose(OLD)
+        expect(cancel).to_have_count(0);expect(save).to_be_enabled()
+        assert len(writes)==count
+        save.click();version(13)
+        assert writes[-1]['cover_asset_id']==OLD and draft['content']=='<p>Текст перед заменой</p>'
+
+        # Explicit removal after rejection and then a concurrent revision:
+        # stale optimistic version still receives 409 and leaves text intact.
+        mode['put']='reject';choose(NEW)
+        expect(cancel).to_be_enabled()
+        body.fill('<p>Правка перед снятием</p>')
+        page.get_by_role('button',name='Убрать обложку',exact=True).click()
+        expect(cancel).to_have_count(0);expect(save).to_be_enabled()
+        draft.update(version=14,cover_asset_id=COMPETING)
+        mode['put']='normal';save.click()
+        expect(page.get_by_text('Сохранение не согласовано с сервером',exact=True)).to_be_visible()
+        expect(cancel).to_have_count(0);expect(preview).to_be_disabled()
+        expect(body).to_have_value('<p>Правка перед снятием</p>')
+        assert writes[-1]['cover_asset_id'] is None and writes[-1]['expected_version']==13
+        assert draft['version']==14 and draft['cover_asset_id']==COMPETING
+        print(f'PASS R04 width={width}: known 422 cancel+text, replacement+text, removal+409 preserves edits')
     finally:
         context.close()
 

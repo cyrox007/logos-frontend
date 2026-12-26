@@ -545,8 +545,12 @@
             :edit-disabled="!canEditImage"
             :has-paragraph-position="imageParagraphEnd !== null"
             :cover-enabled="hasPermission('publish')"
-            :cover-id="pendingCover !== null ? pendingCover.id : draft.cover_asset_id || null"
-            :can-change-cover="canUseSavedVersion"
+            :cover-id="
+                pendingCover !== null && !rejectedCover
+                    ? pendingCover.id
+                    : draft.cover_asset_id || null
+            "
+            :can-change-cover="canChangeCover"
             @select-cover="changeCover"
             @insert-image="insertImage"
             @update-image-alt="updateImageAlt"
@@ -557,7 +561,22 @@
             @session-expired="askForKey"
         />
 
-        <p v-if="pendingCover !== null" class="muted" role="status">
+        <div v-if="rejectedCover" class="draft-panel">
+            <p role="alert">
+                Сервер отклонил сохранение с выбранной обложкой. Возможно, файл удалён или
+                недоступен. Проверьте текст, отмените изменение обложки или выберите другое
+                изображение в медиатеке. Введённые правки остались в форме.
+            </p>
+            <button
+                type="button"
+                class="button button--outline"
+                :disabled="!canResolveRejectedCover"
+                @click="cancelRejectedCover"
+            >
+                Отменить изменение обложки
+            </button>
+        </div>
+        <p v-else-if="pendingCover !== null" class="muted" role="status">
             {{ pendingCover.id === null ? 'Обложка будет удалена' : 'Выбрана новая обложка' }}.
             Изменение ещё не сохранено. Повторите сохранение черновика.
         </p>
@@ -1285,6 +1304,8 @@ const restoreUnknown = ref(false);
 const autosavePaused = ref(false);
 const uncertainSave = ref(null);
 const pendingCover = ref(null);
+// Only a definitive server rejection permits abandoning the pending cover.
+const rejectedCover = ref(false);
 const publishing = ref(false);
 const publishedVersion = ref(null);
 const publicationState = ref('draft');
@@ -1361,6 +1382,7 @@ const canSave = computed(
         !flowEditing.value &&
         !articleBlockEditing.value &&
         (uncertainSave.value !== null || (dirty.value && !!title.value.trim())) &&
+        !rejectedCover.value &&
         conflict.value === null &&
         !editorLocked.value &&
         !publicationUnknown.value &&
@@ -1381,6 +1403,24 @@ const canUseSavedVersion = computed(
         !editorLocked.value &&
         !publicationUnknown.value &&
         !restoreUnknown.value
+);
+const canResolveRejectedCover = computed(
+    () =>
+        rejectedCover.value &&
+        pendingCover.value !== null &&
+        authorized.value &&
+        draft.value !== null &&
+        !busy.value &&
+        uncertainSave.value === null &&
+        conflict.value === null &&
+        !editorLocked.value &&
+        !publicationUnknown.value &&
+        !restoreUnknown.value
+);
+const canChangeCover = computed(
+    () =>
+        canUseSavedVersion.value ||
+        (canResolveRejectedCover.value && !flowEditing.value && !articleBlockEditing.value)
 );
 const canEditImage = computed(
     () =>
@@ -1554,6 +1594,7 @@ const status = computed(() => {
     if (saving.value) return 'Сохраняем черновик…';
     if (uncertainSave.value) return 'Сохранение не подтверждено';
     if (conflict.value !== null) return 'Сохранение не согласовано с сервером';
+    if (rejectedCover.value) return 'Изменение обложки отклонено сервером';
     if (publicationState.value === 'archived') return 'Материал в архиве';
     if (publicationState.value === 'withdrawn' && !dirty.value)
         return 'Материал снят с публикации · рабочая версия ' + draft.value?.version;
@@ -1624,6 +1665,7 @@ function accept(result) {
     updatePublicationState(result);
     uncertainSave.value = null;
     pendingCover.value = null;
+    rejectedCover.value = false;
     draft.value = result;
     metadataReset.value++;
     metadataDirty.value = false;
@@ -2223,13 +2265,30 @@ const login = () =>
         await openWorkspace();
     });
 
+function cancelRejectedCover() {
+    if (!canResolveRejectedCover.value) return;
+    pendingCover.value = null;
+    rejectedCover.value = false;
+    error.value = '';
+    // Keep local text/title untouched and require an explicit save for any
+    // remaining edits. The known rejection never advanced the version.
+    autosavePaused.value = true;
+}
+
 function changeCover(id) {
-    if (
-        !canUseSavedVersion.value ||
-        !hasPermission('media_write') ||
-        (draft.value.cover_asset_id || null) === id
-    )
+    if (!canChangeCover.value || !hasPermission('media_write')) return;
+    if (canResolveRejectedCover.value) {
+        if ((draft.value.cover_asset_id || null) === id) return cancelRejectedCover();
+        if (pendingCover.value.id === id) return;
+        // A replacement/removal is an explicit new intent. Wait for Save,
+        // which sends the latest local text and the same optimistic version.
+        pendingCover.value = { id };
+        rejectedCover.value = false;
+        error.value = '';
+        autosavePaused.value = true;
         return;
+    }
+    if ((draft.value.cover_asset_id || null) === id) return;
     pendingCover.value = { id };
     return execute(() =>
         writeDraft(draftSavePayload(draft.value, title.value, content.value, pendingCover.value))
@@ -2292,6 +2351,18 @@ async function writeDraft(submitted, restore = false) {
             closeHistory();
             await nextTick();
             historyToggle.value?.focus();
+            return;
+        }
+        if (
+            result.status === 422 &&
+            pendingCover.value !== null &&
+            Object.hasOwn(submitted, 'cover_asset_id') &&
+            pendingCover.value.id === submitted.cover_asset_id
+        ) {
+            // HTTP 422 is a completed validation rejection, unlike a lost or
+            // malformed response. The transaction did not apply this intent.
+            rejectedCover.value = true;
+            autosavePaused.value = true;
             return;
         }
         if (result.status === 503) {
@@ -2577,6 +2648,7 @@ const logout = () =>
         if (result.status !== 204) throw new Error('Не удалось завершить сеанс.');
         uncertainSave.value = null;
         pendingCover.value = null;
+        rejectedCover.value = false;
         draft.value = null;
         publishedVersion.value = null;
         publicationState.value = 'draft';
