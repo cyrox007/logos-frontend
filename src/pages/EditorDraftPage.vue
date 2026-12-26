@@ -650,7 +650,9 @@
                 <template v-if="conflict !== null">
                     <p role="alert">
                         На сервере версия {{ conflict }}.
-                        <span v-if="dirty">Ваши правки остались в форме.</span>
+                        <span v-if="dirty || conflictHasLocalChanges"
+                            >Ваши правки остались в форме.</span
+                        >
                     </p>
                     <button
                         class="button button--outline"
@@ -670,7 +672,11 @@
                             :disabled="busy"
                             @click="useServer"
                         >
-                            {{ dirty ? 'Отбросить мои правки' : 'Принять версию сервера' }}
+                            {{
+                                dirty || conflictHasLocalChanges
+                                    ? 'Отбросить мои правки'
+                                    : 'Принять версию сервера'
+                            }}
                         </button>
                     </details>
                 </template>
@@ -852,6 +858,7 @@ import EditorMediaPanel from '@/components/article/EditorMediaPanel.vue';
 import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import PublicContentService from '@/API/PublicContentService';
+import { draftNeedsExitWarning, draftDiffersFromServer } from '@/domain/draft-save-state.mjs';
 import {
     changeDraftFootnote,
     draftFootnotes,
@@ -1012,13 +1019,20 @@ const dirty = computed(
         draft.value !== null &&
         (title.value !== draft.value.title || content.value !== draft.value.content)
 );
-const mayLoseDraft = computed(
+const conflictHasLocalChanges = computed(
     () =>
-        dirty.value ||
-        saving.value ||
-        uncertainSave.value !== null ||
-        flowEditing.value ||
-        articleBlockEditing.value
+        conflict.value !== null &&
+        draftDiffersFromServer(title.value, content.value, serverDraft.value)
+);
+const mayLoseDraft = computed(() =>
+    draftNeedsExitWarning({
+        dirty: dirty.value,
+        saving: saving.value,
+        uncertainSave: uncertainSave.value,
+        conflict: conflict.value,
+        flowEditing: flowEditing.value,
+        articleBlockEditing: articleBlockEditing.value
+    })
 );
 const canSave = computed(
     () =>
@@ -1210,6 +1224,7 @@ const status = computed(() => {
     if (restoreUnknown.value) return 'Результат восстановления пока не подтверждён';
     if (saving.value) return 'Сохраняем черновик…';
     if (uncertainSave.value) return 'Сохранение не подтверждено';
+    if (conflict.value !== null) return 'Сохранение не согласовано с сервером';
     if (dirty.value && autosavePaused.value) return 'Автосохранение приостановлено';
     return dirty.value
         ? 'Есть несохранённые изменения'
@@ -1341,7 +1356,11 @@ async function openDraft() {
     needsLogin.value = false;
     authorized.value = true;
     if (uncertainSave.value) reconcileSave(current);
-    else if (!dirty.value) accept(current);
+    else if (conflict.value !== null) {
+        // A renewed session must not silently replace an unresolved local draft.
+        conflict.value = current.version;
+        serverDraft.value = current;
+    } else if (!dirty.value) accept(current);
     else if (current.version !== draft.value.version) {
         conflict.value = current.version;
         serverDraft.value = current;
@@ -1998,13 +2017,16 @@ const compare = () =>
     });
 
 function useServer() {
-    if (serverDraft.value && (!dirty.value || window.confirm('Отбросить несохранённые изменения?')))
+    if (
+        serverDraft.value &&
+        (!mayLoseDraft.value || window.confirm('Отбросить несохранённые изменения?'))
+    )
         accept(serverDraft.value);
 }
 
 const logout = () =>
     execute(async () => {
-        if (dirty.value) return;
+        if (mayLoseDraft.value) return;
         const result = await request(sessionPath, 'DELETE');
         if (result.status !== 204) throw new Error('Не удалось завершить сеанс.');
         uncertainSave.value = null;
