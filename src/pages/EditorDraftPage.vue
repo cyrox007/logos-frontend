@@ -858,7 +858,11 @@ import EditorMediaPanel from '@/components/article/EditorMediaPanel.vue';
 import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import PublicContentService from '@/API/PublicContentService';
-import { draftNeedsExitWarning, draftDiffersFromServer } from '@/domain/draft-save-state.mjs';
+import {
+    draftNeedsExitWarning,
+    draftDiffersFromServer,
+    draftWriteMatches
+} from '@/domain/draft-save-state.mjs';
 import {
     changeDraftFootnote,
     draftFootnotes,
@@ -1249,8 +1253,14 @@ async function request(
         body: rawHeaders ? payload : payload ? JSON.stringify(payload) : undefined
     });
     let body;
-    if (read && response.status === 200) body = await read(response);
-    else if (!read && [200, 201, 409].includes(response.status)) body = await response.json();
+    try {
+        if (read && response.status === 200) body = await read(response);
+        else if (!read && [200, 201, 409].includes(response.status)) body = await response.json();
+    } catch (failure) {
+        // A draft write may have committed even if its response body is unreadable.
+        // Preserve the known HTTP status; don't reclassify a known rejection as success.
+        if (method !== 'PUT' || path !== draftPath) throw failure;
+    }
     return { status: response.status, body };
 }
 
@@ -1302,42 +1312,17 @@ async function execute(action) {
     }
 }
 
-// Match Python str.strip() on the server, including its non-JS whitespace.
-function canonicalDraftTitle(value) {
-    const padding = code =>
-        (code >= 9 && code <= 13) ||
-        (code >= 28 && code <= 32) ||
-        code === 0x85 ||
-        code === 0xa0 ||
-        code === 0x1680 ||
-        (code >= 0x2000 && code <= 0x200a) ||
-        code === 0x2028 ||
-        code === 0x2029 ||
-        code === 0x202f ||
-        code === 0x205f ||
-        code === 0x3000;
-    let start = 0;
-    let end = value.length;
-    while (start < end && padding(value.charCodeAt(start))) start++;
-    while (end > start && padding(value.charCodeAt(end - 1))) end--;
-    return value.slice(start, end);
-}
-
 function reconcileSave(current) {
     const submitted = uncertainSave.value;
     uncertainSave.value = null;
-    if (current.version === submitted.expected_version) return;
-    if (
-        current.version === submitted.expected_version + 1 &&
-        current.title === canonicalDraftTitle(submitted.title) &&
-        current.content === submitted.content
-    ) {
+    if (draftWriteMatches(current, submitted, draft.value)) {
         // The server received our save. Keep edits made while it was in flight.
         if (title.value === submitted.title) title.value = current.title;
         draft.value = current;
         autosavePaused.value = false;
         return;
     }
+    if (current.version === submitted.expected_version) return;
     conflict.value = current.version;
     serverDraft.value = current;
 }
@@ -1880,6 +1865,8 @@ const save = () =>
         });
     });
 
+class UnconfirmedDraftWrite extends Error {}
+
 async function writeDraft(submitted, restore = false) {
     saving.value = true;
     restoring.value = restore;
@@ -1921,12 +1908,19 @@ async function writeDraft(submitted, restore = false) {
                 'Черновики временно недоступны. Правки остались в форме. Повторите сохранение позже.'
             );
         }
-        if (result.status !== 200) {
+        if (result.status < 200 || result.status >= 300) {
             throw new Error(
                 'Черновик не сохранён. Проверьте заголовок и объём текста, затем повторите.'
             );
         }
-        const current = readResult(result);
+        let current;
+        try {
+            current = readResult(result);
+        } catch {
+            throw new UnconfirmedDraftWrite();
+        }
+        if (result.status !== 200 || !draftWriteMatches(current, submitted, draft.value))
+            throw new UnconfirmedDraftWrite();
         // Не теряем текст, введённый в процессе сохранения.
         const titleUnchanged = title.value === submitted.title;
         const textUnchanged = content.value === submitted.content;
@@ -1941,7 +1935,7 @@ async function writeDraft(submitted, restore = false) {
             );
         if (!restore) {
             autosavePaused.value = true;
-            if (failure instanceof TypeError) {
+            if (failure instanceof TypeError || failure instanceof UnconfirmedDraftWrite) {
                 uncertainSave.value = submitted;
                 throw new Error('Нет подтверждения сохранения. Правки остались в форме.');
             }
