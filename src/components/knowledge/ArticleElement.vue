@@ -19,7 +19,22 @@
                         article.category?.title || 'Материал'
                     }}</span>
                     <h3>{{ article.title }}</h3>
-                    <p v-if="article.excerpt">{{ article.excerpt }}</p>
+                    <img
+                        v-if="publicCover(article)"
+                        class="article-card__cover"
+                        :src="publicCover(article).url"
+                        :alt="publicCover(article).alt"
+                        loading="lazy"
+                    />
+                    <p v-if="article.excerpt_parts?.length">
+                        <template
+                            v-for="(part, partIndex) in article.excerpt_parts"
+                            :key="partIndex"
+                            ><mark v-if="part.highlight">{{ part.text }}</mark
+                            ><template v-else>{{ part.text }}</template></template
+                        >
+                    </p>
+                    <p v-else-if="article.excerpt">{{ article.excerpt }}</p>
                     <time v-if="article.published_at" :datetime="article.published_at">{{
                         formatDate(article.published_at)
                     }}</time>
@@ -31,12 +46,13 @@
 </template>
 
 <script>
+import { publicCover } from '@/domain/public-media.mjs';
 import { formatPublicationDate } from '@/domain/publication.mjs';
 
 export default {
     name: 'ArticleElement',
     props: { articles: { type: Array, default: () => [] } },
-    methods: { formatDate: formatPublicationDate }
+    methods: { formatDate: formatPublicationDate, publicCover }
 };
 </script>
 
@@ -63,6 +79,14 @@ export default {
 .article-card__number {
     color: var(--color-gold);
     font: 22px var(--font-display);
+}
+.article-card__cover {
+    display: block;
+    width: min(100%, 22rem);
+    max-height: 12rem;
+    object-fit: cover;
+    border-radius: 8px;
+    margin-block: 0.75rem;
 }
 .article-card__category {
     color: var(--color-accent-dark);

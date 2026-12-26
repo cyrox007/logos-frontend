@@ -37,12 +37,28 @@ export default class PublicContentService {
         return get(`${sitePath()}/categories`);
     }
 
+    static async getCategory(slug) {
+        return get(`${sitePath()}/categories/${encodeURIComponent(slug)}`);
+    }
+
     static async getPublications(params = {}) {
         return get(`${sitePath()}/publications`, { params });
     }
 
     static async getPublication(slug) {
         return get(`${sitePath()}/publications/${encodeURIComponent(slug)}`);
+    }
+
+    static async getAuthor(authorId, params = {}) {
+        return get(`${sitePath()}/authors/${encodeURIComponent(authorId)}`, { params });
+    }
+
+    static async getDictionary(params = {}) {
+        return get(`${sitePath()}/dictionary`, { params });
+    }
+
+    static async getSettings() {
+        return get(`${sitePath()}/settings`);
     }
 
     static async getPage(slug) {

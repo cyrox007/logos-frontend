@@ -51,3 +51,64 @@ test('Неподдерживаемый профиль не попадает в �
     };
     assert.equal(articleSeo(article, publicationUrl, rootUrl).description, 'Описание');
 });
+
+test('Канонический адрес использует текущую рубрику, а не адрес перехода; обложка только публичная', async () => {
+    const { canonicalArticlePath, publishedCover, authorSeo } = await import(
+        '../src/seo/descriptors.mjs'
+    );
+    const article = {
+        id: '05001234-2222-4444-8888-001122334455',
+        slug: 'research',
+        category: { slug: 'new-history' }
+    };
+    assert.equal(canonicalArticlePath(article), '/catalog/new-history/research');
+    assert.equal(
+        canonicalArticlePath({ ...article, category: null }),
+        '/catalog/materials/research'
+    );
+    assert.equal(publishedCover(article, rootUrl), null);
+    assert.equal(
+        publishedCover(
+            { ...article, cover_image: { url: 'https://unknown.example/cover.png' } },
+            rootUrl
+        ),
+        null
+    );
+    assert.equal(
+        publishedCover(
+            { ...article, cover_image: { url: '/api/editor/media/123/preview' } },
+            rootUrl
+        ),
+        null
+    );
+    const path =
+        '/api/public/v1/sites/logos/publications/05001234-2222-4444-8888-001122334455/images/12345678-2222-4444-8888-001122334455';
+    const metadata = articleSeo(
+        {
+            ...article,
+            title: 'Исследование',
+            cover_image: { url: path, alt: 'Подтверждённая обложка' }
+        },
+        publicationUrl,
+        rootUrl
+    );
+    assert.equal(metadata.image, new URL(path, rootUrl).href);
+    assert.equal(metadata.structuredData.image, metadata.image);
+    assert.equal(metadata.imageAlt, 'Подтверждённая обложка');
+    assert.equal(
+        publishedCover({ ...article, id: 'another', cover_image: { url: path } }, rootUrl),
+        null
+    );
+    assert.equal(
+        authorSeo({ id: 'alpha', name: 'Автор' }, rootUrl + 'authors/alpha').structuredData
+            .mainEntity.name,
+        'Автор'
+    );
+    assert.equal(
+        categorySeo(
+            { title: 'История', seo_title: 'SEO', seo_description: 'Описание SEO' },
+            rootUrl + 'catalog/history'
+        ).title,
+        'SEO'
+    );
+});

@@ -1,0 +1,225 @@
+"""Browser smoke of a real built Logos SPA, on a private synthetic HTTPS origin.
+
+The API fixture only provides public content and returns 401 for editorial
+reads; authenticated runtime contracts belong to logos-backend's own stand.
+No production URL, credentials, data, or cross-repository checkout is needed.
+"""
+import argparse
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import ssl
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+API = "/api/public/v1/sites/logos"
+CONTRACT = "jsint-public-v1"
+SITE = {"key": "logos", "name": "Логос — синтетический стенд"}
+CATEGORY = {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "site_id": "00000000-0000-4000-8000-000000000002",
+    "slug": "samples", "parent_id": None, "title": "Стендовая рубрика",
+    "description": "Синтетическое содержимое",
+}
+UID = "00000000-0000-4000-8000-000000000003"
+STAMP = "2026-01-01T00:00:00+00:00"
+CARD = {
+    "id": UID, "slug": "sample", "title": "Стендовый материал",
+    "source_type": "article", "excerpt": "Синтетический текст",
+    "category": CATEGORY, "created_at": STAMP, "updated_at": STAMP,
+    "published_at": STAMP,
+}
+BODY = "<p>Синтетический текст для проверки маршрута чтения.</p>"
+
+
+def fixture(path, origin):
+    if path == API + "/categories":
+        return {"site": SITE, "items": [CATEGORY]}
+    if path == API + "/categories/samples":
+        return {"site": SITE, "item": {**CATEGORY, "seo_title": None, "seo_description": None}}
+    if path == API + "/settings":
+        return {"settings": {"site_name": SITE["name"], "home_latest_limit": 6, "featured_materials": []}}
+    if path == API + "/bootstrap":
+        return {"site": {**SITE, "base_url": origin}, "contract": CONTRACT,
+                "categories": [CATEGORY], "latest_publications": [CARD]}
+    if path == API + "/publications":
+        return {"site": SITE, "items": [CARD],
+                "pagination": {"limit": 20, "offset": 0, "total": 1}}
+    if path == API + "/publications/sample":
+        return {"site": SITE, "item": {**CARD, "content": BODY}}
+    return None
+
+
+def make_handler(dist, origin, observed):
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(dist), **kwargs)
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            if path.startswith("/api/"):
+                observed.append((self.command, path))
+                payload = fixture(path, origin)
+                status = 200 if payload is not None else 401 if path.startswith("/api/editor/") else 404
+                body = json.dumps(payload if payload is not None else {"detail": "Fixture denied"},
+                                  ensure_ascii=False).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                if path.startswith(API + "/"):
+                    self.send_header("X-JSInt-Public-API", CONTRACT)
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            # SPA fallback only for extensionless frontend URLs, not missing assets.
+            target = Path(self.translate_path(path))
+            if not target.is_file() and not Path(path).suffix:
+                self.path = "/index.html"
+            return super().do_GET()
+
+        def do_POST(self):
+            # This frontend fixture never grants or mutates editorial state.
+            observed.append((self.command, urlsplit(self.path).path))
+            self.send_error(405)
+
+    return Handler
+
+
+def check_browser(origin, http_origin, editor, observed):
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            for width in (390, 1280):
+                # Trust exception is confined to this disposable self-signed fixture,
+                # never a real domain. No requests can leave the declared loopback stand.
+                context = browser.new_context(viewport={"width": width, "height": 900},
+                                              ignore_https_errors=True,
+                                              reduced_motion="reduce")
+                external = []
+                errors = []
+                def allow(route):
+                    url = route.request.url
+                    if url.startswith(origin + "/") or (http_origin and url.startswith(http_origin + "/")):
+                        route.continue_()
+                    else:
+                        external.append(urlsplit(url).netloc)
+                        route.abort()
+                context.route("**/*", allow)
+                page = context.new_page()
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                before = len(observed)
+                try:
+                    page.goto(origin + "/", wait_until="domcontentloaded")
+                    assert page.evaluate("window.isSecureContext && location.protocol === 'https:'")
+                    expect(page.get_by_text(CATEGORY["title"], exact=True).first).to_be_visible()
+                    expect(page.locator('a[href^="/editor"]')).to_have_count(0)
+                    page.goto(origin + "/catalog", wait_until="domcontentloaded")
+                    expect(page.get_by_role("heading", name="Каталог знаний", exact=True)).to_be_visible()
+                    expect(page.get_by_text(CATEGORY["title"], exact=True).first).to_be_visible()
+                    page.goto(origin + "/catalog/samples", wait_until="domcontentloaded")
+                    expect(page.get_by_role("heading", name=CATEGORY["title"], exact=True)).to_be_visible()
+                    expect(page.get_by_text(CARD["title"], exact=True).first).to_be_visible()
+                    for path in ("/catalog/samples/sample", "/lecture/samples/sample"):
+                        page.goto(origin + path, wait_until="domcontentloaded")
+                        expect(page.get_by_role("heading", name=CARD["title"], exact=True)).to_be_visible()
+                        expect(page.get_by_text("Синтетический текст для проверки маршрута чтения.",
+                                                exact=True)).to_be_visible()
+                        assert urlsplit(page.url).path == "/catalog/samples/sample"
+                        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+                    public_requests = {(method, path) for method, path in observed[before:]}
+                    assert all(("GET", API + part) in public_requests for part in
+                               ("/categories", "/categories/samples", "/settings", "/bootstrap", "/publications", "/publications/sample"))
+                    assert not any(path.startswith("/api/editor/") for _, path in public_requests)
+                    editor_requests = len(observed)
+                    for path in ("/editor", "/editor/drafts/" + UID):
+                        page.goto(origin + path, wait_until="domcontentloaded")
+                        if editor:
+                            expect(page.get_by_role("heading", name="Вход в редакцию", exact=True)).to_be_visible()
+                            assert urlsplit(page.url).path == path
+                            expect(page.locator('meta[name="robots"][content="noindex, nofollow"]')).to_have_count(1)
+                            expect(page.locator("#editor-login")).to_be_visible()
+                            expect(page.locator("#editor-password")).to_be_visible()
+                            assert not page.locator('a[href^="/catalog/"]').count()
+                        else:
+                            # L12 intentionally preserves the invalid URL and displays 404 UI,
+                            # instead of redirecting a missing editor route to the home page.
+                            expect(page.get_by_role("heading", name="Страница не найдена", exact=True)).to_be_visible()
+                            assert urlsplit(page.url).path == path
+                            expect(page.locator('meta[name="robots"][content="noindex, nofollow"]')).to_have_count(1)
+                            expect(page.locator(".draft-workspace")).to_have_count(0)
+                            expect(page.locator("#editor-login")).to_have_count(0)
+                    editorial = [(method, path) for method, path in observed[editor_requests:]
+                                 if path.startswith("/api/editor/")]
+                    if editor:
+                        assert ("GET", "/api/editor/materials") in editorial
+                        assert ("GET", "/api/editor/drafts/" + UID) in editorial
+                        assert all(method == "GET" for method, _ in editorial)
+                        assert http_origin
+                        before_http = len(observed)
+                        page.goto(http_origin + "/editor", wait_until="domcontentloaded")
+                        expect(page.get_by_text("Редактор недоступен", exact=True)).to_be_visible()
+                        assert not any(path.startswith("/api/editor/") for _, path in observed[before_http:])
+                    else:
+                        assert not editorial
+                    assert not errors, errors
+                    assert not external, external
+                    print(f"PASS editor={int(editor)} width={width}: public catalog/legacy routes, "
+                          f"editor {'HTTPS gate + anonymous login + noindex' if editor else 'absent/no API requests'}")
+                finally:
+                    context.close()
+        finally:
+            browser.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dist", type=Path, default=Path("dist"))
+    parser.add_argument("--editor", required=True, choices=("0", "1"))
+    parser.add_argument("--port", type=int, default=19473)
+    args = parser.parse_args()
+    dist = args.dist.resolve(strict=True)
+    if not (dist / "index.html").is_file() or not 1024 <= args.port <= 65534:
+        parser.error("A real built dist directory and unprivileged loopback port are required.")
+    origin = f"https://127.0.0.1:{args.port}"
+    observed = []
+    with TemporaryDirectory(prefix="logos-build-smoke-") as work:
+        cert, key = str(Path(work) / "cert.pem"), str(Path(work) / "key.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-keyout", key, "-out", cert], check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        handler = make_handler(dist, origin, observed)
+        with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(cert, key)
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            https_thread = Thread(target=server.serve_forever)
+            https_thread.start()
+            try:
+                if args.editor == "1":
+                    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http:
+                        http_thread = Thread(target=http.serve_forever)
+                        http_thread.start()
+                        try:
+                            check_browser(origin, f"http://127.0.0.1:{http.server_port}", True, observed)
+                        finally:
+                            http.shutdown()
+                            http_thread.join()
+                else:
+                    check_browser(origin, None, False, observed)
+            finally:
+                server.shutdown()
+                https_thread.join()
+
+
+if __name__ == "__main__":
+    main()

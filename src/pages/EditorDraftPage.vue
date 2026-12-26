@@ -19,6 +19,92 @@
             </button>
         </header>
 
+        <nav
+            v-if="authorized && capability && listMode"
+            class="draft-actions"
+            aria-label="Разделы редакции"
+        >
+            <button
+                type="button"
+                class="button button--outline"
+                :aria-pressed="adminSection === 'materials'"
+                @click="adminSection = 'materials'"
+            >
+                Материалы
+            </button>
+            <RouterLink
+                v-if="hasPermission('category') && router.hasRoute('editor-categories')"
+                class="button button--outline"
+                to="/editor/categories"
+            >
+                <RouterLink
+                    v-if="hasPermission('users')"
+                    class="button button--outline"
+                    to="/editor/settings"
+                    >Настройки сайта</RouterLink
+                >Рубрики</RouterLink
+            >
+            <button
+                v-if="hasPermission('media_read')"
+                type="button"
+                class="button button--outline"
+                :aria-pressed="adminSection === 'media'"
+                @click="adminSection = 'media'"
+            >
+                Медиатека
+            </button>
+            <button
+                v-if="hasPermission('users')"
+                type="button"
+                class="button button--outline"
+                :aria-pressed="adminSection === 'users'"
+                @click="adminSection = 'users'"
+            >
+                Пользователи
+            </button>
+            <button
+                v-if="hasPermission('audit')"
+                type="button"
+                class="button button--outline"
+                :aria-pressed="adminSection === 'audit'"
+                @click="adminSection = 'audit'"
+            >
+                Журнал
+            </button>
+        </nav>
+        <p v-if="authorized && !capability" role="status">
+            {{ capabilityError || 'Проверяем полномочия…' }}
+        </p>
+        <button
+            v-if="authorized && capabilityError"
+            class="button button--outline"
+            type="button"
+            @click="loadCapability"
+        >
+            Повторить проверку полномочий
+        </button>
+        <EditorMediaPanel
+            v-if="authorized && listMode && adminSection === 'media' && hasPermission('media_read')"
+            :request="request"
+            draft-content=""
+            :edit-disabled="true"
+            :manage="hasPermission('media_write')"
+            :library-only="true"
+            class="draft-panel"
+            @session-expired="askForKey"
+        />
+        <EditorAdministration
+            v-if="
+                authorized &&
+                listMode &&
+                ((adminSection === 'users' && hasPermission('users')) ||
+                    (adminSection === 'audit' && hasPermission('audit')))
+            "
+            :section="adminSection"
+            :request="request"
+            class="draft-panel"
+            @session-expired="askForKey"
+        />
         <AsyncState
             v-if="blocked"
             type="error"
@@ -149,7 +235,13 @@
         </button>
 
         <form
-            v-if="listMode && authorized && draftListLoaded"
+            v-if="
+                listMode &&
+                authorized &&
+                draftListLoaded &&
+                adminSection === 'materials' &&
+                hasPermission('create')
+            "
             class="draft-panel draft-create"
             aria-labelledby="create-heading"
             @submit.prevent="createDraft"
@@ -212,6 +304,7 @@
                 Обновить категории
             </button>
             <button
+                v-if="hasPermission('category')"
                 ref="categoryOpen"
                 type="button"
                 class="button button--outline"
@@ -245,7 +338,13 @@
         </form>
 
         <form
-            v-if="listMode && authorized && draftListLoaded"
+            v-if="
+                listMode &&
+                authorized &&
+                draftListLoaded &&
+                adminSection === 'materials' &&
+                hasPermission('category')
+            "
             v-show="categoryFormOpen"
             id="editor-category-form"
             class="draft-panel draft-create"
@@ -325,7 +424,7 @@
         </form>
 
         <section
-            v-if="listMode && authorized && draftListLoaded"
+            v-if="listMode && authorized && draftListLoaded && adminSection === 'materials'"
             class="draft-panel"
             aria-labelledby="materials-heading"
         >
@@ -392,7 +491,7 @@
                     >
                         <li v-for="row in draftRows" :key="row.publication_id" tabindex="-1">
                             <RouterLink
-                                v-if="row.status === 'draft'"
+                                v-if="materialStatusLabels[row.status]"
                                 class="button button--outline"
                                 :to="{
                                     name: 'editor-draft',
@@ -403,7 +502,7 @@
                                 {{ row.title || 'Без названия' }}
                             </RouterLink>
                             <RouterLink
-                                v-else-if="row.status === 'published'"
+                                v-if="row.status === 'published'"
                                 class="button button--outline"
                                 :to="{
                                     name: 'publication',
@@ -413,9 +512,8 @@
                                     }
                                 }"
                             >
-                                {{ row.title || 'Без названия' }}
+                                Открыть на сайте
                             </RouterLink>
-                            <strong v-else>{{ row.title || 'Без названия' }}</strong>
                             <span class="muted">{{ materialStatusLabels[row.status] }}</span>
                             <time :datetime="row.updated_at">{{ formatDate(row.updated_at) }}</time>
                         </li>
@@ -441,11 +539,19 @@
         </section>
 
         <EditorMediaPanel
-            v-if="draft && authorized"
+            v-if="draft && authorized && hasPermission('media_write')"
             :request="request"
             :draft-content="content"
             :edit-disabled="!canEditImage"
             :has-paragraph-position="imageParagraphEnd !== null"
+            :cover-enabled="hasPermission('publish')"
+            :cover-id="
+                pendingCover !== null && !rejectedCover
+                    ? pendingCover.id
+                    : draft.cover_asset_id || null
+            "
+            :can-change-cover="canChangeCover"
+            @select-cover="changeCover"
             @insert-image="insertImage"
             @update-image-alt="updateImageAlt"
             @update-image-caption="updateImageCaption"
@@ -455,6 +561,42 @@
             @session-expired="askForKey"
         />
 
+        <div v-if="rejectedCover" class="draft-panel">
+            <p role="alert">
+                Сервер отклонил сохранение с выбранной обложкой. Возможно, файл удалён или
+                недоступен. Проверьте текст, отмените изменение обложки или выберите другое
+                изображение в медиатеке. Введённые правки остались в форме.
+            </p>
+            <button
+                type="button"
+                class="button button--outline"
+                :disabled="!canResolveRejectedCover"
+                @click="cancelRejectedCover"
+            >
+                Отменить изменение обложки
+            </button>
+        </div>
+        <p v-else-if="pendingCover !== null" class="muted" role="status">
+            {{ pendingCover.id === null ? 'Обложка будет удалена' : 'Выбрана новая обложка' }}.
+            Изменение ещё не сохранено. Повторите сохранение черновика.
+        </p>
+
+        <EditorMetadataPanel
+            v-if="draft && draft.metadata !== undefined"
+            v-show="authorized"
+            :metadata="draft.metadata"
+            :publication-id="props.uid"
+            :can-manage-registry="hasPermission('category')"
+            :reset-token="metadataReset"
+            :request="request"
+            :disabled="!authorized || busy || editorLocked || publicationUnknown || restoreUnknown"
+            :can-save="metadataCanSave"
+            :draft-version="draft.version"
+            :state-version="stateVersion"
+            @dirty="metadataDirty = $event"
+            @save="saveMetadata"
+            @session-expired="askForKey"
+        />
         <form v-if="draft" class="draft-grid" @submit.prevent="save">
             <section class="draft-panel draft-fields" aria-label="Содержимое черновика">
                 <label for="editor-title">Заголовок</label>
@@ -469,7 +611,7 @@
                         publicationUnknown ||
                         restoring ||
                         restoreUnknown ||
-                        publishedVersion !== null
+                        editorLocked
                     "
                 />
                 <label for="editor-body">Текст</label>
@@ -484,7 +626,7 @@
                         publicationUnknown ||
                         restoring ||
                         restoreUnknown ||
-                        publishedVersion !== null
+                        editorLocked
                     "
                 ></textarea>
                 <details class="draft-blocks">
@@ -556,7 +698,7 @@
                             publicationUnknown ||
                             restoring ||
                             restoreUnknown ||
-                            publishedVersion !== null
+                            editorLocked
                         "
                     />
                     <ArticleBlockEditor
@@ -570,7 +712,7 @@
                             publicationUnknown ||
                             restoring ||
                             restoreUnknown ||
-                            publishedVersion !== null
+                            editorLocked
                         "
                     />
                 </details>
@@ -582,19 +724,19 @@
             >
                 <p class="draft-label">Статус</p>
                 <p ref="draftStatus" role="status" aria-live="polite" tabindex="-1">{{ status }}</p>
-                <p v-if="publishedVersion === null" class="muted">
+                <p v-if="!editorLocked" class="muted">
                     Черновик сохраняется после паузы в наборе. Сохранение не публикует материал.
                 </p>
                 <button
                     class="button button--primary"
-                    v-if="publishedVersion === null"
+                    v-if="!editorLocked"
                     type="submit"
                     :disabled="busy || !canSave"
                 >
                     {{ saving ? 'Сохраняем…' : 'Сохранить черновик' }}
                 </button>
                 <button
-                    v-if="publishedVersion === null"
+                    v-if="!editorLocked"
                     ref="previewToggle"
                     class="button button--outline"
                     type="button"
@@ -606,7 +748,7 @@
                     {{ previewOpen ? 'Скрыть предпросмотр' : 'Предпросмотр статьи' }}
                 </button>
                 <div
-                    v-if="publicationImageCount && publishedVersion === null"
+                    v-if="publicationImageCount && !editorLocked && hasPermission('publish')"
                     class="publication-images"
                 >
                     <p id="publication-images-note" class="muted">
@@ -625,8 +767,24 @@
                         Опубликовать копии изображений
                     </label>
                 </div>
+                <EditorWorkflowPanel
+                    v-if="lifecycleAvailable && draft && authorized && !editorLocked"
+                    :path="draftPath"
+                    :publication-id="props.uid"
+                    :version="draft.version"
+                    :state-version="stateVersion"
+                    :publication-state="publicationState"
+                    :published-version="publishedVersion"
+                    :permissions="capability?.permissions || []"
+                    :actor-uid="capability?.uid"
+                    :ready="canUseSavedVersion"
+                    :image-count="publicationImageCount"
+                    :request="request"
+                    @state="editorialWorkflow = $event"
+                    @expired="askForKey"
+                />
                 <button
-                    v-if="publishedVersion === null"
+                    v-if="!editorLocked && hasPermission('publish')"
                     class="button button--outline"
                     type="button"
                     :disabled="!canPublish"
@@ -634,6 +792,110 @@
                 >
                     {{ publishing ? 'Публикуем…' : 'Опубликовать' }}
                 </button>
+                <div v-if="lifecycleAvailable && hasPermission('publish')" class="draft-actions">
+                    <label for="draft-category-change">Рубрика рабочей версии</label>
+                    <select
+                        id="draft-category-change"
+                        :value="draft.category_id ?? ''"
+                        :disabled="
+                            !canChangeLifecycle ||
+                            editorLocked ||
+                            categoriesLoading ||
+                            !!categoriesError
+                        "
+                        @change="
+                            changeLifecycle(
+                                'category',
+                                null,
+                                $event.target.value || null,
+                                $event.target
+                            )
+                        "
+                    >
+                        <option value="">Без рубрики (Все материалы)</option>
+                        <option
+                            v-for="category in categoryOptions"
+                            :key="category.id"
+                            :value="category.id"
+                        >
+                            {{ category.label }}
+                        </option>
+                    </select>
+                    <p v-if="categoriesError" class="muted">
+                        {{ categoriesError }}
+                        <button
+                            type="button"
+                            class="button button--outline"
+                            @click="loadCategories"
+                        >
+                            Повторить
+                        </button>
+                    </p>
+                    <p class="muted">
+                        Рубрика на сайте изменится при следующей публикации. Материалы без рубрики
+                        доступны в общем каталоге.
+                    </p>
+                    <button
+                        v-if="publicationState === 'published' || publicationState === 'pending'"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="!canChangeLifecycle"
+                        @click="changeLifecycle('withdraw')"
+                    >
+                        Снять с публикации
+                    </button>
+                    <button
+                        v-if="publicationState !== 'archived'"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="!canChangeLifecycle"
+                        @click="changeLifecycle('archive')"
+                    >
+                        В архив
+                    </button>
+                    <button
+                        v-else
+                        type="button"
+                        class="button button--outline"
+                        :disabled="!canChangeLifecycle"
+                        @click="changeLifecycle('unarchive')"
+                    >
+                        Вернуть из архива
+                    </button>
+                    <button
+                        type="button"
+                        class="button button--outline"
+                        :disabled="busy"
+                        @click="loadPublishedHistory()"
+                    >
+                        История публикаций
+                    </button>
+                    <ul v-if="publicationHistory" class="history-list">
+                        <li v-for="entry in publicationHistory" :key="entry.version">
+                            <strong>Версия {{ entry.version }} · {{ entry.title }}</strong>
+                            <button
+                                type="button"
+                                class="button button--outline"
+                                :disabled="!canChangeLifecycle || editorLocked"
+                                @click="changeLifecycle('restore_version', entry.version)"
+                            >
+                                Восстановить в черновик
+                            </button>
+                        </li>
+                    </ul>
+                    <p v-if="publicationHistory && !publicationHistory.length" class="muted">
+                        Опубликованных версий пока нет.
+                    </p>
+                    <button
+                        v-if="publicationHistoryBefore !== null && publicationHistory"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="busy"
+                        @click="loadPublishedHistory(true)"
+                    >
+                        Ещё версии
+                    </button>
+                </div>
                 <button
                     v-if="(publicationUnknown || restoreUnknown) && authorized"
                     class="button button--outline"
@@ -716,6 +978,14 @@
             />
             <article v-else-if="preview" class="article-sheet" aria-labelledby="preview-title">
                 <h3 id="preview-title">{{ preview.title }}</h3>
+                <p v-if="preview.metadata?.authors?.length">
+                    Авторы: {{ preview.metadata.authors.map(author => author.name).join(', ') }}
+                </p>
+                <p v-if="preview.metadata?.abstract">{{ preview.metadata.abstract }}</p>
+                <p v-if="preview.metadata?.keywords?.length">
+                    {{ preview.metadata.keywords.join(', ') }}
+                </p>
+                <ArticleSources :items="preview.metadata?.bibliography || []" />
                 <details v-if="previewSections.length" class="preview-outline">
                     <summary>Оглавление предпросмотра</summary>
                     <nav aria-label="Разделы предпросмотра">
@@ -850,9 +1120,18 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import EditorAdministration from '@/components/editor/EditorAdministration.vue';
+import EditorWorkflowPanel from '@/components/editor/EditorWorkflowPanel.vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import ArticleContent from '@/components/article/ArticleContent.vue';
+import EditorMetadataPanel from '@/components/article/EditorMetadataPanel.vue';
+import {
+    MAX_METADATA_BYTES,
+    metadataRequestBytes,
+    metadataLifecyclePayload
+} from '@/domain/editor-metadata-budget.mjs';
+import ArticleSources from '@/components/article/ArticleSources.vue';
 import ArticleBlockEditor from '@/components/article/ArticleBlockEditor.vue';
 import EditorMediaPanel from '@/components/article/EditorMediaPanel.vue';
 import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
@@ -861,7 +1140,9 @@ import PublicContentService from '@/API/PublicContentService';
 import {
     draftNeedsExitWarning,
     draftDiffersFromServer,
-    draftWriteMatches
+    draftWriteMatches,
+    draftSavePayload,
+    remainingCoverIntent
 } from '@/domain/draft-save-state.mjs';
 import {
     changeDraftFootnote,
@@ -892,9 +1173,17 @@ const materialFilters = [
     { value: 'all', label: 'Все' },
     { value: 'draft', label: 'Черновики' },
     { value: 'published', label: 'Опубликованные' },
-    { value: 'pending', label: 'Не на сайте' }
+    { value: 'pending', label: 'Запланированные' },
+    { value: 'withdrawn', label: 'Снятые с публикации' },
+    { value: 'archived', label: 'Архив' }
 ];
-const materialStatusLabels = { draft: 'Черновик', published: 'На сайте', pending: 'Не на сайте' };
+const materialStatusLabels = {
+    draft: 'Черновик',
+    published: 'На сайте',
+    pending: 'Запланирован',
+    withdrawn: 'Снят с публикации',
+    archived: 'В архиве'
+};
 const materialStatus = ref(
     materialFilters.some(item => item.value === route.query.status) ? route.query.status : 'all'
 );
@@ -913,7 +1202,9 @@ const emptyMaterials = computed(
             all: 'Материалов пока нет',
             draft: 'Черновиков пока нет',
             published: 'Опубликованных статей пока нет',
-            pending: 'Нет материалов, недоступных на сайте'
+            pending: 'Нет запланированных материалов',
+            withdrawn: 'Нет снятых материалов',
+            archived: 'Архив пуст'
         }[materialStatus.value])
 );
 
@@ -944,6 +1235,7 @@ const categoryNotice = ref('');
 const categoryOutcomeUnknown = ref(null);
 const canCreateCategory = computed(
     () =>
+        hasPermission('category') &&
         !categoriesLoading.value &&
         !categoriesError.value &&
         !categoryOutcomeUnknown.value &&
@@ -959,6 +1251,7 @@ const creating = ref(false);
 const creationUnknown = ref(false);
 const canCreate = computed(
     () =>
+        hasPermission('create') &&
         !creationUnknown.value &&
         !!createTitle.value.trim() &&
         createTitle.value.length <= 255 &&
@@ -988,6 +1281,8 @@ let qrPoll = null;
 let qrTimer = null;
 const title = ref('');
 const content = ref('');
+const metadataDirty = ref(false);
+const metadataReset = ref(0);
 const flowEditing = ref(false);
 const articleBlockEditing = ref(false);
 const draft = ref(null);
@@ -1008,29 +1303,71 @@ const restoring = ref(false);
 const restoreUnknown = ref(false);
 const autosavePaused = ref(false);
 const uncertainSave = ref(null);
+const pendingCover = ref(null);
+// Only a definitive server rejection permits abandoning the pending cover.
+const rejectedCover = ref(false);
 const publishing = ref(false);
 const publishedVersion = ref(null);
+const publicationState = ref('draft');
+const lifecycleAvailable = ref(false);
+const editorialWorkflow = ref(null);
+const stateVersion = ref(0);
+const editorLocked = computed(
+    () =>
+        publicationState.value === 'archived' ||
+        (!lifecycleAvailable.value && publishedVersion.value !== null)
+);
+const publicationHistory = ref(null);
+const publicationHistoryBefore = ref(null);
+const publicationHistoryLoading = ref(false);
 const publicationUnknown = ref(false);
 const draftStatus = ref(null);
 const publicationNotice = ref('');
 const needsLogin = ref(false);
 const authorized = ref(false);
+const capability = ref(null);
+const capabilityError = ref('');
+const adminSection = ref('materials');
+function hasPermission(action) {
+    return capability.value?.permissions.includes(action) === true;
+}
+async function loadCapability() {
+    capability.value = null;
+    capabilityError.value = '';
+    try {
+        const result = await request('/api/editor/me');
+        if (result.status === 401) return askForKey();
+        if (result.status !== 200 || !Array.isArray(result.body?.permissions)) throw new Error();
+        if (authorized.value) capability.value = result.body;
+    } catch {
+        if (authorized.value) capabilityError.value = 'Не удалось проверить полномочия.';
+    }
+}
+watch(authorized, value => {
+    if (value) loadCapability();
+    else {
+        capability.value = null;
+        adminSection.value = 'materials';
+    }
+});
 const error = ref('');
 const exitWarning = 'Есть несохранённые изменения. Покинуть редактор?';
 const requests = new AbortController();
 const dirty = computed(
     () =>
         draft.value !== null &&
-        (title.value !== draft.value.title || content.value !== draft.value.content)
+        (title.value !== draft.value.title ||
+            content.value !== draft.value.content ||
+            pendingCover.value !== null)
 );
 const conflictHasLocalChanges = computed(
     () =>
         conflict.value !== null &&
-        draftDiffersFromServer(title.value, content.value, serverDraft.value)
+        draftDiffersFromServer(title.value, content.value, serverDraft.value, pendingCover.value)
 );
 const mayLoseDraft = computed(() =>
     draftNeedsExitWarning({
-        dirty: dirty.value,
+        dirty: dirty.value || metadataDirty.value,
         saving: saving.value,
         uncertainSave: uncertainSave.value,
         conflict: conflict.value,
@@ -1041,11 +1378,13 @@ const mayLoseDraft = computed(() =>
 const canSave = computed(
     () =>
         authorized.value &&
+        hasPermission('write') &&
         !flowEditing.value &&
         !articleBlockEditing.value &&
         (uncertainSave.value !== null || (dirty.value && !!title.value.trim())) &&
+        !rejectedCover.value &&
         conflict.value === null &&
-        publishedVersion.value === null &&
+        !editorLocked.value &&
         !publicationUnknown.value &&
         !restoreUnknown.value
 );
@@ -1059,10 +1398,29 @@ const canUseSavedVersion = computed(
         draft.value !== null &&
         uncertainSave.value === null &&
         !dirty.value &&
+        !metadataDirty.value &&
         conflict.value === null &&
-        publishedVersion.value === null &&
+        !editorLocked.value &&
         !publicationUnknown.value &&
         !restoreUnknown.value
+);
+const canResolveRejectedCover = computed(
+    () =>
+        rejectedCover.value &&
+        pendingCover.value !== null &&
+        authorized.value &&
+        draft.value !== null &&
+        !busy.value &&
+        uncertainSave.value === null &&
+        conflict.value === null &&
+        !editorLocked.value &&
+        !publicationUnknown.value &&
+        !restoreUnknown.value
+);
+const canChangeCover = computed(
+    () =>
+        canUseSavedVersion.value ||
+        (canResolveRejectedCover.value && !flowEditing.value && !articleBlockEditing.value)
 );
 const canEditImage = computed(
     () =>
@@ -1072,17 +1430,26 @@ const canEditImage = computed(
         !articleBlockEditing.value &&
         !busy.value &&
         conflict.value === null &&
-        publishedVersion.value === null &&
+        !editorLocked.value &&
         !publicationUnknown.value &&
         !restoreUnknown.value
 );
-const publicationImageCount = computed(() => draftImageCount(draft.value?.content ?? ''));
+const publicationImageCount = computed(
+    () => draftImageCount(draft.value?.content ?? '') + (draft.value?.cover_asset_id ? 1 : 0)
+);
 const approvedImageVersion = ref(null);
 const imagesApproved = computed(
     () => approvedImageVersion.value !== null && approvedImageVersion.value === draft.value?.version
 );
 const canPublish = computed(
-    () => canUseSavedVersion.value && (!publicationImageCount.value || imagesApproved.value)
+    () =>
+        hasPermission('publish') &&
+        canUseSavedVersion.value &&
+        (publicationState.value !== 'published' ||
+            draft.value?.version !== publishedVersion.value) &&
+        (!publicationImageCount.value || imagesApproved.value) &&
+        editorialWorkflow.value?.status !== 'scheduled' &&
+        (!editorialWorkflow.value?.required || editorialWorkflow.value.status === 'approved')
 );
 watch(
     [draft, canUseSavedVersion],
@@ -1221,14 +1588,25 @@ function removeImage(id) {
 }
 
 const status = computed(() => {
-    if (publishedVersion.value !== null)
-        return 'Материал опубликован · версия ' + publishedVersion.value;
     if (publicationUnknown.value) return 'Результат публикации пока не подтверждён';
     if (restoring.value) return 'Восстанавливаем версию…';
     if (restoreUnknown.value) return 'Результат восстановления пока не подтверждён';
     if (saving.value) return 'Сохраняем черновик…';
     if (uncertainSave.value) return 'Сохранение не подтверждено';
     if (conflict.value !== null) return 'Сохранение не согласовано с сервером';
+    if (rejectedCover.value) return 'Изменение обложки отклонено сервером';
+    if (publicationState.value === 'archived') return 'Материал в архиве';
+    if (publicationState.value === 'withdrawn' && !dirty.value)
+        return 'Материал снят с публикации · рабочая версия ' + draft.value?.version;
+    if (publicationState.value === 'published' && !dirty.value)
+        return (
+            'На сайте версия ' +
+            publishedVersion.value +
+            (draft.value?.version !== publishedVersion.value
+                ? ' · черновик версии ' + draft.value?.version
+                : '')
+        );
+    if (metadataDirty.value) return 'Есть несохранённые правки метаданных';
     if (dirty.value && autosavePaused.value) return 'Автосохранение приостановлено';
     return dirty.value
         ? 'Есть несохранённые изменения'
@@ -1264,9 +1642,33 @@ async function request(
     return { status: response.status, body };
 }
 
+function updatePublicationState(result) {
+    if (
+        !result ||
+        !Object.prototype.hasOwnProperty.call(materialStatusLabels, result.status) ||
+        !Number.isSafeInteger(result.state_version) ||
+        result.state_version < 0 ||
+        (result.published_version !== null &&
+            (!Number.isSafeInteger(result.published_version) ||
+                result.published_version < 0 ||
+                result.published_version > result.version))
+    )
+        return false;
+    lifecycleAvailable.value = true;
+    publicationState.value = result.status;
+    publishedVersion.value = result.published_version;
+    stateVersion.value = result.state_version;
+    return true;
+}
+
 function accept(result) {
+    updatePublicationState(result);
     uncertainSave.value = null;
+    pendingCover.value = null;
+    rejectedCover.value = false;
     draft.value = result;
+    metadataReset.value++;
+    metadataDirty.value = false;
     publicationNotice.value = '';
     title.value = result.title;
     content.value = result.content;
@@ -1318,11 +1720,25 @@ function reconcileSave(current) {
     if (draftWriteMatches(current, submitted, draft.value)) {
         // The server received our save. Keep edits made while it was in flight.
         if (title.value === submitted.title) title.value = current.title;
+        if (content.value === submitted.content) content.value = current.content;
+        pendingCover.value = remainingCoverIntent(pendingCover.value, submitted, current);
         draft.value = current;
+        updatePublicationState(current);
         autosavePaused.value = false;
         return;
     }
-    if (current.version === submitted.expected_version) return;
+    if (
+        current.version === submitted.expected_version &&
+        !draftDiffersFromServer(draft.value.title, draft.value.content, current, {
+            id: draft.value.cover_asset_id || null
+        })
+    ) {
+        // The write was not delivered. The pending cover (including removal) is
+        // still dirty, so the next save resubmits it with any newer local text.
+        draft.value = current;
+        updatePublicationState(current);
+        return;
+    }
     conflict.value = current.version;
     serverDraft.value = current;
 }
@@ -1336,6 +1752,7 @@ async function openDraft() {
         );
     }
     const current = readResult(result);
+    updatePublicationState(current);
     publicationUnknown.value = false;
     restoreUnknown.value = false;
     needsLogin.value = false;
@@ -1345,7 +1762,7 @@ async function openDraft() {
         // A renewed session must not silently replace an unresolved local draft.
         conflict.value = current.version;
         serverDraft.value = current;
-    } else if (!dirty.value) accept(current);
+    } else if (!dirty.value && !metadataDirty.value) accept(current);
     else if (current.version !== draft.value.version) {
         conflict.value = current.version;
         serverDraft.value = current;
@@ -1469,7 +1886,7 @@ async function loadCategories() {
 }
 
 watch(authorized, value => {
-    if (value && listMode) loadCategories();
+    if (value) loadCategories();
 });
 
 async function toggleCategoryForm() {
@@ -1575,6 +1992,10 @@ async function checkCategoryOutcome() {
 }
 
 async function checkPublication() {
+    if (lifecycleAvailable.value) {
+        await openDraft();
+        return;
+    }
     const uid = props.uid.toLowerCase();
     const query = new URLSearchParams({ publication_id: uid });
     const unavailable = 'Не удалось подтвердить публикацию. Повторите проверку позже.';
@@ -1844,6 +2265,35 @@ const login = () =>
         await openWorkspace();
     });
 
+function cancelRejectedCover() {
+    if (!canResolveRejectedCover.value) return;
+    pendingCover.value = null;
+    rejectedCover.value = false;
+    error.value = '';
+    // Keep local text/title untouched and require an explicit save for any
+    // remaining edits. The known rejection never advanced the version.
+    autosavePaused.value = true;
+}
+
+function changeCover(id) {
+    if (!canChangeCover.value || !hasPermission('media_write')) return;
+    if (canResolveRejectedCover.value) {
+        if ((draft.value.cover_asset_id || null) === id) return cancelRejectedCover();
+        if (pendingCover.value.id === id) return;
+        // A replacement/removal is an explicit new intent. Wait for Save,
+        // which sends the latest local text and the same optimistic version.
+        pendingCover.value = { id };
+        rejectedCover.value = false;
+        error.value = '';
+        autosavePaused.value = true;
+        return;
+    }
+    if ((draft.value.cover_asset_id || null) === id) return;
+    pendingCover.value = { id };
+    return execute(() =>
+        writeDraft(draftSavePayload(draft.value, title.value, content.value, pendingCover.value))
+    );
+}
 const save = () =>
     execute(async () => {
         if (!canSave.value) return;
@@ -1858,11 +2308,9 @@ const save = () =>
             reconcileSave(readResult(result));
             if (!canSave.value) return;
         }
-        return writeDraft({
-            expected_version: draft.value.version,
-            title: title.value,
-            content: content.value
-        });
+        return writeDraft(
+            draftSavePayload(draft.value, title.value, content.value, pendingCover.value)
+        );
     });
 
 class UnconfirmedDraftWrite extends Error {}
@@ -1892,7 +2340,9 @@ async function writeDraft(submitted, restore = false) {
                 result.status !== 200 ||
                 result.body?.version !== submitted.expected_version + 1 ||
                 result.body?.title !== submitted.title ||
-                result.body?.content !== submitted.content
+                result.body?.content !== submitted.content ||
+                (Object.hasOwn(submitted, 'cover_asset_id') &&
+                    (result.body?.cover_asset_id || null) !== submitted.cover_asset_id)
             )
                 throw new Error('Восстановление не подтверждено.');
             const current = readResult(result);
@@ -1901,6 +2351,18 @@ async function writeDraft(submitted, restore = false) {
             closeHistory();
             await nextTick();
             historyToggle.value?.focus();
+            return;
+        }
+        if (
+            result.status === 422 &&
+            pendingCover.value !== null &&
+            Object.hasOwn(submitted, 'cover_asset_id') &&
+            pendingCover.value.id === submitted.cover_asset_id
+        ) {
+            // HTTP 422 is a completed validation rejection, unlike a lost or
+            // malformed response. The transaction did not apply this intent.
+            rejectedCover.value = true;
+            autosavePaused.value = true;
             return;
         }
         if (result.status === 503) {
@@ -1924,7 +2386,9 @@ async function writeDraft(submitted, restore = false) {
         // Не теряем текст, введённый в процессе сохранения.
         const titleUnchanged = title.value === submitted.title;
         const textUnchanged = content.value === submitted.content;
+        pendingCover.value = remainingCoverIntent(pendingCover.value, submitted, current);
         draft.value = current;
+        updatePublicationState(current);
         if (titleUnchanged) title.value = current.title;
         if (textUnchanged) content.value = current.content;
         autosavePaused.value = false;
@@ -1971,6 +2435,7 @@ function publish() {
         try {
             const result = await request(draftPath + '/publish', 'POST', {
                 expected_version: version,
+                ...(lifecycleAvailable.value ? { expected_state_version: stateVersion.value } : {}),
                 ...(includeImages ? { include_images: true } : {})
             });
             if (result.status === 401) {
@@ -1983,20 +2448,178 @@ function publish() {
                 conflict.value = result.body.current_version;
                 return;
             }
+            if (result.status === 409) {
+                publicationUnknown.value = false;
+                throw new Error(
+                    result.body?.detail ||
+                        'Редакционное решение изменилось. Обновите состояние проверки.'
+                );
+            }
             if (
                 result.status !== 200 ||
                 result.body?.publication_id !== props.uid.toLowerCase() ||
                 result.body?.version !== version
             )
                 throw new Error('Исход публикации не подтверждён. Проверьте состояние черновика.');
-            publishedVersion.value = version;
+            if (!updatePublicationState(result.body)) {
+                if (lifecycleAvailable.value)
+                    throw new Error('Состояние публикации не подтверждено');
+                publishedVersion.value = version;
+                publicationState.value = 'published';
+            }
             publicationUnknown.value = false;
+            publicationHistory.value = null;
         } catch (failure) {
             if (publicationUnknown.value)
                 throw new Error('Исход публикации не подтверждён. Нажмите «Проверить публикацию».');
             throw failure;
         } finally {
             publishing.value = false;
+        }
+    });
+}
+
+const canChangeLifecycle = computed(
+    () =>
+        lifecycleAvailable.value &&
+        hasPermission('publish') &&
+        authorized.value &&
+        draft.value !== null &&
+        !busy.value &&
+        !mayLoseDraft.value &&
+        !publicationUnknown.value &&
+        !restoreUnknown.value &&
+        !publishing.value
+);
+
+const metadataCanSave = computed(
+    () =>
+        lifecycleAvailable.value &&
+        authorized.value &&
+        draft.value !== null &&
+        !busy.value &&
+        !dirty.value &&
+        uncertainSave.value === null &&
+        !saving.value &&
+        !restoring.value &&
+        conflict.value === null &&
+        !editorLocked.value &&
+        !publicationUnknown.value &&
+        !restoreUnknown.value &&
+        !publishing.value &&
+        !flowEditing.value &&
+        !articleBlockEditing.value
+);
+function saveMetadata(metadata) {
+    if (
+        metadataRequestBytes(draft.value.version, stateVersion.value, metadata) > MAX_METADATA_BYTES
+    ) {
+        error.value =
+            'Метаданные превышают лимит 256 КиБ в UTF-8. Введённые данные остались в форме.';
+        return;
+    }
+    return changeLifecycle('metadata', null, null, null, metadata);
+}
+
+function changeLifecycle(
+    operation,
+    version = null,
+    categoryId = null,
+    selectElement = null,
+    metadata = null
+) {
+    if (operation === 'metadata' ? !metadataCanSave.value : !canChangeLifecycle.value) return;
+    const messages = {
+        metadata:
+            'Сохранить метаданные новой рабочей версии? На сайте они изменятся только после публикации.',
+        withdraw: 'Снять материал с публикации?',
+        archive: 'Переместить материал в архив? Он станет недоступен читателям.',
+        unarchive: 'Вернуть материал из архива без публикации?',
+        category:
+            'Изменить рубрику рабочего черновика? На сайте рубрика изменится только после публикации.',
+        restore_version:
+            'Восстановить опубликованную версию ' +
+            version +
+            ' в рабочий черновик? На сайте ничего не изменится.'
+    };
+    if (!window.confirm(messages[operation])) {
+        if (selectElement) selectElement.value = draft.value?.category_id ?? '';
+        return;
+    }
+    return execute(async () => {
+        publicationUnknown.value = true;
+        try {
+            const result = await request(
+                draftPath + '/lifecycle',
+                'POST',
+                operation === 'metadata'
+                    ? metadataLifecyclePayload(draft.value.version, stateVersion.value, metadata)
+                    : {
+                          operation,
+                          expected_version: draft.value.version,
+                          expected_state_version: stateVersion.value,
+                          ...(version !== null ? { version } : {}),
+                          ...(operation === 'category' ? { category_id: categoryId } : {})
+                      }
+            );
+            if (result.status === 401) {
+                publicationUnknown.value = false;
+                return askForKey();
+            }
+            if (result.status === 409) {
+                publicationUnknown.value = false;
+                conflict.value = result.body?.current_version ?? draft.value.version;
+                return;
+            }
+            if (operation === 'metadata' && [413, 422].includes(result.status)) {
+                publicationUnknown.value = false;
+                error.value =
+                    result.status === 413
+                        ? 'Метаданные не сохранены: превышен лимит 256 КиБ в UTF-8. Сократите объём. Введённые данные остались в форме.'
+                        : 'Метаданные не сохранены. Проверьте поля и порядок записей.';
+                return;
+            }
+            if (result.status !== 200)
+                throw new Error('Не удалось подтвердить изменение состояния. Проверьте материал.');
+            const current = readResult(result);
+            if (!updatePublicationState(current))
+                throw new Error('Не удалось подтвердить изменение состояния');
+            accept(current);
+            publicationUnknown.value = false;
+            publicationHistory.value = null;
+            closeHistory();
+        } catch {
+            throw new Error('Исход операции не подтверждён. Нажмите «Проверить публикацию».');
+        }
+    });
+}
+
+function loadPublishedHistory(more = false) {
+    if (!lifecycleAvailable.value || publicationHistoryLoading.value) return;
+    return execute(async () => {
+        publicationHistoryLoading.value = true;
+        try {
+            const result = await request(
+                draftPath +
+                    '/published-revisions' +
+                    (more && publicationHistoryBefore.value !== null
+                        ? '?before=' + encodeURIComponent(publicationHistoryBefore.value)
+                        : '')
+            );
+            if (result.status === 401) return askForKey();
+            if (
+                result.status !== 200 ||
+                result.body?.publication_id !== props.uid.toLowerCase() ||
+                !Array.isArray(result.body?.items)
+            )
+                throw new Error('История публикаций недоступна');
+            publicationHistory.value = [
+                ...(more ? publicationHistory.value || [] : []),
+                ...result.body.items
+            ];
+            publicationHistoryBefore.value = result.body.next_before;
+        } finally {
+            publicationHistoryLoading.value = false;
         }
     });
 }
@@ -2024,12 +2647,21 @@ const logout = () =>
         const result = await request(sessionPath, 'DELETE');
         if (result.status !== 204) throw new Error('Не удалось завершить сеанс.');
         uncertainSave.value = null;
+        pendingCover.value = null;
+        rejectedCover.value = false;
         draft.value = null;
         publishedVersion.value = null;
+        publicationState.value = 'draft';
+        lifecycleAvailable.value = false;
+        editorialWorkflow.value = null;
+        stateVersion.value = 0;
+        publicationHistory.value = null;
         publicationUnknown.value = false;
         restoreUnknown.value = false;
         title.value = '';
         content.value = '';
+        metadataReset.value++;
+        metadataDirty.value = false;
         createTitle.value = createSlug.value = createCategory.value = '';
         creationUnknown.value = false;
         serverDraft.value = null;
@@ -2152,7 +2784,7 @@ const canReadHistory = computed(
         authorized.value &&
         draft.value !== null &&
         !publishing.value &&
-        publishedVersion.value === null &&
+        !editorLocked.value &&
         !publicationUnknown.value
 );
 const canRestore = computed(
@@ -2162,7 +2794,10 @@ const canRestore = computed(
         revision.value !== null &&
         revision.value.version < draft.value.version &&
         (revision.value.title !== draft.value.title ||
-            revision.value.content !== draft.value.content)
+            revision.value.content !== draft.value.content ||
+            JSON.stringify(revision.value.metadata) !== JSON.stringify(draft.value.metadata) ||
+            (hasPermission('media_write') &&
+                (revision.value.cover_asset_id || null) !== (draft.value.cover_asset_id || null)))
 );
 
 function restoreRevision() {
@@ -2182,7 +2817,13 @@ function restoreRevision() {
             {
                 expected_version: currentVersion,
                 title: source.title,
-                content: source.content
+                content: source.content,
+                ...(source.metadata !== undefined
+                    ? { restore_metadata_version: source.version }
+                    : {}),
+                ...(hasPermission('media_write')
+                    ? { cover_asset_id: source.cover_asset_id || null }
+                    : {})
             },
             true
         )
@@ -2320,7 +2961,7 @@ watch(
 );
 
 function beforeUnload(event) {
-    if (mayLoseDraft.value || publishing.value || creating.value) {
+    if (mayLoseDraft.value || publishing.value || publicationUnknown.value || creating.value) {
         event.preventDefault();
         event.returnValue = '';
     }
@@ -2353,7 +2994,11 @@ function openScannedQr() {
 watch([() => route.hash, busy], () => openScannedQr());
 
 function leaveDraft() {
-    if (creating.value || publishing.value || (mayLoseDraft.value && !window.confirm(exitWarning)))
+    if (
+        creating.value ||
+        publishing.value ||
+        ((mayLoseDraft.value || publicationUnknown.value) && !window.confirm(exitWarning))
+    )
         return false;
     closePreview();
     return true;

@@ -17,6 +17,9 @@
             <div class="catalog-page__toolbar">
                 <div>
                     <h2>Все рубрики</h2>
+                    <router-link class="text-link" :to="{ name: 'all-materials' }"
+                        >Все материалы →</router-link
+                    >
                     <p v-if="!isLoading && !error" class="catalog-page__count">
                         {{ categories.length }} {{ rubricWord(categories.length) }}
                     </p>

@@ -4,7 +4,9 @@
             <PageBreadcrumbs :items="breadcrumbs" />
 
             <header class="publication-list__header">
-                <span class="eyebrow">Рубрика библиотеки</span>
+                <span class="eyebrow">{{
+                    $route.name === 'all-materials' ? 'Библиотека' : 'Рубрика библиотеки'
+                }}</span>
                 <h1>{{ categoryTitle }}</h1>
                 <p v-if="categoryDescription">{{ categoryDescription }}</p>
                 <p v-else>Статьи, исследования и другие материалы по выбранной теме.</p>
@@ -12,18 +14,25 @@
 
             <div class="publication-list__toolbar">
                 <div>
-                    <h2>Материалы рубрики</h2>
-                    <p v-if="!isLoading && !error">
-                        {{ articles.length }} {{ materialWord(articles.length) }}
-                    </p>
+                    <h2>
+                        {{
+                            $route.name === 'all-materials' ? 'Все материалы' : 'Материалы рубрики'
+                        }}
+                    </h2>
+                    <p v-if="!isLoading && !error">{{ total }} {{ materialWord(total) }}</p>
                 </div>
                 <SearchField
                     v-model="query"
                     placeholder="Поиск по материалам..."
-                    label="Поиск по материалам рубрики"
+                    label="Поиск по материалам"
                 />
             </div>
 
+            <form class="publication-list__toolbar" @submit.prevent="applyDates">
+                <label>Опубликовано с <input v-model="dateFrom" type="date" /></label>
+                <label>По <input v-model="dateTo" type="date" /></label>
+                <button class="button button--outline" type="submit">Применить даты</button>
+            </form>
             <Transition name="content-switch" mode="out-in">
                 <LoadingSkeleton
                     v-if="isLoading"
@@ -61,6 +70,25 @@
                 />
             </Transition>
 
+            <nav
+                v-if="!isLoading && !error && total > pageSize"
+                aria-label="Страницы материалов"
+                class="publication-list__toolbar"
+            >
+                <router-link
+                    v-if="page > 1"
+                    class="button button--outline"
+                    :to="{ query: { ...$route.query, page: page === 2 ? undefined : page - 1 } }"
+                    >← Предыдущая</router-link
+                >
+                <span>Страница {{ page }} из {{ Math.ceil(total / pageSize) }}</span>
+                <router-link
+                    v-if="page * pageSize < total && page * pageSize <= 10000"
+                    class="button button--outline"
+                    :to="{ query: { ...$route.query, page: page + 1 } }"
+                    >Следующая →</router-link
+                >
+            </nav>
             <router-link class="publication-list__back text-link" :to="{ name: 'catalog' }"
                 >← Вернуться к каталогу</router-link
             >
@@ -74,9 +102,9 @@ import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
 import SearchField from '@/components/ui/SearchField.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
-import { filterByFields, russianPlural } from '@/domain/publication.mjs';
+import { russianPlural } from '@/domain/publication.mjs';
 import PublicContentService from '@/API/PublicContentService';
-import { applyCategorySeo } from '@/seo';
+import { applyCategorySeo, applyErrorSeo } from '@/seo';
 
 export default {
     name: 'CategoryPage',
@@ -89,7 +117,14 @@ export default {
             categoryTitle: '',
             categoryDescription: '',
             articles: [],
-            query: ''
+            query: String(this.$route.query.q || ''),
+            searchTimer: null,
+            dateFrom: String(this.$route.query.from || ''),
+            dateTo: String(this.$route.query.to || ''),
+            total: 0,
+            page: 1,
+            pageSize: 24,
+            loadGeneration: 0
         };
     },
     computed: {
@@ -101,47 +136,122 @@ export default {
             ];
         },
         filteredArticles() {
-            return filterByFields(this.articles, this.query, ['title', 'excerpt']);
+            return this.articles;
         }
     },
     watch: {
-        '$route.params.catName'() {
+        '$route.fullPath'() {
+            this.query = String(this.$route.query.q || '');
+            this.dateFrom = String(this.$route.query.from || '');
+            this.dateTo = String(this.$route.query.to || '');
             this.loadData();
+        },
+        query(value) {
+            clearTimeout(this.searchTimer);
+            if (value === String(this.$route.query.q || '')) return;
+            this.searchTimer = setTimeout(() => {
+                this.$router.replace({
+                    query: { ...this.$route.query, q: value || undefined, page: undefined }
+                });
+            }, 300);
         }
     },
     created() {
         this.loadData();
     },
+    beforeUnmount() {
+        clearTimeout(this.searchTimer);
+        this.loadGeneration++;
+    },
     methods: {
+        applyDates() {
+            this.$router.replace({
+                query: {
+                    ...this.$route.query,
+                    from: this.dateFrom || undefined,
+                    to: this.dateTo || undefined,
+                    page: undefined
+                }
+            });
+        },
         async loadData() {
             const slug = this.$route.params.catName;
+            const all = this.$route.name === 'all-materials';
+            const page = Number(this.$route.query.page || 1);
+            const generation = ++this.loadGeneration;
             this.$emit('loading-change', true);
             this.isLoading = true;
             this.error = '';
-            this.query = '';
-            this.categoryTitle = slug;
+            this.page =
+                Number.isSafeInteger(page) && page >= 1 && (page - 1) * this.pageSize <= 10000
+                    ? page
+                    : 1;
+            this.categoryTitle = all ? 'Все материалы' : slug;
             this.categoryDescription = '';
             this.articles = [];
+            this.total = 0;
+            if (
+                !Number.isSafeInteger(page) ||
+                page < 1 ||
+                (page - 1) * this.pageSize > 10000 ||
+                ['page', 'q', 'from', 'to'].some(key => Array.isArray(this.$route.query[key]))
+            ) {
+                this.error = 'Некорректный адрес.';
+                applyErrorSeo(this.error);
+                this.isLoading = false;
+                this.$emit('loading-change', false);
+                return;
+            }
             try {
                 const [categoriesResponse, publicationsResponse] = await Promise.all([
-                    PublicContentService.getCategories(),
-                    PublicContentService.getPublications({ category: slug, limit: 100 })
+                    all ? Promise.resolve(null) : PublicContentService.getCategory(slug),
+                    PublicContentService.getPublications({
+                        ...(all ? {} : { category: slug }),
+                        q: String(this.$route.query.q || ''),
+                        from: this.dateFrom,
+                        to: this.dateTo,
+                        limit: this.pageSize,
+                        offset: (this.page - 1) * this.pageSize
+                    })
                 ]);
-                // Защита от устаревшего ответа при быстром переключении рубрик.
-                if (slug !== this.$route.params.catName) return;
-                const category = (categoriesResponse.data.items || []).find(
-                    item => item.slug === slug
-                );
-                this.categoryTitle = category?.title || slug;
+                if (generation !== this.loadGeneration) return;
+                const category = categoriesResponse?.data.item;
+                if (!all && !category) throw new Error('Рубрика не найдена');
+                if (!all && category.slug !== slug) {
+                    await this.$router.replace({
+                        name: 'category',
+                        params: { catName: category.slug },
+                        query: this.$route.query
+                    });
+                    return;
+                }
+                this.categoryTitle = all ? 'Все материалы' : category.title;
                 this.categoryDescription = category?.description || '';
                 this.articles = publicationsResponse.data.items || [];
-                applyCategorySeo(category || { title: this.categoryTitle });
+                this.total = publicationsResponse.data.pagination?.total ?? this.articles.length;
+                if (this.page > 1 && (this.page - 1) * this.pageSize >= this.total) {
+                    this.error = 'Страница не найдена.';
+                    applyErrorSeo(this.error);
+                    return;
+                }
+                applyCategorySeo(
+                    all
+                        ? {
+                              title: 'Все материалы',
+                              description: 'Все опубликованные материалы Логоса'
+                          }
+                        : category
+                );
             } catch (error) {
-                if (slug !== this.$route.params.catName) return;
+                if (generation !== this.loadGeneration) return;
                 console.error(error);
-                this.error = 'Не удалось загрузить материалы рубрики.';
+                this.error =
+                    error?.response?.status === 404
+                        ? 'Рубрика не найдена.'
+                        : 'Не удалось загрузить материалы.';
+                applyErrorSeo(this.error);
             } finally {
-                if (slug === this.$route.params.catName) {
+                if (generation === this.loadGeneration) {
                     this.isLoading = false;
                     this.$emit('loading-change', false);
                 }

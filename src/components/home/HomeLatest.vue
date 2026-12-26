@@ -3,10 +3,18 @@
         <div class="container">
             <div class="section-heading">
                 <div class="section-heading__lead">
-                    <span class="eyebrow">Новые материалы</span>
-                    <h2 id="home-latest-title" class="section-title">Последние публикации</h2>
+                    <span class="eyebrow">{{
+                        recommended ? 'Подборка редакции' : 'Новые материалы'
+                    }}</span>
+                    <h2 id="home-latest-title" class="section-title">
+                        {{ recommended ? 'Рекомендуемые материалы' : 'Последние публикации' }}
+                    </h2>
                     <p class="section-heading__description">
-                        Статьи, размышления и исследования, добавленные в библиотеку.
+                        {{
+                            recommended
+                                ? 'Материалы, выбранные редакцией библиотеки.'
+                                : 'Статьи, размышления и исследования, добавленные в библиотеку.'
+                        }}
                     </p>
                 </div>
                 <router-link class="text-link" :to="{ name: 'catalog' }"
@@ -51,6 +59,7 @@ export default {
     components: { LastArticles, LoadingSkeleton, AsyncState },
     emits: ['retry'],
     props: {
+        recommended: Boolean,
         posts: { type: Array, default: () => [] },
         postsLoading: { type: Boolean, default: false },
         postsError: { type: String, default: '' }

@@ -27,6 +27,7 @@
                             :category-title="categoryTitle"
                             :reading-minutes="readingMinutes"
                         />
+                        <ArticleExportActions :article="article" :citation="citation" />
                         <ArticleContent
                             v-if="article.content"
                             ref="articleContent"
@@ -39,6 +40,11 @@
                             />
                         </div>
                         <ArticleSources :items="bibliography" />
+                        <ArticleRelationships :relations="article.relationships" />
+                        <section class="article-sheet__bibliography" v-if="citation">
+                            <h2>Как цитировать материал</h2>
+                            <p>{{ citation }}</p>
+                        </section>
                         <div class="article-sheet__return">
                             <router-link
                                 class="text-link"
@@ -68,15 +74,21 @@
 
 <script>
 import PublicContentService from '@/API/PublicContentService';
-import { applyArticleSeo } from '@/seo';
-import { getPublicationProfile, estimateReadingMinutes } from '@/domain/publication.mjs';
+import { applyArticleSeo, applyErrorSeo, canonicalUrl } from '@/seo';
+import {
+    getPublicationProfile,
+    estimateReadingMinutes,
+    recommendedCitation
+} from '@/domain/publication.mjs';
 import { ARTICLE_HEADINGS } from '@/domain/toc.mjs';
 import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import ArticleHeader from '@/components/article/ArticleHeader.vue';
 import ArticleContent from '@/components/article/ArticleContent.vue';
+import ArticleExportActions from '@/components/article/ArticleExportActions.vue';
 import ArticleSources from '@/components/article/ArticleSources.vue';
+import ArticleRelationships from '@/components/article/ArticleRelationships.vue';
 import ArticleAside from '@/components/article/ArticleAside.vue';
 
 export default {
@@ -86,7 +98,9 @@ export default {
         PageBreadcrumbs,
         ArticleHeader,
         ArticleContent,
+        ArticleExportActions,
         ArticleSources,
+        ArticleRelationships,
         ArticleAside,
         LoadingSkeleton,
         AsyncState
@@ -113,6 +127,16 @@ export default {
         },
         bibliography() {
             return Array.isArray(this.profile.bibliography) ? this.profile.bibliography : [];
+        },
+        citation() {
+            const route = this.$router.resolve({
+                name: 'publication',
+                params: {
+                    catName: this.categorySlug || 'materials',
+                    slug: this.article?.slug || this.$route.params.slug
+                }
+            });
+            return recommendedCitation(this.article, canonicalUrl(route.href));
         },
         readingMinutes() {
             return estimateReadingMinutes(this.article?.content);
@@ -218,6 +242,7 @@ export default {
         },
         async loadArticle() {
             const slug = this.$route.params.slug;
+            const requestedPath = this.$route.path;
             this.$emit('loading-change', true);
             this.isLoading = true;
             this.article = null;
@@ -229,27 +254,42 @@ export default {
             this.notFound = false;
             try {
                 const response = await PublicContentService.getPublication(slug);
-                if (slug !== this.$route.params.slug) return;
+                if (requestedPath !== this.$route.path) return;
                 if (!response.data?.item) {
                     this.notFound = true;
                     this.error = 'Проверьте адрес или вернитесь в каталог.';
+                    applyErrorSeo('Материал не найден');
                     return;
                 }
-                this.article = response.data.item;
+                const article = response.data.item;
+                const category = article.category?.slug || 'materials';
+                if (category !== this.$route.params.catName) {
+                    await this.$router.replace({
+                        name: 'publication',
+                        params: { catName: category, slug },
+                        hash: this.$route.hash,
+                        query: this.$route.query
+                    });
+                    return;
+                }
+                this.article = article;
                 applyArticleSeo(this.article);
             } catch (error) {
-                if (slug !== this.$route.params.slug) return;
+                if (requestedPath !== this.$route.path) return;
                 console.error(error);
                 this.notFound = error?.response?.status === 404;
+                applyErrorSeo(
+                    this.notFound ? 'Материал не найден' : 'Материал временно недоступен'
+                );
                 this.error = this.notFound
                     ? 'Проверьте адрес или вернитесь в каталог.'
                     : 'Проверьте соединение и повторите попытку.';
             } finally {
-                if (slug === this.$route.params.slug) {
+                if (requestedPath === this.$route.path) {
                     this.isLoading = false;
                     this.$emit('loading-change', false);
                     await this.$nextTick();
-                    if (slug === this.$route.params.slug) {
+                    if (requestedPath === this.$route.path) {
                         this.buildToc();
                     }
                 }

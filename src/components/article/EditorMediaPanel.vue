@@ -14,18 +14,25 @@
             {{ open ? 'Скрыть медиатеку' : 'Открыть медиатеку' }}
         </button>
         <div v-if="open" id="editor-media-content">
-            <form class="media-upload" :aria-busy="uploading" @submit.prevent="uploadImage">
-                <label for="editor-media-file">Файл изображения</label>
+            <form
+                v-if="manage"
+                class="media-upload"
+                :aria-busy="uploading"
+                @submit.prevent="uploadImage"
+            >
+                <label for="editor-media-file">Файл медиатеки</label>
                 <input
                     id="editor-media-file"
                     ref="fileInput"
                     type="file"
-                    accept="image/png,image/jpeg"
+                    accept="image/png,image/jpeg,image/webp,application/pdf"
                     aria-describedby="editor-media-upload-limit"
                     :disabled="uploading || uploadUnknown"
                     @change="chooseFile"
                 />
-                <p id="editor-media-upload-limit">Один PNG или JPEG, не больше 4 МиБ.</p>
+                <p id="editor-media-upload-limit">
+                    Один PNG, JPEG, WebP или закрытый PDF, не больше 4 МиБ.
+                </p>
                 <button
                     class="button button--outline"
                     ref="uploadButton"
@@ -35,7 +42,7 @@
                     Загрузить в медиатеку
                 </button>
             </form>
-            <p v-if="uploading" role="status">Загружаем изображение…</p>
+            <p v-if="uploading" role="status">Загружаем файл…</p>
             <p v-else-if="uploadNotice" role="status">{{ uploadNotice }}</p>
             <AsyncState
                 v-if="uploadError"
@@ -45,6 +52,11 @@
                 :action-label="uploadUnknown ? 'Обновить список файлов' : ''"
                 @action="refreshMediaList"
             />
+            <form class="media-upload" @submit.prevent="refreshMediaList">
+                <label for="media-search">Поиск по имени, источнику, правообладателю</label>
+                <input id="media-search" v-model="search" maxlength="120" />
+                <button class="button button--outline" :disabled="loading">Найти</button>
+            </form>
             <LoadingSkeleton v-if="loading && !rows.length" :rows="2" label="Загрузка медиатеки" />
             <AsyncState
                 v-if="listError"
@@ -57,12 +69,12 @@
             <ul v-if="rows.length" ref="mediaList" class="media-list">
                 <li v-for="row in rows" :key="row.id">
                     <button
-                        v-if="canPreview(row)"
+                        v-if="canPreview(row) || isPdf(row)"
                         type="button"
                         class="button button--outline"
                         :data-media-id="row.id"
                         :aria-pressed="selected?.id === row.id"
-                        @click="showImage(row)"
+                        @click="selectAsset(row)"
                     >
                         {{ row.name }}
                     </button>
@@ -94,10 +106,100 @@
                 @action="showImage(selected)"
             />
             <figure v-else-if="imageUrl && selected">
-                <img :src="imageUrl" :alt="selected.alt_text || ''" @error="imageFailed" />
+                <img
+                    :src="imageUrl"
+                    :alt="selected.alt_text || ''"
+                    :class="{ zoomed: zoom }"
+                    @error="imageFailed"
+                />
                 <figcaption>{{ selected.name }}</figcaption>
+                <button class="button button--outline" type="button" @click="zoom = !zoom">
+                    {{ zoom ? 'Обычный размер' : 'Увеличить' }}
+                </button>
             </figure>
-            <div v-if="imageUrl && selected" class="media-upload">
+            <div v-if="selected" class="media-upload">
+                <a
+                    v-if="isPdf(selected)"
+                    class="button button--outline"
+                    :href="mediaPath + '/' + selected.id + '/download'"
+                    download
+                    >Скачать закрытый PDF</a
+                >
+                <p v-if="isPdf(selected)">
+                    Оригинал PDF не отображается и не публикуется в статье. Для читательской версии
+                    загрузите проверенные изображения страниц.
+                </p>
+                <label v-if="manage"
+                    >Альтернативный текст файла<input v-model="metadata.alt_text" maxlength="300"
+                /></label>
+                <label v-if="manage"
+                    >Правообладатель<input v-model="metadata.rights_holder" maxlength="500"
+                /></label>
+                <label v-if="manage"
+                    >Источник<input v-model="metadata.source_note" maxlength="500"
+                /></label>
+                <button
+                    v-if="manage"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="metadataBusy"
+                    @click="saveMetadata"
+                >
+                    Сохранить сведения файла
+                </button>
+                <button
+                    type="button"
+                    class="button button--outline"
+                    :disabled="metadataBusy"
+                    @click="loadUsage"
+                >
+                    Проверить использование
+                </button>
+                <p v-if="usage" role="status">
+                    {{
+                        Object.values(usage).some(Boolean)
+                            ? 'Файл используется в материалах или их истории.'
+                            : 'Ссылок на файл не найдено.'
+                    }}
+                </p>
+                <button
+                    v-if="manage && usage && !Object.values(usage).some(Boolean)"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="metadataBusy"
+                    @click="deleteAsset"
+                >
+                    Удалить неиспользуемый файл
+                </button>
+                <ul v-if="usage && Object.values(usage).some(Boolean)">
+                    <li v-for="(label, key) in usageLabels" :key="key" v-show="usage[key]">
+                        {{ label }}
+                    </li>
+                </ul>
+                <p v-if="metadataNotice" role="status">{{ metadataNotice }}</p>
+                <p v-if="metadataError" role="alert">{{ metadataError }}</p>
+            </div>
+            <div v-if="imageUrl && selected && coverEnabled" class="media-upload">
+                <button
+                    type="button"
+                    class="button button--outline"
+                    :disabled="!canChangeCover"
+                    @click="$emit('select-cover', selected.id)"
+                >
+                    {{ coverId === selected.id ? 'Текущая обложка' : 'Выбрать обложкой материала' }}
+                </button>
+                <button
+                    v-if="coverId"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="!canChangeCover"
+                    @click="$emit('select-cover', null)"
+                >
+                    Убрать обложку
+                </button>
+                <p>Обложка появится на сайте только после публикации сохранённой версии.</p>
+            </div>
+            <div v-if="imageUrl && selected && !libraryOnly" class="media-upload">
                 <label for="editor-media-alt">Альтернативный текст</label>
                 <input
                     id="editor-media-alt"
@@ -203,7 +305,12 @@ const props = defineProps({
     request: { type: Function, required: true },
     draftContent: { type: String, required: true },
     editDisabled: { type: Boolean, default: false },
-    hasParagraphPosition: { type: Boolean, default: false }
+    hasParagraphPosition: { type: Boolean, default: false },
+    libraryOnly: { type: Boolean, default: false },
+    manage: { type: Boolean, default: true },
+    coverEnabled: { type: Boolean, default: false },
+    coverId: { type: String, default: null },
+    canChangeCover: { type: Boolean, default: false }
 });
 const emit = defineEmits([
     'session-expired',
@@ -211,19 +318,37 @@ const emit = defineEmits([
     'remove-image',
     'update-image-alt',
     'update-image-caption',
-    'toggle-image-pair'
+    'toggle-image-pair',
+    'select-cover'
 ]);
 const alt = ref('');
 const caption = ref('');
 const mediaPath = '/api/editor/media';
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const maxBytes = 4 * 1024 * 1024;
-const imageTypes = ['image/png', 'image/jpeg'];
+const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
+const uploadTypes = [...imageTypes, 'application/pdf'];
+const search = ref('');
+const zoom = ref(false);
+const metadata = ref({ alt_text: '', rights_holder: '', source_note: '' });
+const metadataBusy = ref(false);
+const metadataNotice = ref('');
+const metadataError = ref('');
+const usage = ref(null);
+const usageLabels = {
+    articles: 'Текущие материалы',
+    draft_history: 'История черновиков',
+    published_history: 'История публикаций',
+    snapshots: 'Публичные копии',
+    category_covers: 'Обложки рубрик',
+    page_blocks: 'Блоки страниц'
+};
+const isPdf = row => row && !row.is_public && row.mime_type === 'application/pdf';
 const uploadErrors = {
     403: 'Сейчас нет доступа к загрузке.',
     409: 'Закрытая медиатека заполнена.',
     413: 'Изображение превышает 4 МиБ.',
-    415: 'Допустимы только PNG и JPEG.',
+    415: 'Допустимы PNG, JPEG, WebP и PDF.',
     422: 'Проверьте имя, формат и размеры изображения.',
     429: 'Загрузка занята. Попробуйте позже.'
 };
@@ -358,7 +483,10 @@ function toggle() {
 async function loadPage() {
     if (!open.value || loading.value) return;
     const cursor = before.value;
-    const query = cursor === null ? '' : '?' + new URLSearchParams({ before: cursor });
+    const params = new URLSearchParams();
+    if (cursor !== null) params.set('before', cursor);
+    if (search.value.trim()) params.set('q', search.value.trim());
+    const query = params.size ? '?' + params : '';
     const { signal } = (listController = new AbortController());
     loading.value = true;
     listError.value = false;
@@ -416,8 +544,8 @@ function chooseFile(event) {
     uploadError.value = uploadNotice.value = '';
     const candidate = event.target.files?.[0];
     if (!candidate) return;
-    if (!imageTypes.includes(candidate.type) || candidate.size < 1 || candidate.size > maxBytes) {
-        uploadError.value = 'Выберите PNG или JPEG размером не больше 4 МиБ.';
+    if (!uploadTypes.includes(candidate.type) || candidate.size < 1 || candidate.size > maxBytes) {
+        uploadError.value = 'Выберите PNG, JPEG, WebP или PDF размером не больше 4 МиБ.';
         event.target.value = '';
         return;
     }
@@ -459,18 +587,18 @@ async function uploadImage() {
             uploadError.value = uploadErrors[status];
             return;
         }
-        if (status !== 201 || !validRow(body) || !canPreview(body)) {
+        if (status !== 201 || !validRow(body) || (!canPreview(body) && !isPdf(body))) {
             throw new Error('Unconfirmed upload');
         }
         rows.value = [body, ...rows.value.filter(row => row.id !== body.id)];
         clearFile();
-        uploadNotice.value = 'Изображение добавлено в закрытую медиатеку.';
+        uploadNotice.value = 'Файл добавлен в закрытую медиатеку.';
         if (continueToPreview) {
             await nextTick();
             if (!signal.aborted && document.activeElement === trigger) {
                 const added = mediaList.value?.querySelector('[data-media-id="' + body.id + '"]');
                 added?.focus();
-                void showImage(body);
+                void selectAsset(body);
             }
         }
     } catch {
@@ -484,10 +612,92 @@ async function uploadImage() {
     }
 }
 
+function chooseMetadata(row) {
+    metadata.value = {
+        alt_text: row.alt_text || '',
+        rights_holder: row.rights_holder || '',
+        source_note: row.source_note || ''
+    };
+    metadataNotice.value = metadataError.value = '';
+    usage.value = null;
+    zoom.value = false;
+}
+function selectAsset(row) {
+    if (metadataBusy.value) return;
+    if (isPdf(row)) {
+        releaseImage();
+        selected.value = row;
+        chooseMetadata(row);
+        return;
+    }
+    return showImage(row);
+}
+async function metadataOperation(suffix, method, payload) {
+    if (!selected.value || metadataBusy.value) return null;
+    const id = selected.value.id;
+    metadataBusy.value = true;
+    metadataError.value = metadataNotice.value = '';
+    try {
+        const { status, body } = await props.request(
+            mediaPath + '/' + id + suffix,
+            method,
+            payload
+        );
+        if (status === 401) {
+            emit('session-expired');
+            return null;
+        }
+        if (status !== 200 || !body)
+            throw new Error(
+                status === 409
+                    ? 'Файл используется или изменён. Обновите список.'
+                    : 'Операция не подтверждена.'
+            );
+        return selected.value?.id === id ? body : null;
+    } catch (failure) {
+        metadataError.value = failure.message;
+        return null;
+    } finally {
+        metadataBusy.value = false;
+    }
+}
+async function saveMetadata() {
+    const row = selected.value;
+    const result = await metadataOperation('/metadata', 'PUT', {
+        ...metadata.value,
+        expected_version: row.metadata_version
+    });
+    if (result) {
+        selected.value = result;
+        rows.value = rows.value.map(item => (item.id === result.id ? result : item));
+        chooseMetadata(result);
+        metadataNotice.value = 'Сведения сохранены.';
+    }
+}
+async function loadUsage() {
+    const result = await metadataOperation('/usage', 'GET');
+    if (result) usage.value = result;
+}
+async function deleteAsset() {
+    const row = selected.value;
+    if (!window.confirm('Удалить неиспользуемый файл? Сервер повторно проверит все ссылки.'))
+        return;
+    const result = await metadataOperation('/remove', 'DELETE', {
+        expected_version: row.metadata_version
+    });
+    if (result?.deleted) {
+        releaseImage();
+        selected.value = null;
+        usage.value = null;
+        await refreshMediaList();
+        metadataNotice.value = 'Файл удалён.';
+    }
+}
 async function showImage(row) {
     if (!open.value || !row || !canPreview(row)) return;
     releaseImage();
     selected.value = row;
+    chooseMetadata(row);
     alt.value = attachedAlt.value ?? (typeof row.alt_text === 'string' ? row.alt_text : '');
     caption.value = attachedCaption.value ?? '';
     imageLoading.value = true;
@@ -574,5 +784,14 @@ figure img {
     max-width: 100%;
     max-height: 24rem;
     object-fit: contain;
+}
+.zoomed {
+    width: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+}
+figure {
+    overflow: auto;
+    max-width: 100%;
 }
 </style>

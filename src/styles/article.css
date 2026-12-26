@@ -434,3 +434,107 @@
     min-width: 1.25em;
     text-align: center;
 }
+
+.article-export-actions {
+    padding: clamp(14px, 3vw, 24px);
+    border-block: 1px solid var(--color-border);
+}
+.article-export-actions__buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+}
+.article-export-actions__fragment {
+    overflow-wrap: anywhere;
+}
+.article-export-actions__manual {
+    display: grid;
+    gap: 0.5rem;
+}
+.article-export-actions__manual textarea {
+    width: 100%;
+    padding: 10px;
+    font: inherit;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    resize: vertical;
+}
+
+.article-export-actions__reset {
+    min-height: 44px;
+    padding: 8px 14px;
+}
+/* The existing reading layout is also the print view: no second article template. */
+@media print {
+    @page {
+        margin: 18mm;
+    }
+    body,
+    .site-shell {
+        background: white !important;
+        color: #172019 !important;
+    }
+    .site-header,
+    .site-footer,
+    .brand-intro,
+    .breadcrumbs,
+    .article-aside,
+    .article-export-actions,
+    .article-sheet__return,
+    .article-table-scroll__controls,
+    .article-footnote-popover,
+    .article-footnote-return,
+    .article-footnotes__inline,
+    .article-footnotes__back {
+        display: none !important;
+    }
+    .article-page,
+    .article-page .container,
+    .article-page__layout,
+    .article-sheet {
+        display: block !important;
+        max-width: none;
+        width: auto;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+        border: 0;
+    }
+    .article-sheet__header,
+    .article-sheet__reading,
+    .article-sheet__bibliography {
+        padding: 0 0 8mm;
+        background: white !important;
+        border: 0;
+    }
+    .article-sheet h1,
+    .article-sheet h2,
+    .article-sheet h3 {
+        break-after: avoid;
+    }
+    .article-sheet figure,
+    .article-sheet img {
+        max-width: 100%;
+        max-height: 170mm;
+        break-inside: avoid;
+    }
+    .article-sheet img {
+        object-fit: contain;
+    }
+    .article-sheet table {
+        width: 100%;
+        table-layout: fixed;
+    }
+    .article-table-scroll {
+        overflow: visible !important;
+        max-width: none;
+    }
+    .article-sheet td,
+    .article-sheet th {
+        overflow-wrap: anywhere;
+    }
+    .article-sheet p {
+        orphans: 3;
+        widows: 3;
+    }
+}

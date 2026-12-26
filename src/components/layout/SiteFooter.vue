@@ -2,24 +2,45 @@
     <footer class="footer">
         <div class="container footer__inner">
             <div class="footer__identity">
-                <router-link :to="{ name: 'home' }" class="footer__logo">λόγος</router-link>
-                <p>Православная библиотека о Писании и жизни Церкви.</p>
+                <router-link :to="{ name: 'home' }" class="footer__logo">{{
+                    settings.wordmark || 'λόγος'
+                }}</router-link>
+                <p>
+                    {{
+                        settings.footer_description ??
+                        'Православная библиотека о Писании и жизни Церкви.'
+                    }}
+                </p>
+                <a v-if="settings.contact_email" :href="'mailto:' + settings.contact_email">{{
+                    settings.contact_email
+                }}</a>
             </div>
             <nav class="footer__links" aria-label="Навигация внизу страницы">
-                <router-link :to="{ name: 'home' }">Главная</router-link>
-                <router-link :to="{ name: 'catalog' }">Каталог знаний</router-link>
-                <router-link :to="{ name: 'home', hash: '#principles' }">О проекте</router-link>
+                <router-link v-for="row in menu" :key="row.path" :to="row.path">{{
+                    row.label
+                }}</router-link>
             </nav>
         </div>
         <div class="container footer__bottom">
-            <span>Православие и Логос</span>
-            <span>Содержание и представление — Logos</span>
+            <span>{{ settings.footer_title ?? 'Православие и Логос' }}</span>
+            <span>{{ settings.footer_credit ?? 'Содержание и представление — Logos' }}</span>
         </div>
     </footer>
 </template>
 
 <script>
-export default { name: 'SiteFooter' };
+import { siteSettings, defaultMenu } from '@/domain/site-settings';
+export default {
+    name: 'SiteFooter',
+    computed: {
+        settings() {
+            return siteSettings.value;
+        },
+        menu() {
+            return this.settings.footer_menu ?? defaultMenu;
+        }
+    }
+};
 </script>
 
 <style>

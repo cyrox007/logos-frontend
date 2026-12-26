@@ -12,7 +12,13 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Playwright 1.51 supports Ubuntu 24.04; ubuntu-latest moved to unsupported 26.04.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        editor: ['0', '1']
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4
@@ -34,8 +40,29 @@ jobs:
       - name: Проверить архитектуру и доменную логику
         run: npm run verify
 
-      - name: Собрать production frontend
+      - name: Собрать production frontend (editor=${{ matrix.editor }})
         env:
-          VUE_APP_SERVER: https://example.invalid
+          VUE_APP_SERVER: https://127.0.0.1:19473
           VUE_APP_SITE_KEY: logos
+          VUE_APP_LOGOS_EDITOR: ${{ matrix.editor }}
         run: npm run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Установить фиксированный браузер для smoke
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+
+      - name: Проверить реальные маршруты сборки на локальном HTTPS
+        run: python scripts/smoke-build.py --dist dist --editor ${{ matrix.editor }} --port 19473
+
+      - name: Проверить конкурентное редактирование информационных страниц (R01)
+        if: matrix.editor == '1'
+        run: python scripts/smoke-settings-race.py --dist dist --port 19473
+
+      - name: Проверить восстановление сохранения обложки и лимит метаданных
+        if: matrix.editor == '1'
+        run: python scripts/smoke-draft-save-race.py --dist dist --port 19473
