@@ -40,6 +40,10 @@ BODY = "<p>Синтетический текст для проверки мар�
 def fixture(path, origin):
     if path == API + "/categories":
         return {"site": SITE, "items": [CATEGORY]}
+    if path == API + "/categories/samples":
+        return {"site": SITE, "item": {**CATEGORY, "seo_title": None, "seo_description": None}}
+    if path == API + "/settings":
+        return {"settings": {"site_name": SITE["name"], "home_latest_limit": 6, "featured_materials": []}}
     if path == API + "/bootstrap":
         return {"site": {**SITE, "base_url": origin}, "contract": CONTRACT,
                 "categories": [CATEGORY], "latest_publications": [CARD]}
@@ -133,7 +137,7 @@ def check_browser(origin, http_origin, editor, observed):
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
                     public_requests = {(method, path) for method, path in observed[before:]}
                     assert all(("GET", API + part) in public_requests for part in
-                               ("/categories", "/bootstrap", "/publications", "/publications/sample"))
+                               ("/categories", "/categories/samples", "/settings", "/bootstrap", "/publications", "/publications/sample"))
                     assert not any(path.startswith("/api/editor/") for _, path in public_requests)
                     editor_requests = len(observed)
                     for path in ("/editor", "/editor/drafts/" + UID):
@@ -146,9 +150,13 @@ def check_browser(origin, http_origin, editor, observed):
                             expect(page.locator("#editor-password")).to_be_visible()
                             assert not page.locator('a[href^="/catalog/"]').count()
                         else:
-                            expect(page.get_by_text(CATEGORY["title"], exact=True).first).to_be_visible()
-                            assert urlsplit(page.url).path == "/"
+                            # L12 intentionally preserves the invalid URL and displays 404 UI,
+                            # instead of redirecting a missing editor route to the home page.
+                            expect(page.get_by_role("heading", name="Страница не найдена", exact=True)).to_be_visible()
+                            assert urlsplit(page.url).path == path
+                            expect(page.locator('meta[name="robots"][content="noindex, nofollow"]')).to_have_count(1)
                             expect(page.locator(".draft-workspace")).to_have_count(0)
+                            expect(page.locator("#editor-login")).to_have_count(0)
                     editorial = [(method, path) for method, path in observed[editor_requests:]
                                  if path.startswith("/api/editor/")]
                     if editor:
