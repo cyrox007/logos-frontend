@@ -46,7 +46,9 @@ export function canonicalDraftTitle(value) {
 export function draftWriteMatches(current, submitted, previous) {
     if (
         current.title !== canonicalDraftTitle(submitted.title) ||
-        current.content !== submitted.content
+        current.content !== submitted.content ||
+        (Object.hasOwn(submitted, 'cover_asset_id') &&
+            (current.cover_asset_id || null) !== submitted.cover_asset_id)
     )
         return false;
     return (

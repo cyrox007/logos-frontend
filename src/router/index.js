@@ -4,10 +4,25 @@ import HomePage from '@/pages/HomePage.vue';
 import CatalogPage from '@/pages/CatalogPage.vue';
 import CategoryPage from '@/pages/CategoryPage.vue';
 import PublicationPage from '@/pages/PublicationPage.vue';
+import AuthorPage from '@/pages/AuthorPage.vue';
+import NotFoundPage from '@/pages/NotFoundPage.vue';
 
 const routes = [
+    {
+        path: '/dictionary',
+        name: 'dictionary',
+        component: () => import('@/pages/DictionaryPage.vue')
+    },
+    {
+        path: '/info/:slug',
+        name: 'info-page',
+        component: () => import('@/pages/InfoPage.vue'),
+        props: true
+    },
     { path: '/', component: HomePage, name: 'home' },
     { path: '/catalog', component: CatalogPage, name: 'catalog' },
+    { path: '/authors/:authorId', component: AuthorPage, name: 'author' },
+    { path: '/materials', component: CategoryPage, name: 'all-materials' },
     { path: '/catalog/:catName', component: CategoryPage, name: 'category', props: true },
     {
         path: '/catalog/:catName/:slug',
@@ -36,11 +51,21 @@ const routes = [
 if (process.env.VUE_APP_LOGOS_EDITOR === '1') {
     const editor = () => import('@/pages/EditorDraftPage.vue');
     routes.push(
+        {
+            path: '/editor/settings',
+            name: 'editor-settings',
+            component: () => import('@/pages/EditorSiteSettingsPage.vue')
+        },
         { path: '/editor', name: 'editor-drafts', component: editor },
+        {
+            path: '/editor/categories',
+            name: 'editor-categories',
+            component: () => import('@/pages/EditorCategoriesPage.vue')
+        },
         { path: '/editor/drafts/:uid', name: 'editor-draft', component: editor, props: true }
     );
 }
-routes.push({ path: '/:pathMatch(.*)*', redirect: '/' });
+routes.push({ path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundPage });
 
 const router = createRouter({
     history: createWebHistory(),

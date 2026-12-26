@@ -54,3 +54,44 @@ export function estimateReadingMinutes(html) {
     const count = text.split(/\s+/).filter(Boolean).length;
     return count ? Math.max(1, Math.ceil(count / 180)) : 0;
 }
+
+export function safeSourceUrl(value) {
+    if (typeof value !== 'string' || /[\s\\]/u.test(value)) return false;
+    try {
+        const url = new URL(value);
+        return (
+            ['http:', 'https:'].includes(url.protocol) &&
+            !!url.hostname &&
+            !url.username &&
+            !url.password
+        );
+    } catch {
+        return false;
+    }
+}
+
+export function recommendedCitation(article, url) {
+    if (!article?.title) return '';
+    const profile = getPublicationProfile(article);
+    const authors =
+        profile.authors
+            ?.map(a => a.name)
+            .filter(Boolean)
+            .join(', ') ||
+        profile.speaker ||
+        '';
+    const edition = formatPublicationDate(article.edition_published_at);
+    const published = formatPublicationDate(article.published_at);
+    return [
+        authors,
+        article.title + ' // Православие и Логос.',
+        published ? 'Опубликовано: ' + published + '.' : '',
+        edition ? 'Редакция: ' + edition + '.' : '',
+        Number.isSafeInteger(article.published_version)
+            ? 'Версия ' + article.published_version + '.'
+            : '',
+        url
+    ]
+        .filter(Boolean)
+        .join(' ');
+}

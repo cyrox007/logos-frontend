@@ -5,22 +5,29 @@
             <router-link
                 class="site-header__brand"
                 :to="{ name: 'home' }"
-                aria-label="Logos — на главную"
+                :aria-label="(settings.site_name || 'Logos') + ' — на главную'"
             >
-                <span class="site-header__brand-mark">λ</span>
+                <img
+                    v-if="settings.logo_image?.url"
+                    class="site-header__brand-mark site-header__brand-image"
+                    :src="settings.logo_image.url"
+                    :alt="settings.logo_image.alt || ''"
+                />
+                <span v-else class="site-header__brand-mark">λ</span>
                 <span class="site-header__brand-name"
-                    >λόγος<small>православная библиотека</small></span
+                    >{{ settings.wordmark || 'λόγος'
+                    }}<small>{{ settings.tagline ?? 'православная библиотека' }}</small></span
                 >
             </router-link>
 
             <nav class="site-header__nav" aria-label="Основная навигация">
-                <router-link :to="{ name: 'home' }" exact-active-class="is-current"
-                    >Главная</router-link
+                <router-link
+                    v-for="row in menu"
+                    :key="row.path"
+                    :to="row.path"
+                    exact-active-class="is-current"
+                    >{{ row.label }}</router-link
                 >
-                <router-link :to="{ name: 'catalog' }" active-class="is-current"
-                    >Каталог знаний</router-link
-                >
-                <router-link :to="{ name: 'home', hash: '#principles' }">О проекте</router-link>
             </nav>
 
             <router-link class="site-header__action" :to="{ name: 'catalog' }">
@@ -47,16 +54,12 @@
                 aria-label="Мобильная навигация"
             >
                 <div class="container mobile-nav__inner">
-                    <router-link :to="{ name: 'home' }" @click="menuOpen = false"
-                        >Главная</router-link
-                    >
-                    <router-link :to="{ name: 'catalog' }" @click="menuOpen = false"
-                        >Каталог знаний</router-link
-                    >
                     <router-link
-                        :to="{ name: 'home', hash: '#principles' }"
+                        v-for="row in menu"
+                        :key="row.path"
+                        :to="row.path"
                         @click="menuOpen = false"
-                        >О проекте</router-link
+                        >{{ row.label }}</router-link
                     >
                 </div>
             </nav>
@@ -65,8 +68,17 @@
 </template>
 
 <script>
+import { siteSettings, defaultMenu } from '@/domain/site-settings';
 export default {
     name: 'SiteHeader',
+    computed: {
+        settings() {
+            return siteSettings.value;
+        },
+        menu() {
+            return this.settings.menu ?? defaultMenu;
+        }
+    },
     data() {
         return { menuOpen: false };
     },
@@ -115,6 +127,9 @@ export default {
     border-radius: 50%;
     color: var(--color-accent-dark);
     font: italic 30px var(--font-display);
+}
+.site-header__brand-image {
+    object-fit: contain;
 }
 .site-header__brand-name {
     display: flex;

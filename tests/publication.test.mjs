@@ -90,3 +90,34 @@ test('Время чтения оценивается по количеству �
     assert.equal(estimateReadingMinutes('<p>Один текст</p>'), 1);
     assert.equal(estimateReadingMinutes('<p>' + 'слово '.repeat(361) + '</p>'), 3);
 });
+
+test('Версионная атрибуция сохраняет порядок и дату редакции в цитате', async () => {
+    const { recommendedCitation, safeSourceUrl } = await import('../src/domain/publication.mjs');
+    const article = {
+        title: 'Исследование',
+        published_at: '2025-01-01T10:00:00Z',
+        edition_published_at: '2026-03-01T10:00:00Z',
+        data: {
+            schema: 'logos.article',
+            version: 1,
+            data: {
+                authors: [
+                    { id: 'b', name: 'Автор Б' },
+                    { id: 'a', name: 'Автор А' }
+                ]
+            }
+        }
+    };
+    const cite = recommendedCitation(article, 'https://example.test/article');
+    assert.ok(cite.startsWith('Автор Б, Автор А Исследование'));
+    assert.ok(cite.includes('2025'));
+    assert.ok(cite.includes('2026'));
+    assert.equal(safeSourceUrl('https://example.test/document'), true);
+    for (const url of [
+        'javascript:alert(1)',
+        'https://user:pass@example.test',
+        '//example.test',
+        'https://example.test/with space'
+    ])
+        assert.equal(safeSourceUrl(url), false);
+});

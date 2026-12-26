@@ -1,4 +1,11 @@
-import { homeSeo, catalogSeo, categorySeo, articleSeo } from '@/seo/descriptors.mjs';
+import {
+    homeSeo,
+    catalogSeo,
+    categorySeo,
+    articleSeo,
+    authorSeo,
+    canonicalArticlePath
+} from '@/seo/descriptors.mjs';
 
 function ensureMeta(selector, attributes) {
     let node = document.head.querySelector(selector);
@@ -31,12 +38,31 @@ function setStructuredData(data) {
     node.textContent = JSON.stringify(data);
 }
 
-function canonicalUrl(path = window.location.pathname) {
-    return new URL(path, window.location.origin).toString();
+export function canonicalUrl(path = window.location.pathname) {
+    const configured = document.head.querySelector('meta[name="logos-canonical-origin"]')?.content;
+    return new URL(path, configured || window.location.origin).toString();
+}
+function clearRobots() {
+    document.head.querySelector('meta[name="robots"]')?.remove();
+}
+function setNoindex() {
+    ensureMeta('meta[name="robots"]', { name: 'robots' }).setAttribute(
+        'content',
+        'noindex, nofollow'
+    );
+}
+export function applyErrorSeo(title) {
+    document.title = `${title} | Logos`;
+    setNoindex();
+    document.head.querySelector('link[rel="canonical"]')?.remove();
+    document.head.querySelector('script[data-logos-seo="page"]')?.remove();
+    document.head.querySelectorAll('meta[property^="og:"]').forEach(node => node.remove());
+    ensureMeta('meta[name="description"]', { name: 'description' }).setAttribute('content', title);
 }
 
 // Единственная точка обновления title, canonical, OpenGraph и JSON-LD.
 function applySeo(metadata) {
+    clearRobots();
     document.title = metadata.title;
     ensureMeta('meta[name="description"]', { name: 'description' }).setAttribute(
         'content',
@@ -55,11 +81,28 @@ function applySeo(metadata) {
         ensureMeta(`meta[property="${property}"]`, { property }).setAttribute('content', value);
     });
 
+    if (metadata.image) {
+        ensureMeta('meta[property="og:image"]', { property: 'og:image' }).setAttribute(
+            'content',
+            metadata.image
+        );
+    } else document.head.querySelector('meta[property="og:image"]')?.remove();
+    if (metadata.image && metadata.imageAlt)
+        ensureMeta('meta[property="og:image:alt"]', { property: 'og:image:alt' }).setAttribute(
+            'content',
+            metadata.imageAlt
+        );
+    else document.head.querySelector('meta[property="og:image:alt"]')?.remove();
     setStructuredData(metadata.structuredData);
 }
 
-export function applyHomeSeo() {
-    applySeo(homeSeo(canonicalUrl('/')));
+export function applyHomeSeo(settings = {}) {
+    const metadata = homeSeo(canonicalUrl('/'));
+    if (settings.seo_title) metadata.title = settings.seo_title;
+    if (settings.seo_description !== undefined) metadata.description = settings.seo_description;
+    if (settings.site_name) metadata.structuredData.name = settings.site_name;
+    metadata.structuredData.description = metadata.description;
+    applySeo(metadata);
 }
 
 export function applyCatalogSeo() {
@@ -67,9 +110,21 @@ export function applyCatalogSeo() {
 }
 
 export function applyCategorySeo(category) {
-    applySeo(categorySeo(category, canonicalUrl()));
+    const params = new URLSearchParams(window.location.search);
+    const filtered = ['q', 'from', 'to'].some(key => !!params.get(key));
+    const page = Number(params.get('page') || 1);
+    const path =
+        window.location.pathname +
+        (!filtered && Number.isSafeInteger(page) && page > 1 ? '?page=' + page : '');
+    applySeo(categorySeo(category, canonicalUrl(path)));
+    if (filtered) setNoindex();
 }
 
 export function applyArticleSeo(article) {
-    applySeo(articleSeo(article, canonicalUrl(), canonicalUrl('/')));
+    applySeo(articleSeo(article, canonicalUrl(canonicalArticlePath(article)), canonicalUrl('/')));
+}
+
+export function applyAuthorSeo(author) {
+    if (!author) return applyErrorSeo('Автор не найден');
+    applySeo(authorSeo(author, canonicalUrl('/authors/' + encodeURIComponent(author.id))));
 }

@@ -23,6 +23,7 @@
 </template>
 
 <script>
+import { loadSiteSettings } from '@/domain/site-settings';
 import SiteHeader from '@/components/layout/SiteHeader.vue';
 import SiteFooter from '@/components/layout/SiteFooter.vue';
 import KnowledgeLoader from '@/components/ui/KnowledgeLoader.vue';
@@ -40,6 +41,7 @@ export default {
         }
     },
     created() {
+        loadSiteSettings();
         this.loadingController = createBrandLoadingController({
             schedule: (callback, delay) => window.setTimeout(callback, delay),
             cancel: timer => window.clearTimeout(timer),

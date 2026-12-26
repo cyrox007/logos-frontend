@@ -120,7 +120,10 @@ const checks = [
                 p =>
                     read(p).includes('<PageBreadcrumbs') &&
                     read(p).includes('<SearchField') &&
-                    read(p).includes('filterByFields')
+                    (p.includes('CatalogPage')
+                        ? read(p).includes('filterByFields')
+                        : read(p).includes('PublicContentService.getPublications') &&
+                          read(p).includes('q: String(this.$route.query.q'))
             )
     ],
     [

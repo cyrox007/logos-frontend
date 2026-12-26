@@ -9,6 +9,7 @@
         />
         <HomeLatest
             :posts="posts"
+            :recommended="recommended"
             :posts-loading="postsLoading"
             :posts-error="postsError"
             @retry="loadPosts"
@@ -18,6 +19,7 @@
 </template>
 
 <script>
+import { loadSiteSettings } from '@/domain/site-settings';
 import HomeHero from '@/components/home/HomeHero.vue';
 import HomeCategories from '@/components/home/HomeCategories.vue';
 import HomeLatest from '@/components/home/HomeLatest.vue';
@@ -36,6 +38,7 @@ export default {
             postsError: '',
             categories: [],
             posts: [],
+            recommended: false,
             pendingRequests: 0
         };
     },
@@ -75,8 +78,16 @@ export default {
             this.postsLoading = true;
             this.postsError = '';
             try {
-                const response = await PublicContentService.getBootstrap(6);
-                this.posts = response.data.latest_publications || [];
+                const settings = await loadSiteSettings();
+                applyHomeSeo(settings);
+                const response = await PublicContentService.getBootstrap(
+                    settings.home_latest_limit || 6
+                );
+                const featured = settings.featured_materials || [];
+                this.recommended = featured.length > 0;
+                this.posts = this.recommended
+                    ? featured.map(row => ({ ...row, category: { slug: row.category_slug } }))
+                    : response.data.latest_publications || [];
             } catch (error) {
                 console.error(error);
                 this.postsError = 'Не удалось загрузить публикации. Попробуйте обновить страницу.';

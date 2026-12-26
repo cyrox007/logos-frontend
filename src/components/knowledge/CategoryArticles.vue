@@ -22,6 +22,13 @@
                     <span class="category-card__symbol" aria-hidden="true">✦</span>
                 </div>
                 <div class="category-card__content">
+                    <img
+                        v-if="publicCover(category)"
+                        class="category-card__cover"
+                        :src="publicCover(category).url"
+                        :alt="publicCover(category).alt"
+                        loading="lazy"
+                    />
                     <h3>{{ category.title }}</h3>
                     <p>
                         {{
@@ -39,8 +46,10 @@
 </template>
 
 <script>
+import { publicCover } from '@/domain/public-media.mjs';
 export default {
     name: 'CategoryArticles',
+    methods: { publicCover },
     props: {
         categories: { type: Array, default: () => [] },
         layout: { type: String, default: 'catalog' }
@@ -86,6 +95,14 @@ export default {
 }
 .category-card__content {
     flex: 1;
+}
+.category-card__cover {
+    display: block;
+    width: 100%;
+    height: 9rem;
+    object-fit: cover;
+    border-radius: 8px;
+    margin-bottom: 0.75rem;
 }
 .category-card h3 {
     margin-bottom: 10px;
