@@ -650,7 +650,9 @@
                 <template v-if="conflict !== null">
                     <p role="alert">
                         На сервере версия {{ conflict }}.
-                        <span v-if="dirty">Ваши правки остались в форме.</span>
+                        <span v-if="dirty || conflictHasLocalChanges"
+                            >Ваши правки остались в форме.</span
+                        >
                     </p>
                     <button
                         class="button button--outline"
@@ -670,7 +672,11 @@
                             :disabled="busy"
                             @click="useServer"
                         >
-                            {{ dirty ? 'Отбросить мои правки' : 'Принять версию сервера' }}
+                            {{
+                                dirty || conflictHasLocalChanges
+                                    ? 'Отбросить мои правки'
+                                    : 'Принять версию сервера'
+                            }}
                         </button>
                     </details>
                 </template>
@@ -853,6 +859,11 @@ import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import PublicContentService from '@/API/PublicContentService';
 import {
+    draftNeedsExitWarning,
+    draftDiffersFromServer,
+    draftWriteMatches
+} from '@/domain/draft-save-state.mjs';
+import {
     changeDraftFootnote,
     draftFootnotes,
     draftImageBlock,
@@ -996,6 +1007,7 @@ const saving = ref(false);
 const restoring = ref(false);
 const restoreUnknown = ref(false);
 const autosavePaused = ref(false);
+const uncertainSave = ref(null);
 const publishing = ref(false);
 const publishedVersion = ref(null);
 const publicationUnknown = ref(false);
@@ -1011,16 +1023,27 @@ const dirty = computed(
         draft.value !== null &&
         (title.value !== draft.value.title || content.value !== draft.value.content)
 );
-const mayLoseDraft = computed(
-    () => dirty.value || saving.value || flowEditing.value || articleBlockEditing.value
+const conflictHasLocalChanges = computed(
+    () =>
+        conflict.value !== null &&
+        draftDiffersFromServer(title.value, content.value, serverDraft.value)
+);
+const mayLoseDraft = computed(() =>
+    draftNeedsExitWarning({
+        dirty: dirty.value,
+        saving: saving.value,
+        uncertainSave: uncertainSave.value,
+        conflict: conflict.value,
+        flowEditing: flowEditing.value,
+        articleBlockEditing: articleBlockEditing.value
+    })
 );
 const canSave = computed(
     () =>
         authorized.value &&
         !flowEditing.value &&
         !articleBlockEditing.value &&
-        dirty.value &&
-        !!title.value.trim() &&
+        (uncertainSave.value !== null || (dirty.value && !!title.value.trim())) &&
         conflict.value === null &&
         publishedVersion.value === null &&
         !publicationUnknown.value &&
@@ -1034,6 +1057,7 @@ const canUseSavedVersion = computed(
         !articleBlockEditing.value &&
         !busy.value &&
         draft.value !== null &&
+        uncertainSave.value === null &&
         !dirty.value &&
         conflict.value === null &&
         publishedVersion.value === null &&
@@ -1203,6 +1227,8 @@ const status = computed(() => {
     if (restoring.value) return 'Восстанавливаем версию…';
     if (restoreUnknown.value) return 'Результат восстановления пока не подтверждён';
     if (saving.value) return 'Сохраняем черновик…';
+    if (uncertainSave.value) return 'Сохранение не подтверждено';
+    if (conflict.value !== null) return 'Сохранение не согласовано с сервером';
     if (dirty.value && autosavePaused.value) return 'Автосохранение приостановлено';
     return dirty.value
         ? 'Есть несохранённые изменения'
@@ -1227,12 +1253,19 @@ async function request(
         body: rawHeaders ? payload : payload ? JSON.stringify(payload) : undefined
     });
     let body;
-    if (read && response.status === 200) body = await read(response);
-    else if (!read && [200, 201, 409].includes(response.status)) body = await response.json();
+    try {
+        if (read && response.status === 200) body = await read(response);
+        else if (!read && [200, 201, 409].includes(response.status)) body = await response.json();
+    } catch (failure) {
+        // A draft write may have committed even if its response body is unreadable.
+        // Preserve the known HTTP status; don't reclassify a known rejection as success.
+        if (method !== 'PUT' || path !== draftPath) throw failure;
+    }
     return { status: response.status, body };
 }
 
 function accept(result) {
+    uncertainSave.value = null;
     draft.value = result;
     publicationNotice.value = '';
     title.value = result.title;
@@ -1279,6 +1312,21 @@ async function execute(action) {
     }
 }
 
+function reconcileSave(current) {
+    const submitted = uncertainSave.value;
+    uncertainSave.value = null;
+    if (draftWriteMatches(current, submitted, draft.value)) {
+        // The server received our save. Keep edits made while it was in flight.
+        if (title.value === submitted.title) title.value = current.title;
+        draft.value = current;
+        autosavePaused.value = false;
+        return;
+    }
+    if (current.version === submitted.expected_version) return;
+    conflict.value = current.version;
+    serverDraft.value = current;
+}
+
 async function openDraft() {
     const result = await request(draftPath);
     if (result.status === 401) return askForKey();
@@ -1292,7 +1340,12 @@ async function openDraft() {
     restoreUnknown.value = false;
     needsLogin.value = false;
     authorized.value = true;
-    if (!dirty.value) accept(current);
+    if (uncertainSave.value) reconcileSave(current);
+    else if (conflict.value !== null) {
+        // A renewed session must not silently replace an unresolved local draft.
+        conflict.value = current.version;
+        serverDraft.value = current;
+    } else if (!dirty.value) accept(current);
     else if (current.version !== draft.value.version) {
         conflict.value = current.version;
         serverDraft.value = current;
@@ -1794,12 +1847,25 @@ const login = () =>
 const save = () =>
     execute(async () => {
         if (!canSave.value) return;
+        if (uncertainSave.value) {
+            const result = await request(draftPath).catch(() => {
+                throw new Error('Не удалось проверить сохранение. Правки остались в форме.');
+            });
+            if (result.status === 401) return askForKey();
+            if (result.status !== 200) {
+                throw new Error('Не удалось проверить сохранение. Правки остались в форме.');
+            }
+            reconcileSave(readResult(result));
+            if (!canSave.value) return;
+        }
         return writeDraft({
             expected_version: draft.value.version,
             title: title.value,
             content: content.value
         });
     });
+
+class UnconfirmedDraftWrite extends Error {}
 
 async function writeDraft(submitted, restore = false) {
     saving.value = true;
@@ -1842,12 +1908,19 @@ async function writeDraft(submitted, restore = false) {
                 'Черновики временно недоступны. Правки остались в форме. Повторите сохранение позже.'
             );
         }
-        if (result.status !== 200) {
+        if (result.status < 200 || result.status >= 300) {
             throw new Error(
                 'Черновик не сохранён. Проверьте заголовок и объём текста, затем повторите.'
             );
         }
-        const current = readResult(result);
+        let current;
+        try {
+            current = readResult(result);
+        } catch {
+            throw new UnconfirmedDraftWrite();
+        }
+        if (result.status !== 200 || !draftWriteMatches(current, submitted, draft.value))
+            throw new UnconfirmedDraftWrite();
         // Не теряем текст, введённый в процессе сохранения.
         const titleUnchanged = title.value === submitted.title;
         const textUnchanged = content.value === submitted.content;
@@ -1862,8 +1935,10 @@ async function writeDraft(submitted, restore = false) {
             );
         if (!restore) {
             autosavePaused.value = true;
-            if (failure instanceof TypeError)
+            if (failure instanceof TypeError || failure instanceof UnconfirmedDraftWrite) {
+                uncertainSave.value = submitted;
                 throw new Error('Нет подтверждения сохранения. Правки остались в форме.');
+            }
         }
         throw failure;
     } finally {
@@ -1936,15 +2011,19 @@ const compare = () =>
     });
 
 function useServer() {
-    if (serverDraft.value && (!dirty.value || window.confirm('Отбросить несохранённые изменения?')))
+    if (
+        serverDraft.value &&
+        (!mayLoseDraft.value || window.confirm('Отбросить несохранённые изменения?'))
+    )
         accept(serverDraft.value);
 }
 
 const logout = () =>
     execute(async () => {
-        if (dirty.value) return;
+        if (mayLoseDraft.value) return;
         const result = await request(sessionPath, 'DELETE');
         if (result.status !== 204) throw new Error('Не удалось завершить сеанс.');
+        uncertainSave.value = null;
         draft.value = null;
         publishedVersion.value = null;
         publicationUnknown.value = false;
