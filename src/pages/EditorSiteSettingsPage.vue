@@ -180,29 +180,45 @@
                     </option>
                 </select></label
             >
-            <label
-                >Адрес<input
-                    v-model="page.slug"
-                    :readonly="!!selected"
-                    required
-                    maxlength="120"
-                    pattern="[a-z0-9]+(-[a-z0-9]+)*"
-            /></label>
-            <label>Название<input v-model="page.title" required maxlength="200" /></label>
-            <label>SEO-заголовок<input v-model="page.seo_title" maxlength="255" /></label>
-            <label>SEO-описание<textarea v-model="page.seo_description" maxlength="500" /></label>
-            <label>Текст<textarea v-model="page.text" maxlength="20000" rows="8" /></label>
-            <label
-                ><input v-model="page.is_published" type="checkbox" /> Опубликовать на сайте</label
-            >
-            <button type="submit" class="button button--primary" :disabled="busy">
+            <p v-if="pageLoading" role="status">Загружаем выбранную страницу…</p>
+            <AsyncState
+                v-if="pageError"
+                type="error"
+                title="Страница не загружена"
+                :message="pageError"
+                action-label="Повторить загрузку"
+                @action="selectPage"
+            />
+            <p v-if="pageSaveNotice" role="status">{{ pageSaveNotice }}</p>
+            <p v-if="pageSaveError" role="alert">{{ pageSaveError }}</p>
+            <fieldset :disabled="!pageReady" class="page-fields">
+                <label
+                    >Адрес<input
+                        v-model="page.slug"
+                        :readonly="!!selected || pageSavingHere"
+                        required
+                        maxlength="120"
+                        pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                /></label>
+                <label>Название<input v-model="page.title" required maxlength="200" /></label>
+                <label>SEO-заголовок<input v-model="page.seo_title" maxlength="255" /></label>
+                <label
+                    >SEO-описание<textarea v-model="page.seo_description" maxlength="500" />
+                </label>
+                <label>Текст<textarea v-model="page.text" maxlength="20000" rows="8" /></label>
+                <label
+                    ><input v-model="page.is_published" type="checkbox" /> Опубликовать на
+                    сайте</label
+                >
+            </fieldset>
+            <button type="submit" class="button button--primary" :disabled="busy || !pageReady">
                 Сохранить страницу
             </button>
         </form>
     </main>
 </template>
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import { defaultMenu, loadSiteSettings } from '@/domain/site-settings';
@@ -236,6 +252,49 @@ const blank = () => ({
     expected_version: 0
 });
 const page = ref(blank());
+const loadedSelection = ref('');
+const pageLoading = ref(false);
+const pageError = ref('');
+const pageSaveNotice = ref('');
+const pageSaveError = ref('');
+const pageSavingGeneration = ref(null);
+const pageGeneration = ref(0);
+let disposed = false;
+const pageReady = computed(
+    () =>
+        !pageLoading.value &&
+        loadedSelection.value === selected.value &&
+        (!selected.value || page.value.slug === selected.value)
+);
+const pageSavingHere = computed(
+    () => pageSavingGeneration.value !== null && pageSavingGeneration.value === pageGeneration.value
+);
+function isCurrentPage(generation, slug) {
+    return !disposed && generation === pageGeneration.value && slug === selected.value;
+}
+function pageForm(item) {
+    if (
+        !item ||
+        typeof item.slug !== 'string' ||
+        typeof item.title !== 'string' ||
+        !Array.isArray(item.paragraphs) ||
+        !item.paragraphs.every(part => typeof part === 'string') ||
+        !Number.isSafeInteger(item.version) ||
+        item.version < 0 ||
+        typeof item.is_published !== 'boolean'
+    ) {
+        throw new Error('Сервер не подтвердил данные страницы.');
+    }
+    return {
+        slug: item.slug,
+        title: item.title,
+        seo_title: item.seo_title || '',
+        seo_description: item.seo_description || '',
+        text: item.paragraphs.join('\n\n'),
+        is_published: item.is_published,
+        expected_version: item.version
+    };
+}
 const logoAsset = ref(null),
     logoAlt = ref(''),
     logoConfirmed = ref(false),
@@ -351,33 +410,97 @@ function saveSettings() {
     });
 }
 async function selectPage() {
+    const generation = ++pageGeneration.value;
+    const slug = selected.value;
+    loadedSelection.value = null;
+    pageLoading.value = !!slug;
+    pageError.value = '';
     page.value = blank();
-    if (!selected.value) return;
+    if (!slug) {
+        loadedSelection.value = '';
+        return;
+    }
     try {
-        const { item } = await request('pages/' + encodeURIComponent(selected.value));
-        if (item)
-            page.value = {
-                slug: item.slug,
-                title: item.title,
-                seo_title: item.seo_title || '',
-                seo_description: item.seo_description || '',
-                text: item.paragraphs.join('\n\n'),
-                is_published: item.is_published,
-                expected_version: item.version
-            };
+        const { item } = await request('pages/' + encodeURIComponent(slug));
+        if (!isCurrentPage(generation, slug)) return;
+        const loaded = pageForm(item);
+        if (loaded.slug !== slug) throw new Error('Сервер вернул другую страницу.');
+        page.value = loaded;
+        loadedSelection.value = slug;
     } catch (e) {
-        error.value = e.message;
+        if (isCurrentPage(generation, slug)) pageError.value = e.message;
+    } finally {
+        if (isCurrentPage(generation, slug)) pageLoading.value = false;
     }
 }
-function savePage() {
-    return perform(async () => {
-        const { item } = await request('pages', 'PUT', page.value);
-        selected.value = item.slug;
-        pages.value = (await request('pages')).items;
-        await selectPage();
-        await loadSiteSettings(true);
-    });
+async function savePage() {
+    if (busy.value || !pageReady.value) return;
+    const generation = pageGeneration.value;
+    const selection = selected.value;
+    // Capture one identity and content/version for the write. A subsequent
+    // selection or typing must never mutate the submitted payload or be
+    // overwritten by the response for that payload.
+    const submitted = { ...page.value };
+    if (selection && submitted.slug !== selection) return;
+    busy.value = true;
+    pageSavingGeneration.value = generation;
+    pageSaveNotice.value = '';
+    pageSaveError.value = '';
+    try {
+        const { item } = await request('pages', 'PUT', submitted);
+        if (disposed) return;
+        const saved = pageForm(item);
+        if (
+            saved.slug !== submitted.slug ||
+            saved.expected_version !== submitted.expected_version + 1
+        ) {
+            throw new Error('Сервер не подтвердил сохранение указанной страницы.');
+        }
+        let hasNewEdits = false;
+        if (isCurrentPage(generation, selection) && page.value.slug === submitted.slug) {
+            // Fields unchanged since submission may take the canonical response;
+            // subsequent local edits survive, now against the confirmed version.
+            const current = page.value;
+            const next = { ...saved };
+            for (const key of ['title', 'seo_title', 'seo_description', 'text', 'is_published']) {
+                if (current[key] !== submitted[key]) {
+                    next[key] = current[key];
+                    hasNewEdits = true;
+                }
+            }
+            page.value = next;
+            selected.value = saved.slug;
+            loadedSelection.value = saved.slug;
+        }
+        pageSaveNotice.value =
+            'Страница «' +
+            saved.slug +
+            '» сохранена.' +
+            (hasNewEdits ? ' Есть более новые правки: сохраните их отдельно.' : '');
+        // Refresh navigation/list independently; do not reload the selected
+        // form. In particular A's PUT must not reopen A when B is selected.
+        try {
+            const result = await request('pages');
+            if (!disposed) pages.value = result.items;
+            await loadSiteSettings(true);
+        } catch {
+            if (!disposed)
+                pageSaveError.value =
+                    'Страница сохранена, но список не обновился. Обновите список.';
+        }
+    } catch (e) {
+        if (!disposed) pageSaveError.value = 'Страница «' + submitted.slug + '»: ' + e.message;
+    } finally {
+        if (!disposed) {
+            pageSavingGeneration.value = null;
+            busy.value = false;
+        }
+    }
 }
+onBeforeUnmount(() => {
+    disposed = true;
+    pageGeneration.value++;
+});
 onMounted(load);
 </script>
 <style scoped>
@@ -402,6 +525,14 @@ onMounted(load);
     border-radius: 0.35rem;
     background: transparent;
     color: inherit;
+}
+.page-fields {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    margin: 0;
 }
 .settings-row {
     display: grid;

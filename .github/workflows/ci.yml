@@ -58,3 +58,11 @@ jobs:
 
       - name: Проверить реальные маршруты сборки на локальном HTTPS
         run: python scripts/smoke-build.py --dist dist --editor ${{ matrix.editor }} --port 19473
+
+      - name: Проверить конкурентное редактирование информационных страниц (R01)
+        if: matrix.editor == '1'
+        run: python scripts/smoke-settings-race.py --dist dist --port 19473
+
+      - name: Проверить восстановление сохранения обложки и лимит метаданных
+        if: matrix.editor == '1'
+        run: python scripts/smoke-draft-save-race.py --dist dist --port 19473

@@ -199,17 +199,17 @@
         </div>
         <p v-if="error" role="alert">{{ error }}</p>
         <p v-if="notice" role="status">{{ notice }}</p>
+        <p class="muted" role="status">
+            Объём JSON в UTF-8: {{ Math.ceil(requestBytes / 1024) }} из 256 КиБ.
+        </p>
+        <p v-if="requestTooLarge" role="alert">
+            Метаданные превышают 256 КиБ. Сократите объём; введённые данные останутся в форме.
+        </p>
         <button
             class="button button--primary"
             type="button"
-            :disabled="!canSave || writing || !!editor"
-            @click="
-                emit('save', {
-                    ...metadataPayload(),
-                    author_refresh: refresh.authors,
-                    source_refresh: refresh.sources
-                })
-            "
+            :disabled="!canSave || writing || !!editor || requestTooLarge"
+            @click="emit('save', submittedMetadata)"
         >
             Сохранить метаданные рабочей версии
         </button>
@@ -229,6 +229,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
 import EditorRelationships from './EditorRelationships.vue';
+import { MAX_METADATA_BYTES, metadataRequestBytes } from '@/domain/editor-metadata-budget.mjs';
 const props = defineProps({
     metadata: Object,
     publicationId: String,
@@ -236,6 +237,8 @@ const props = defineProps({
     resetToken: Number,
     disabled: Boolean,
     canSave: Boolean,
+    draftVersion: Number,
+    stateVersion: Number,
     request: { type: Function, required: true }
 });
 const emit = defineEmits(['save', 'dirty', 'session-expired']);
@@ -286,6 +289,15 @@ function metadataPayload() {
         ? { ...rest, relationships: relationFields }
         : rest;
 }
+const submittedMetadata = computed(() => ({
+    ...metadataPayload(),
+    author_refresh: refresh.authors,
+    source_refresh: refresh.sources
+}));
+const requestBytes = computed(() =>
+    metadataRequestBytes(props.draftVersion, props.stateVersion, submittedMetadata.value)
+);
+const requestTooLarge = computed(() => requestBytes.value > MAX_METADATA_BYTES);
 const changed = computed(
     () =>
         JSON.stringify(payload.value) !== JSON.stringify(original.value) ||

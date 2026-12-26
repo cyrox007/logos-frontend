@@ -17,8 +17,31 @@ export function draftNeedsExitWarning({
     );
 }
 
-export function draftDiffersFromServer(title, content, serverDraft) {
-    return serverDraft === null || title !== serverDraft.title || content !== serverDraft.content;
+export function draftDiffersFromServer(title, content, serverDraft, coverIntent = null) {
+    return (
+        serverDraft === null ||
+        title !== serverDraft.title ||
+        content !== serverDraft.content ||
+        (coverIntent !== null && (serverDraft.cover_asset_id || null) !== coverIntent.id)
+    );
+}
+
+// A null cover ID means removal; null intent means leave the existing cover untouched.
+export function draftSavePayload(draft, title, content, coverIntent = null) {
+    return {
+        expected_version: draft.version,
+        title,
+        content,
+        ...(coverIntent !== null ? { cover_asset_id: coverIntent.id } : {})
+    };
+}
+export function remainingCoverIntent(intent, submitted, current) {
+    return intent !== null &&
+        Object.hasOwn(submitted, 'cover_asset_id') &&
+        submitted.cover_asset_id === intent.id &&
+        (current.cover_asset_id || null) === intent.id
+        ? null
+        : intent;
 }
 
 // Match Python str.strip() on the server, including its non-JS whitespace.
@@ -56,6 +79,7 @@ export function draftWriteMatches(current, submitted, previous) {
         (current.version === submitted.expected_version &&
             previous?.version === submitted.expected_version &&
             previous.title === current.title &&
-            previous.content === current.content)
+            previous.content === current.content &&
+            (previous.cover_asset_id || null) === (current.cover_asset_id || null))
     );
 }

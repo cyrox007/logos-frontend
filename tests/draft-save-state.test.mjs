@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
     draftNeedsExitWarning,
     draftDiffersFromServer,
-    draftWriteMatches
+    draftWriteMatches,
+    draftSavePayload,
+    remainingCoverIntent
 } from '../src/domain/draft-save-state.mjs';
 
 const clean = {
@@ -46,4 +48,38 @@ test('Подтверждение записи требует точной вер
     assert.equal(draftWriteMatches({ ...committed, title: 'Другое' }, submitted, previous), false);
     assert.equal(draftWriteMatches({ ...committed, content: 'C' }, submitted, previous), false);
     assert.equal(draftWriteMatches(previous, { ...submitted, content: 'A' }, previous), true);
+});
+
+test('Неподтверждённая замена и удаление обложки остаются в повторной записи с новым текстом', () => {
+    const old = { version: 4, title: 'Заголовок', content: 'A', cover_asset_id: 'old' };
+    for (const id of ['new', null]) {
+        const intent = { id };
+        const submitted = draftSavePayload(old, old.title, old.content, intent);
+        assert.equal(submitted.cover_asset_id, id);
+        assert.equal(draftWriteMatches(old, submitted, old), false);
+        assert.equal(remainingCoverIntent(intent, submitted, old), intent);
+        assert.deepEqual(draftSavePayload(old, 'Новый заголовок', 'B', intent), {
+            expected_version: 4,
+            title: 'Новый заголовок',
+            content: 'B',
+            cover_asset_id: id
+        });
+        const committed = { ...old, version: 5, cover_asset_id: id };
+        assert.equal(draftWriteMatches(committed, submitted, old), true);
+        assert.equal(remainingCoverIntent(intent, submitted, committed), null);
+        assert.equal(
+            draftDiffersFromServer(
+                old.title,
+                old.content,
+                { ...old, version: 5, cover_asset_id: 'other' },
+                intent
+            ),
+            true
+        );
+        assert.equal(draftWriteMatches({ ...committed, version: 4 }, submitted, old), false);
+    }
+    assert.equal(
+        Object.hasOwn(draftSavePayload(old, old.title, old.content), 'cover_asset_id'),
+        false
+    );
 });

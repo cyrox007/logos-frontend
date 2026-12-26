@@ -545,7 +545,7 @@
             :edit-disabled="!canEditImage"
             :has-paragraph-position="imageParagraphEnd !== null"
             :cover-enabled="hasPermission('publish')"
-            :cover-id="draft.cover_asset_id || null"
+            :cover-id="pendingCover !== null ? pendingCover.id : draft.cover_asset_id || null"
             :can-change-cover="canUseSavedVersion"
             @select-cover="changeCover"
             @insert-image="insertImage"
@@ -557,6 +557,11 @@
             @session-expired="askForKey"
         />
 
+        <p v-if="pendingCover !== null" class="muted" role="status">
+            {{ pendingCover.id === null ? 'Обложка будет удалена' : 'Выбрана новая обложка' }}.
+            Изменение ещё не сохранено. Повторите сохранение черновика.
+        </p>
+
         <EditorMetadataPanel
             v-if="draft && draft.metadata !== undefined"
             v-show="authorized"
@@ -567,6 +572,8 @@
             :request="request"
             :disabled="!authorized || busy || editorLocked || publicationUnknown || restoreUnknown"
             :can-save="metadataCanSave"
+            :draft-version="draft.version"
+            :state-version="stateVersion"
             @dirty="metadataDirty = $event"
             @save="saveMetadata"
             @session-expired="askForKey"
@@ -1100,6 +1107,11 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 import AsyncState from '@/components/ui/AsyncState.vue';
 import ArticleContent from '@/components/article/ArticleContent.vue';
 import EditorMetadataPanel from '@/components/article/EditorMetadataPanel.vue';
+import {
+    MAX_METADATA_BYTES,
+    metadataRequestBytes,
+    metadataLifecyclePayload
+} from '@/domain/editor-metadata-budget.mjs';
 import ArticleSources from '@/components/article/ArticleSources.vue';
 import ArticleBlockEditor from '@/components/article/ArticleBlockEditor.vue';
 import EditorMediaPanel from '@/components/article/EditorMediaPanel.vue';
@@ -1109,7 +1121,9 @@ import PublicContentService from '@/API/PublicContentService';
 import {
     draftNeedsExitWarning,
     draftDiffersFromServer,
-    draftWriteMatches
+    draftWriteMatches,
+    draftSavePayload,
+    remainingCoverIntent
 } from '@/domain/draft-save-state.mjs';
 import {
     changeDraftFootnote,
@@ -1270,6 +1284,7 @@ const restoring = ref(false);
 const restoreUnknown = ref(false);
 const autosavePaused = ref(false);
 const uncertainSave = ref(null);
+const pendingCover = ref(null);
 const publishing = ref(false);
 const publishedVersion = ref(null);
 const publicationState = ref('draft');
@@ -1320,12 +1335,14 @@ const requests = new AbortController();
 const dirty = computed(
     () =>
         draft.value !== null &&
-        (title.value !== draft.value.title || content.value !== draft.value.content)
+        (title.value !== draft.value.title ||
+            content.value !== draft.value.content ||
+            pendingCover.value !== null)
 );
 const conflictHasLocalChanges = computed(
     () =>
         conflict.value !== null &&
-        draftDiffersFromServer(title.value, content.value, serverDraft.value)
+        draftDiffersFromServer(title.value, content.value, serverDraft.value, pendingCover.value)
 );
 const mayLoseDraft = computed(() =>
     draftNeedsExitWarning({
@@ -1606,6 +1623,7 @@ function updatePublicationState(result) {
 function accept(result) {
     updatePublicationState(result);
     uncertainSave.value = null;
+    pendingCover.value = null;
     draft.value = result;
     metadataReset.value++;
     metadataDirty.value = false;
@@ -1660,12 +1678,25 @@ function reconcileSave(current) {
     if (draftWriteMatches(current, submitted, draft.value)) {
         // The server received our save. Keep edits made while it was in flight.
         if (title.value === submitted.title) title.value = current.title;
+        if (content.value === submitted.content) content.value = current.content;
+        pendingCover.value = remainingCoverIntent(pendingCover.value, submitted, current);
         draft.value = current;
         updatePublicationState(current);
         autosavePaused.value = false;
         return;
     }
-    if (current.version === submitted.expected_version) return;
+    if (
+        current.version === submitted.expected_version &&
+        !draftDiffersFromServer(draft.value.title, draft.value.content, current, {
+            id: draft.value.cover_asset_id || null
+        })
+    ) {
+        // The write was not delivered. The pending cover (including removal) is
+        // still dirty, so the next save resubmits it with any newer local text.
+        draft.value = current;
+        updatePublicationState(current);
+        return;
+    }
     conflict.value = current.version;
     serverDraft.value = current;
 }
@@ -2199,13 +2230,9 @@ function changeCover(id) {
         (draft.value.cover_asset_id || null) === id
     )
         return;
+    pendingCover.value = { id };
     return execute(() =>
-        writeDraft({
-            expected_version: draft.value.version,
-            title: draft.value.title,
-            content: draft.value.content,
-            cover_asset_id: id
-        })
+        writeDraft(draftSavePayload(draft.value, title.value, content.value, pendingCover.value))
     );
 }
 const save = () =>
@@ -2222,11 +2249,9 @@ const save = () =>
             reconcileSave(readResult(result));
             if (!canSave.value) return;
         }
-        return writeDraft({
-            expected_version: draft.value.version,
-            title: title.value,
-            content: content.value
-        });
+        return writeDraft(
+            draftSavePayload(draft.value, title.value, content.value, pendingCover.value)
+        );
     });
 
 class UnconfirmedDraftWrite extends Error {}
@@ -2290,6 +2315,7 @@ async function writeDraft(submitted, restore = false) {
         // Не теряем текст, введённый в процессе сохранения.
         const titleUnchanged = title.value === submitted.title;
         const textUnchanged = content.value === submitted.content;
+        pendingCover.value = remainingCoverIntent(pendingCover.value, submitted, current);
         draft.value = current;
         updatePublicationState(current);
         if (titleUnchanged) title.value = current.title;
@@ -2414,6 +2440,13 @@ const metadataCanSave = computed(
         !articleBlockEditing.value
 );
 function saveMetadata(metadata) {
+    if (
+        metadataRequestBytes(draft.value.version, stateVersion.value, metadata) > MAX_METADATA_BYTES
+    ) {
+        error.value =
+            'Метаданные превышают лимит 256 КиБ в UTF-8. Введённые данные остались в форме.';
+        return;
+    }
     return changeLifecycle('metadata', null, null, null, metadata);
 }
 
@@ -2445,14 +2478,19 @@ function changeLifecycle(
     return execute(async () => {
         publicationUnknown.value = true;
         try {
-            const result = await request(draftPath + '/lifecycle', 'POST', {
-                operation,
-                expected_version: draft.value.version,
-                expected_state_version: stateVersion.value,
-                ...(version !== null ? { version } : {}),
-                ...(operation === 'category' ? { category_id: categoryId } : {}),
-                ...(operation === 'metadata' ? { metadata } : {})
-            });
+            const result = await request(
+                draftPath + '/lifecycle',
+                'POST',
+                operation === 'metadata'
+                    ? metadataLifecyclePayload(draft.value.version, stateVersion.value, metadata)
+                    : {
+                          operation,
+                          expected_version: draft.value.version,
+                          expected_state_version: stateVersion.value,
+                          ...(version !== null ? { version } : {}),
+                          ...(operation === 'category' ? { category_id: categoryId } : {})
+                      }
+            );
             if (result.status === 401) {
                 publicationUnknown.value = false;
                 return askForKey();
@@ -2462,9 +2500,12 @@ function changeLifecycle(
                 conflict.value = result.body?.current_version ?? draft.value.version;
                 return;
             }
-            if (operation === 'metadata' && result.status === 422) {
+            if (operation === 'metadata' && [413, 422].includes(result.status)) {
                 publicationUnknown.value = false;
-                error.value = 'Метаданные не сохранены. Проверьте поля и порядок записей.';
+                error.value =
+                    result.status === 413
+                        ? 'Метаданные не сохранены: превышен лимит 256 КиБ в UTF-8. Сократите объём. Введённые данные остались в форме.'
+                        : 'Метаданные не сохранены. Проверьте поля и порядок записей.';
                 return;
             }
             if (result.status !== 200)
@@ -2535,6 +2576,7 @@ const logout = () =>
         const result = await request(sessionPath, 'DELETE');
         if (result.status !== 204) throw new Error('Не удалось завершить сеанс.');
         uncertainSave.value = null;
+        pendingCover.value = null;
         draft.value = null;
         publishedVersion.value = null;
         publicationState.value = 'draft';
