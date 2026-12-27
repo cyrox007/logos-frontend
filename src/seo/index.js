@@ -111,7 +111,7 @@ export function applyCatalogSeo() {
 
 export function applyCategorySeo(category) {
     const params = new URLSearchParams(window.location.search);
-    const filtered = ['q', 'from', 'to'].some(key => !!params.get(key));
+    const filtered = ['q', 'from', 'to', 'origin'].some(key => !!params.get(key));
     const page = Number(params.get('page') || 1);
     const path =
         window.location.pathname +
@@ -127,4 +127,36 @@ export function applyArticleSeo(article) {
 export function applyAuthorSeo(author) {
     if (!author) return applyErrorSeo('Автор не найден');
     applySeo(authorSeo(author, canonicalUrl('/authors/' + encodeURIComponent(author.id))));
+}
+
+export function applyProjectSeo(project) {
+    const url = canonicalUrl('/projects/' + encodeURIComponent(project.slug));
+    applySeo({
+        title: project.title + ' | Logos',
+        description: project.description || project.title,
+        url,
+        ogType: 'website',
+        structuredData: {
+            '@context': 'https://schema.org',
+            '@type': 'CollectionPage',
+            name: project.title,
+            url
+        }
+    });
+}
+
+export function applyReferenceSeo(title, path, page = 1) {
+    const url = canonicalUrl(path + (page > 1 ? '?page=' + page : ''));
+    applySeo({
+        title: title + ' | Logos',
+        description: title,
+        url,
+        ogType: 'website',
+        structuredData: {
+            '@context': 'https://schema.org',
+            '@type': 'CollectionPage',
+            name: title,
+            url
+        }
+    });
 }

@@ -187,6 +187,55 @@ def check(origin, browser, width):
         context.close()
 
 
+def check_archive_editor(origin,browser,width):
+    """Actual editor controls against deterministic contract-shaped synthetic responses."""
+    typ={'id':'00000000-0000-4000-8000-000000000030','name':'Инструкция','review_date_applicable':True,'version':1}
+    work={**public_smoke.WORK,'version':1}
+    draft={'publication_id':UID,'version':1,'state_version':0,'published_version':None,'status':'draft','category_id':public_smoke.CATEGORY['id'],'title':'Учебная глава','content':'<p>Текст стенда</p>','cover_asset_id':None,'metadata':None}
+    writes=[];collections=[];errors=[];context=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
+    def handle(route):
+        req=route.request
+        if not req.url.startswith(origin+'/'):route.abort();return
+        path=urlsplit(req.url).path
+        if not path.startswith('/api/editor/'):
+            route.continue_();return
+        def reply(data,status=200):route.fulfill(status=status,json=data,headers={'Cache-Control':'no-store'})
+        if path==DRAFT and req.method=='GET':reply(draft)
+        elif path==DRAFT+'/workflow':reply({'publication_id':UID,'draft_version':draft['version'],'state_version':0,'workflow_version':0,'required':False,'status':'none','history':[]})
+        elif path=='/api/editor/me':reply({'uid':UID,'role':'admin','permissions':['read','write','publish','category','media_read','media_write']})
+        elif path=='/api/editor/registry/publication-types':reply({'items':[typ],'next_before':None})
+        elif path=='/api/editor/registry/works':reply({'items':[work],'next_before':None})
+        elif path=='/api/editor/media':reply({'items':[{'id':NEW,'name':'Учебная памятка.pdf','mime_type':'application/pdf','is_public':False,'size_bytes':1024}],'next_before':None})
+        elif path==DRAFT+'/lifecycle' and req.method=='POST':
+            data=req.post_data_json;writes.append(data);m=data['metadata'];c=m['classification'];r=m['reading_context']
+            draft.update(version=2,metadata={'authors':[],'bibliography':[],'abstract':m['abstract'],'keywords':[], 'additional_category_ids':m['additional_category_ids'], 'classification':{'publication_type':typ,'origin':c['origin'],'origin_source_id':None,'checked_on':c['checked_on']},'reading_context':{'works':[work],'spoiler_warning':r['spoiler_warning'],'scripture':[dict(r['scripture'][0],reference='Матфей 6:9–13')],'patristic':[],'attachments':[{'asset_id':NEW,'description':r['attachments'][0]['description'],'name':'Учебная памятка.pdf','mime_type':'application/pdf','size_bytes':1024,'sha256':'0'*64}]}});reply(draft)
+        elif path=='/api/editor/materials':reply({'items':[{'publication_id':UID,'title':'Учебная глава','status':'draft'}],'next_before':None})
+        elif path=='/api/editor/registry/collections' and req.method=='GET':reply({'items':collections,'next_before':None})
+        elif path=='/api/editor/registry/collections' and req.method=='POST':
+            row={'id':'00000000-0000-4000-8000-000000000031','version':1,**req.post_data_json};collections.append(row);reply(row,201)
+        else:reply({'detail':'Unexpected synthetic endpoint'},404)
+    context.route('**/*',handle);page=context.new_page();page.on('pageerror',lambda exc:errors.append(str(exc)));page.on('dialog',lambda dialog:dialog.accept())
+    try:
+        page.goto(origin+'/editor/drafts/'+UID);expect(page.locator('#editor-body')).to_have_value('<p>Текст стенда</p>')
+        page.get_by_text('Рубрики, тип и происхождение материала',exact=True).click()
+        page.locator('#secondary-categories').select_option([public_smoke.SECONDARY['id']]);page.locator('#publication-type').select_option(typ['id']);page.locator('#publication-origin').select_option('author');page.locator('#checked-on').fill('2026-12-20')
+        page.get_by_text('Произведения, цитирование и приложения',exact=True).click()
+        page.get_by_label('Добавить произведение',exact=True).select_option(work['id']);page.get_by_label('Предупредить о спойлерах перед текстом').check()
+        page.get_by_role('button',name='Добавить библейскую ссылку',exact=True).click();page.get_by_label('Книга',exact=True).select_option('Матфей');page.get_by_label('Глава',exact=True).fill('6');page.get_by_label('Стих с',exact=True).fill('9');page.get_by_label('по',exact=True).fill('13')
+        page.get_by_role('button',name='Найти файл',exact=True).click();page.get_by_label('Добавить приложение',exact=True).select_option(NEW);page.get_by_label('Описание',exact=True).last.fill('Учебная памятка')
+        save=page.get_by_role('button',name='Сохранить метаданные рабочей версии',exact=True);expect(save).to_be_enabled();save.click();expect(page.get_by_text('Черновик сохранён · версия 2',exact=True)).to_be_visible()
+        assert len(writes)==1;m=writes[0]['metadata'];assert m['additional_category_ids']==[public_smoke.SECONDARY['id']] and m['classification']['checked_on']=='2026-12-20' and m['reading_context']['work_ids']==[work['id']]
+        assert m['reading_context']['scripture'][0]['verse_start']==9 and m['reading_context']['scripture'][0]['verse_end']==13 and m['reading_context']['attachments'][0]['asset_id']==NEW
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+        page.goto(origin+'/editor/collections');page.get_by_role('button',name='Подготовить «Приход в информационном пространстве»',exact=True).click();expect(page.get_by_label('Название',exact=True)).to_have_value('Приход в информационном пространстве')
+        page.get_by_label('Добавить материал',exact=True).first.select_option(UID);page.get_by_role('button',name='Сохранить подборку',exact=True).click();expect(page.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
+        assert len(collections)==1 and not collections[0]['is_visible'] and collections[0]['kind']=='course' and collections[0]['sections'][0]['publication_ids']==[UID]
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+        assert not errors,errors
+        print(f'PASS L19-L28 editor width={width}: actual classification/reading context draft payload, hidden course composition')
+    finally:context.close()
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dist',type=Path,default=Path('dist'))
@@ -208,7 +257,9 @@ def main():
                 with sync_playwright() as pw:
                     browser=pw.chromium.launch()
                     try:
-                        for width in (390,1280):check(origin,browser,width)
+                        for width in (390,1280):
+                            check(origin,browser,width)
+                            check_archive_editor(origin,browser,width)
                     finally:browser.close()
             finally:
                 server.shutdown();thread.join()

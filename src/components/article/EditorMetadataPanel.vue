@@ -4,6 +4,32 @@
         <p class="muted">
             Правки относятся только к рабочей версии. Сайт изменится после явной публикации.
         </p>
+        <EditorClassificationFields
+            :category-ids="additionalCategoryIds"
+            :category-options="categoryOptions"
+            :primary-category="primaryCategory"
+            :classification="classification"
+            :current-type="metadata?.classification?.publication_type"
+            :sources="selected.sources"
+            :can-manage="canManageRegistry"
+            :request="request"
+            :disabled="disabled"
+            @categories="additionalCategoryIds = $event"
+            @change="classification = $event"
+            @session-expired="emit('session-expired')"
+        />
+        <EditorReadingContext
+            :model="readingContext"
+            :initial-works="metadata?.reading_context?.works"
+            :initial-attachments="metadata?.reading_context?.attachments"
+            :sources="selected.sources"
+            :can-manage="canManageRegistry"
+            :can-attach="canAttach"
+            :request="request"
+            :disabled="disabled"
+            @change="readingContext = $event"
+            @session-expired="emit('session-expired')"
+        />
         <EditorRelationships
             :model="relationships"
             :initial-labels="metadata?.relationships?.labels"
@@ -173,6 +199,48 @@
                             maxlength="1000"
                             :disabled="disabled"
                         />
+                        <label for="source-work-author">Автор труда (необязательно)</label
+                        ><select
+                            id="source-work-author"
+                            v-model="editor.author_id"
+                            :disabled="disabled"
+                        >
+                            <option :value="null">Не указан</option>
+                            <option
+                                v-if="
+                                    editor.author_id &&
+                                    !registry.authors.some(row => row.id === editor.author_id)
+                                "
+                                :value="editor.author_id"
+                            >
+                                Сохранённый автор
+                            </option>
+                            <option v-for="row in registry.authors" :key="row.id" :value="row.id">
+                                {{ row.name }}
+                            </option>
+                        </select>
+                        <button
+                            v-if="cursor.authors"
+                            type="button"
+                            class="button button--outline"
+                            @click="load('authors', true)"
+                        >
+                            Ещё авторы
+                        </button>
+                        <label for="source-work-title">Труд</label
+                        ><input
+                            id="source-work-title"
+                            v-model="editor.work_title"
+                            maxlength="500"
+                            :disabled="disabled"
+                        />
+                        <label for="source-edition">Издание</label
+                        ><input
+                            id="source-edition"
+                            v-model="editor.edition"
+                            maxlength="1000"
+                            :disabled="disabled"
+                        />
                     </template>
                     <button
                         class="button button--outline"
@@ -229,11 +297,16 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
 import EditorRelationships from './EditorRelationships.vue';
+import EditorClassificationFields from './EditorClassificationFields.vue';
+import EditorReadingContext from './EditorReadingContext.vue';
 import { MAX_METADATA_BYTES, metadataRequestBytes } from '@/domain/editor-metadata-budget.mjs';
 const props = defineProps({
     metadata: Object,
+    categoryOptions: Array,
+    primaryCategory: String,
     publicationId: String,
     canManageRegistry: Boolean,
+    canAttach: Boolean,
     resetToken: Number,
     disabled: Boolean,
     canSave: Boolean,
@@ -265,12 +338,47 @@ function relationPayload(value) {
     };
 }
 const relationships = ref(relationPayload(props.metadata?.relationships));
+function classificationPayload(value) {
+    return {
+        publication_type_id: value?.publication_type?.id || null,
+        origin: value?.origin || 'unspecified',
+        origin_source_id: value?.origin_source_id || null,
+        checked_on: value?.checked_on || null
+    };
+}
+const additionalCategoryIds = ref([]),
+    classification = ref(classificationPayload(props.metadata?.classification));
+function contextPayload(value) {
+    return {
+        work_ids: (value?.works || []).map(row => row.id),
+        spoiler_warning: value?.spoiler_warning || false,
+        scripture: (value?.scripture || []).map(row => ({
+            book: row.book,
+            chapter: row.chapter,
+            verse_start: row.verse_start,
+            verse_end: row.verse_end,
+            translation: row.translation,
+            source_id: row.source_id,
+            excerpt: row.excerpt,
+            verified: row.verified
+        })),
+        patristic: value?.patristic || [],
+        attachments: (value?.attachments || []).map(row => ({
+            asset_id: row.asset_id,
+            description: row.description
+        }))
+    };
+}
+const readingContext = ref(contextPayload(props.metadata?.reading_context));
 const original = computed(() => ({
     author_ids: (props.metadata?.authors || []).map(x => x.id),
     source_ids: (props.metadata?.bibliography || []).map(x => x.id),
     abstract: props.metadata?.abstract || '',
     keywords: props.metadata?.keywords || [],
-    relationships: relationPayload(props.metadata?.relationships)
+    relationships: relationPayload(props.metadata?.relationships),
+    additional_category_ids: props.metadata?.additional_category_ids || [],
+    classification: classificationPayload(props.metadata?.classification),
+    reading_context: contextPayload(props.metadata?.reading_context)
 }));
 const payload = computed(() => ({
     author_ids: selected.authors.map(x => x.id),
@@ -280,14 +388,41 @@ const payload = computed(() => ({
         .split('\n')
         .map(x => x.trim())
         .filter(Boolean),
-    relationships: relationships.value
+    relationships: relationships.value,
+    additional_category_ids: additionalCategoryIds.value,
+    classification: classification.value,
+    reading_context: readingContext.value
 }));
 function metadataPayload() {
-    const { relationships: relationFields, ...rest } = payload.value;
-    return props.metadata?.relationships ||
+    const {
+        relationships: relationFields,
+        additional_category_ids,
+        classification: classificationFields,
+        reading_context: contextFields,
+        ...rest
+    } = payload.value;
+    if (
+        props.metadata?.relationships ||
         JSON.stringify(relationFields) !== JSON.stringify(original.value.relationships)
-        ? { ...rest, relationships: relationFields }
-        : rest;
+    )
+        rest.relationships = relationFields;
+    if (
+        props.metadata?.additional_category_ids ||
+        JSON.stringify(additional_category_ids) !==
+            JSON.stringify(original.value.additional_category_ids)
+    )
+        rest.additional_category_ids = additional_category_ids;
+    if (
+        props.metadata?.classification ||
+        JSON.stringify(classificationFields) !== JSON.stringify(original.value.classification)
+    )
+        rest.classification = classificationFields;
+    if (
+        props.metadata?.reading_context ||
+        JSON.stringify(contextFields) !== JSON.stringify(original.value.reading_context)
+    )
+        rest.reading_context = contextFields;
+    return rest;
 }
 const submittedMetadata = computed(() => ({
     ...metadataPayload(),
@@ -307,6 +442,9 @@ const changed = computed(
 watch([changed, editor], () => emit('dirty', changed.value || !!editor.value));
 function reset() {
     relationships.value = relationPayload(props.metadata?.relationships);
+    additionalCategoryIds.value = [...original.value.additional_category_ids];
+    classification.value = { ...original.value.classification };
+    readingContext.value = contextPayload(props.metadata?.reading_context);
     abstract.value = original.value.abstract;
     keywords.value = original.value.keywords.join('\n');
     selected.authors = [...(props.metadata?.authors || [])];
@@ -331,6 +469,8 @@ function refreshSnapshot(kind, row) {
 function remove(kind, i) {
     const [row] = selected[kind].splice(i, 1);
     delete refresh[kind][row.id];
+    if (kind === 'sources' && classification.value.origin_source_id === row.id)
+        classification.value = { ...classification.value, origin_source_id: null };
 }
 function move(kind, i, direction) {
     const [row] = selected[kind].splice(i, 1);
@@ -379,8 +519,12 @@ function edit(kind, row = null) {
                   version: row?.version,
                   description: row?.description || '',
                   url: row?.url || '',
-                  archive_reference: row?.archive_reference || ''
+                  archive_reference: row?.archive_reference || '',
+                  author_id: row?.author_id || null,
+                  work_title: row?.work_title || '',
+                  edition: row?.edition || ''
               };
+    if (kind === 'sources' && !loaded.authors) load('authors');
 }
 async function saveRegistry() {
     if (!editor.value || writing.value) return;

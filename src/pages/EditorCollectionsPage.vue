@@ -1,0 +1,401 @@
+<template>
+    <main class="container publication-list">
+        <PageBreadcrumbs
+            :items="[
+                { label: 'Редакция', to: { name: 'editor-drafts' } },
+                { label: 'Спецпроекты и курсы' }
+            ]"
+        />
+        <header class="publication-list__header">
+            <h1>Спецпроекты и курсы</h1>
+            <p>
+                Подборки содержат ссылки на оригинальные материалы. Снятые с публикации главы
+                скрываются автоматически. Новая подборка по умолчанию скрыта.
+            </p>
+        </header>
+        <p v-if="error" role="alert">{{ error }}</p>
+        <p v-if="notice" role="status">{{ notice }}</p>
+        <button
+            class="button button--outline"
+            :disabled="busy || !secure"
+            @click="loadCollections()"
+        >
+            Обновить список
+        </button>
+        <label
+            >Подборка<select
+                :value="selected"
+                :disabled="busy"
+                @change="choose($event.target.value)"
+            >
+                <option value="">Новая подборка</option>
+                <option v-for="row in collections" :key="row.id" :value="row.id">
+                    {{ row.title }}
+                </option>
+            </select></label
+        >
+        <button
+            v-if="nextCollection"
+            type="button"
+            class="button button--outline"
+            :disabled="busy"
+            @click="loadCollections(true)"
+        >
+            Ещё подборки
+        </button>
+        <div v-if="loaded && !selected" class="collection-actions">
+            <button type="button" class="button button--outline" @click="prepare('culture')">
+                Подготовить «Богословие и современная культура»</button
+            ><button type="button" class="button button--outline" @click="prepare('parish')">
+                Подготовить «Приход в информационном пространстве»
+            </button>
+        </div>
+        <form v-if="loaded" class="collection-form" @submit.prevent="save">
+            <fieldset :disabled="busy" class="collection-form-fields">
+                <label>Название<input v-model="draft.title" required maxlength="200" /></label
+                ><label
+                    >Адрес<input
+                        v-model="draft.slug"
+                        required
+                        maxlength="100"
+                        pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                        :readonly="!!selected"
+                /></label>
+                <label
+                    >Описание<textarea v-model="draft.description" maxlength="4000" rows="4" />
+                </label>
+                <label
+                    >Тип<select v-model="draft.kind">
+                        <option value="project">Спецпроект</option>
+                        <option value="course">Курс / пособие</option>
+                    </select></label
+                >
+                <label
+                    >Порядок<input
+                        v-model.number="draft.sort_order"
+                        type="number"
+                        min="-10000"
+                        max="10000"
+                        required
+                /></label>
+                <label
+                    ><input v-model="draft.is_visible" type="checkbox" /> Публичная страница
+                    подборки</label
+                >
+                <section
+                    v-for="(section, index) in draft.sections"
+                    :key="index"
+                    class="collection-section"
+                >
+                    <label
+                        >Название раздела<input v-model="section.title" maxlength="200" required
+                    /></label>
+                    <div class="collection-actions">
+                        <button
+                            type="button"
+                            class="button button--outline"
+                            :disabled="!index"
+                            @click="move(draft.sections, index, -1)"
+                        >
+                            Выше</button
+                        ><button
+                            type="button"
+                            class="button button--outline"
+                            :disabled="index === draft.sections.length - 1"
+                            @click="move(draft.sections, index, 1)"
+                        >
+                            Ниже</button
+                        ><button
+                            type="button"
+                            class="button button--outline"
+                            @click="draft.sections.splice(index, 1)"
+                        >
+                            Убрать раздел
+                        </button>
+                    </div>
+                    <ol>
+                        <li v-for="(id, i) in section.publication_ids" :key="id">
+                            <span>{{ labels[id] || 'Сохранённый материал' }}</span>
+                            <div class="collection-actions">
+                                <button
+                                    type="button"
+                                    class="button button--outline"
+                                    :disabled="i === 0"
+                                    @click="move(section.publication_ids, i, -1)"
+                                >
+                                    ↑</button
+                                ><button
+                                    type="button"
+                                    class="button button--outline"
+                                    :disabled="i === section.publication_ids.length - 1"
+                                    @click="move(section.publication_ids, i, 1)"
+                                >
+                                    ↓</button
+                                ><button
+                                    type="button"
+                                    class="button button--outline"
+                                    @click="section.publication_ids.splice(i, 1)"
+                                >
+                                    Убрать
+                                </button>
+                            </div>
+                        </li>
+                    </ol>
+                    <label
+                        >Добавить материал<select value="" @change="add(section, $event.target)">
+                            <option value="">Выберите материал</option>
+                            <option
+                                v-for="row in materials"
+                                :key="row.publication_id"
+                                :value="row.publication_id"
+                                :disabled="hasMaterial(row.publication_id)"
+                            >
+                                {{ row.title }} ({{ row.status }})
+                            </option>
+                        </select></label
+                    >
+                </section>
+                <div class="collection-actions">
+                    <button
+                        type="button"
+                        class="button button--outline"
+                        :disabled="draft.sections.length >= 20"
+                        @click="draft.sections.push({ title: '', publication_ids: [] })"
+                    >
+                        Добавить раздел</button
+                    ><button
+                        type="button"
+                        class="button button--outline"
+                        :disabled="busy"
+                        @click="loadMaterials()"
+                    >
+                        Загрузить материалы</button
+                    ><button
+                        v-if="nextMaterial"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="busy"
+                        @click="loadMaterials(true)"
+                    >
+                        Ещё материалы
+                    </button>
+                </div>
+                <button class="button button--primary" type="submit" :disabled="busy">
+                    Сохранить подборку
+                </button>
+            </fieldset>
+        </form>
+    </main>
+</template>
+<script setup>
+import { ref, reactive, onMounted } from 'vue';
+import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
+import { applyErrorSeo } from '@/seo';
+const secure = window.isSecureContext && window.location.protocol === 'https:';
+const empty = () => ({
+    slug: '',
+    title: '',
+    description: '',
+    kind: 'project',
+    sort_order: 0,
+    is_visible: false,
+    sections: []
+});
+const collections = ref([]),
+    materials = ref([]),
+    nextCollection = ref(null),
+    nextMaterial = ref(null),
+    selected = ref(''),
+    draft = ref(empty()),
+    loaded = ref(false),
+    busy = ref(false),
+    error = ref(''),
+    notice = ref(''),
+    labels = reactive({});
+async function request(path, method = 'GET', body) {
+    const response = await fetch('/api/editor/' + path, {
+        method,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Проверьте доступ к редакции.');
+    return data;
+}
+async function loadCollections(more = false) {
+    if (!secure) return;
+    busy.value = true;
+    error.value = '';
+    try {
+        const data = await request(
+            'registry/collections' +
+                (more && nextCollection.value
+                    ? '?before=' + encodeURIComponent(nextCollection.value)
+                    : '')
+        );
+        collections.value = [...(more ? collections.value : []), ...data.items];
+        nextCollection.value = data.next_before;
+        loaded.value = true;
+    } catch (e) {
+        error.value = e.message;
+    } finally {
+        busy.value = false;
+    }
+}
+async function loadMaterials(more = false) {
+    busy.value = true;
+    error.value = '';
+    try {
+        const data = await request(
+            'materials?status=all' +
+                (more && nextMaterial.value
+                    ? '&before=' + encodeURIComponent(nextMaterial.value)
+                    : '')
+        );
+        materials.value = [...(more ? materials.value : []), ...data.items];
+        nextMaterial.value = data.next_before;
+        for (const row of data.items) labels[row.publication_id] = row.title;
+    } catch (e) {
+        error.value = e.message;
+    } finally {
+        busy.value = false;
+    }
+}
+function choose(id) {
+    selected.value = id;
+    const row = collections.value.find(x => x.id === id);
+    draft.value = row
+        ? JSON.parse(
+              JSON.stringify({
+                  slug: row.slug,
+                  title: row.title,
+                  description: row.description,
+                  kind: row.kind,
+                  sort_order: row.sort_order,
+                  is_visible: row.is_visible,
+                  sections: row.sections
+              })
+          )
+        : empty();
+}
+function prepare(kind) {
+    draft.value =
+        kind === 'culture'
+            ? {
+                  ...empty(),
+                  slug: 'theology-and-modern-culture',
+                  title: 'Богословие и современная культура',
+                  sections: [{ title: 'Разборы произведений', publication_ids: [] }]
+              }
+            : {
+                  ...empty(),
+                  slug: 'parish-information-space',
+                  title: 'Приход в информационном пространстве',
+                  kind: 'course',
+                  sections: [
+                      'Организация работы',
+                      'Приход и СМИ',
+                      'Фото и видео',
+                      'Выбор площадки',
+                      'Сайт прихода',
+                      'Этика и редакционная проверка',
+                      'Инструменты и шаблоны'
+                  ].map(title => ({ title, publication_ids: [] }))
+              };
+}
+function hasMaterial(id) {
+    return draft.value.sections.some(section => section.publication_ids.includes(id));
+}
+function add(section, element) {
+    const id = element.value;
+    if (
+        id &&
+        !hasMaterial(id) &&
+        draft.value.sections.reduce((n, s) => n + s.publication_ids.length, 0) < 100
+    )
+        section.publication_ids.push(id);
+    element.value = '';
+}
+function move(rows, i, d) {
+    const [item] = rows.splice(i, 1);
+    rows.splice(i + d, 0, item);
+}
+async function save() {
+    if (busy.value) return;
+    busy.value = true;
+    error.value = '';
+    notice.value = '';
+    try {
+        const row = collections.value.find(x => x.id === selected.value);
+        const result = await request(
+            'registry/collections' + (row ? '/' + row.id : ''),
+            row ? 'PUT' : 'POST',
+            { ...draft.value, ...(row ? { expected_version: row.version } : {}) }
+        );
+        collections.value = [...collections.value.filter(x => x.id !== result.id), result];
+        choose(result.id);
+        notice.value = 'Подборка сохранена. Материалы не перепубликовывались.';
+    } catch (e) {
+        error.value = e.message;
+    } finally {
+        busy.value = false;
+    }
+}
+onMounted(async () => {
+    applyErrorSeo('Редакция');
+    if (!secure) {
+        error.value = 'Редактор недоступен без HTTPS.';
+        return;
+    }
+    await loadCollections();
+    if (loaded.value) await loadMaterials();
+});
+</script>
+<style scoped>
+.collection-form-fields {
+    display: grid;
+    gap: 12px;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+}
+.collection-form {
+    display: grid;
+    gap: 12px;
+    max-width: 52rem;
+}
+.collection-form label {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+.collection-form input:not([type='checkbox']),
+textarea,
+select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    padding: 10px;
+    font: inherit;
+    color: inherit;
+    background: var(--color-surface-muted);
+}
+.collection-section {
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    padding: 14px;
+    overflow-wrap: anywhere;
+}
+.collection-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-block: 8px;
+}
+</style>

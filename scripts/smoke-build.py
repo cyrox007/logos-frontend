@@ -35,23 +35,41 @@ CARD = {
     "published_at": STAMP,
 }
 BODY = "<p>Синтетический текст для проверки маршрута чтения.</p>"
+SECONDARY={**CATEGORY,"id":"00000000-0000-4000-8000-000000000021","slug":"theology","title":"Практическое богословие"}
+SOURCE_ID="00000000-0000-4000-8000-000000000022"
+WORK_ID="00000000-0000-4000-8000-000000000023"
+SOURCE={"id":SOURCE_ID,"description":"Стендовый источник","work_title":"Труд для стенда","edition":"Учебное издание","url":"","archive_reference":""}
+WORK={"id":WORK_ID,"title":"Синтетическое произведение","kind":"game","year":None,"genre":"","creators":"","characters":"","questions":"Учебный вопрос"}
+TARGET={"id":UID,"slug":"sample","title":CARD["title"],"category_slug":"samples"}
+PROJECTS=[{"slug":"culture","title":"Богословие и современная культура","description":"Длинное название и проверка мобильной верстки","kind":"project","sort_order":1},{"slug":"parish","title":"Приход в информационном пространстве","description":"Пособие для стенда","kind":"course","sort_order":2}]
+CONTEXT={"works":[WORK],"spoiler_warning":True,"scripture":[{"reference":"Матфей 6:9–13","translation":"","source_id":None,"verified":False,"excerpt":""},{"reference":"Лука 1:1","translation":"Стенд","source_id":SOURCE_ID,"verified":True,"excerpt":"Синтетический текст стенда — не цитата"}],"patristic":[{"source_id":SOURCE_ID,"locator":"Глава 2, с. 7","mode":"paraphrase"}],"attachments":[{"asset_id":"00000000-0000-4000-8000-000000000024","name":"Памятка.pdf","description":"Приложение для стенда","mime_type":"application/pdf","size_bytes":1024}]}
+
 
 
 def fixture(path, origin):
     if path == API + "/categories":
-        return {"site": SITE, "items": [CATEGORY]}
+        return {"site": SITE, "items": [CATEGORY,SECONDARY]}
+    if path == API + "/categories/theology":
+        return {"site":SITE,"item":SECONDARY}
     if path == API + "/categories/samples":
         return {"site": SITE, "item": {**CATEGORY, "seo_title": None, "seo_description": None}}
     if path == API + "/settings":
         return {"settings": {"site_name": SITE["name"], "home_latest_limit": 6, "featured_materials": []}}
     if path == API + "/bootstrap":
         return {"site": {**SITE, "base_url": origin}, "contract": CONTRACT,
-                "categories": [CATEGORY], "latest_publications": [CARD]}
+                "categories": [CATEGORY,SECONDARY], "latest_publications": [CARD],"collections":PROJECTS}
     if path == API + "/publications":
         return {"site": SITE, "items": [CARD],
                 "pagination": {"limit": 20, "offset": 0, "total": 1}}
     if path == API + "/publications/sample":
-        return {"site": SITE, "item": {**CARD, "content": BODY}}
+        return {"site": SITE, "item": {**CARD, "categories":[CATEGORY,SECONDARY],"content": BODY,"data":{"schema":"logos.article","version":1,"data":{"authors":[],"bibliography":[SOURCE],"keywords":[],"classification":{"publication_type":{"name":"Инструкция"},"origin":"author","checked_on":"2026-01-01"}}},"reading_context":CONTEXT,"collections":[{**PROJECTS[1],"previous":None,"next":None}]}}
+    if path in [API+"/collections/culture",API+"/collections/parish"]:
+        row=next(row for row in PROJECTS if path.endswith('/'+row['slug']))
+        return {"site":SITE,"item":{**row,"sections":[{"title":"Главы","items":[TARGET]}]}}
+    if path==API+'/scripture-books':return {"items":[{"name":"Матфей","chapters":28},{"name":"Лука","chapters":24}]}
+    if path==API+'/sources':return {"site":SITE,"items":[SOURCE],"pagination":{"limit":24,"offset":0,"total":1}}
+    if path==API+'/sources/'+SOURCE_ID:return {"site":SITE,"item":SOURCE,"items":[CARD],"pagination":{"limit":24,"offset":0,"total":1}}
+    if path==API+'/works/'+WORK_ID:return {"site":SITE,"item":WORK,"items":[CARD],"pagination":{"limit":24,"offset":0,"total":1}}
     return None
 
 
@@ -122,6 +140,29 @@ def check_browser(origin, http_origin, editor, observed):
                     assert page.evaluate("window.isSecureContext && location.protocol === 'https:'")
                     expect(page.get_by_text(CATEGORY["title"], exact=True).first).to_be_visible()
                     expect(page.locator('a[href^="/editor"]')).to_have_count(0)
+                    for project in PROJECTS:
+                        expect(page.get_by_role('link',name=project['title'],exact=True)).to_be_visible()
+                    expect(page.get_by_label('Поиск по архиву')).to_be_visible()
+                    page.get_by_role('link',name=PROJECTS[1]['title'],exact=True).click()
+                    expect(page.get_by_role('heading',name=PROJECTS[1]['title'],exact=True)).to_be_visible()
+                    expect(page.get_by_role('link',name='Скачать пособие (PDF)')).to_be_visible()
+                    expect(page.get_by_role('link',name=CARD['title'],exact=True)).to_have_attribute('href','/catalog/samples/sample')
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+                    page.get_by_role('link',name=CARD['title'],exact=True).click()
+                    expect(page.get_by_text('Внимание: материал содержит спойлеры.',exact=True)).to_be_visible()
+                    expect(page.get_by_text('Матфей 6:9–13',exact=True)).to_be_visible()
+                    excerpt=page.get_by_text('Синтетический текст стенда — не цитата',exact=True)
+                    expect(excerpt).to_be_hidden()
+                    summary=page.locator('summary').filter(has_text='Лука 1:1')
+                    summary.focus();summary.press('Enter');expect(excerpt).to_be_visible()
+                    expect(page.get_by_role('link',name='Памятка.pdf')).to_have_attribute('download','')
+                    page.get_by_role('link',name=WORK['title'],exact=True).click()
+                    expect(page.get_by_role('heading',name=WORK['title'],exact=True)).to_be_visible()
+                    page.goto(origin+'/sources',wait_until='domcontentloaded')
+                    expect(page.get_by_role('link',name=SOURCE['work_title'],exact=True)).to_be_visible()
+                    page.get_by_role('link',name=SOURCE['work_title'],exact=True).click()
+                    expect(page.get_by_role('heading',name=SOURCE['work_title'],exact=True)).to_be_visible()
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
                     page.goto(origin + "/catalog", wait_until="domcontentloaded")
                     expect(page.get_by_role("heading", name="Каталог знаний", exact=True)).to_be_visible()
                     expect(page.get_by_text(CATEGORY["title"], exact=True).first).to_be_visible()

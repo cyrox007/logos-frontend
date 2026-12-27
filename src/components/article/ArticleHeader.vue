@@ -2,6 +2,19 @@
     <header class="article-sheet__header">
         <span class="eyebrow">{{ categoryTitle }}</span>
         <h1>{{ article.title }}</h1>
+        <div
+            v-if="article.categories?.length > 1"
+            class="article-sheet__keywords"
+            aria-label="Рубрики"
+        >
+            <router-link
+                v-for="row in article.categories"
+                :key="row.id"
+                class="article-sheet__keyword"
+                :to="{ name: 'category', params: { catName: row.slug } }"
+                >{{ row.title }}</router-link
+            >
+        </div>
         <img
             v-if="publicCover(article)"
             class="article-header-cover"
@@ -31,6 +44,23 @@
                 :datetime="article.edition_published_at"
                 ><strong>Редакция</strong>
                 {{ formatPublicationDate(article.edition_published_at) }}</time
+            >
+            <span v-if="profile.classification?.publication_type"
+                ><strong>Тип</strong> {{ profile.classification.publication_type.name }}</span
+            >
+            <span v-if="['author', 'archive'].includes(profile.classification?.origin)"
+                ><strong>Происхождение</strong>
+                {{
+                    profile.classification.origin === 'author'
+                        ? 'Авторская работа'
+                        : 'Архивный материал'
+                }}</span
+            >
+            <time
+                v-if="profile.classification?.checked_on"
+                :datetime="profile.classification.checked_on"
+                ><strong>Проверено</strong>
+                {{ formatPublicationDate(profile.classification.checked_on + 'T12:00:00') }}</time
             >
             <span v-if="readingMinutes"><strong>Чтение</strong> ≈ {{ readingMinutes }} мин</span>
         </div>

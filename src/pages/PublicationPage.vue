@@ -27,6 +27,27 @@
                             :category-title="categoryTitle"
                             :reading-minutes="readingMinutes"
                         />
+                        <p
+                            v-if="article.reading_context?.spoiler_warning"
+                            class="article-sheet__bibliography"
+                            role="note"
+                        >
+                            <strong>Внимание: материал содержит спойлеры.</strong>
+                        </p>
+                        <div
+                            v-if="article.reading_context?.works?.length"
+                            class="article-sheet__bibliography"
+                        >
+                            <strong>Произведения</strong>
+                            <ul>
+                                <li v-for="work in article.reading_context.works" :key="work.id">
+                                    <router-link
+                                        :to="{ name: 'work', params: { identifier: work.id } }"
+                                        >{{ work.title }}</router-link
+                                    >
+                                </li>
+                            </ul>
+                        </div>
                         <ArticleExportActions :article="article" :citation="citation" />
                         <ArticleContent
                             v-if="article.content"
@@ -39,8 +60,49 @@
                                 message="Для этого материала ещё не опубликован основной текст."
                             />
                         </div>
+                        <ArticleReadingContext
+                            :context="article.reading_context"
+                            :slug="article.slug"
+                            :sources="bibliography"
+                        />
                         <ArticleSources :items="bibliography" />
                         <ArticleRelationships :relations="article.relationships" />
+                        <section
+                            v-for="collection in article.collections || []"
+                            :key="collection.slug"
+                            class="article-sheet__bibliography"
+                        >
+                            <h2>
+                                <router-link
+                                    :to="{ name: 'project', params: { slug: collection.slug } }"
+                                    >{{ collection.title }}</router-link
+                                >
+                            </h2>
+                            <p v-if="collection.previous">
+                                <router-link
+                                    :to="{
+                                        name: 'publication',
+                                        params: {
+                                            catName: collection.previous.category_slug,
+                                            slug: collection.previous.slug
+                                        }
+                                    }"
+                                    >← Предыдущая: {{ collection.previous.title }}</router-link
+                                >
+                            </p>
+                            <p v-if="collection.next">
+                                <router-link
+                                    :to="{
+                                        name: 'publication',
+                                        params: {
+                                            catName: collection.next.category_slug,
+                                            slug: collection.next.slug
+                                        }
+                                    }"
+                                    >Следующая: {{ collection.next.title }} →</router-link
+                                >
+                            </p>
+                        </section>
                         <section class="article-sheet__bibliography" v-if="citation">
                             <h2>Как цитировать материал</h2>
                             <p>{{ citation }}</p>
@@ -88,6 +150,7 @@ import ArticleHeader from '@/components/article/ArticleHeader.vue';
 import ArticleContent from '@/components/article/ArticleContent.vue';
 import ArticleExportActions from '@/components/article/ArticleExportActions.vue';
 import ArticleSources from '@/components/article/ArticleSources.vue';
+import ArticleReadingContext from '@/components/article/ArticleReadingContext.vue';
 import ArticleRelationships from '@/components/article/ArticleRelationships.vue';
 import ArticleAside from '@/components/article/ArticleAside.vue';
 
@@ -100,6 +163,7 @@ export default {
         ArticleContent,
         ArticleExportActions,
         ArticleSources,
+        ArticleReadingContext,
         ArticleRelationships,
         ArticleAside,
         LoadingSkeleton,

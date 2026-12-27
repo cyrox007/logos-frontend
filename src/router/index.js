@@ -20,6 +20,30 @@ const routes = [
         props: true
     },
     { path: '/', component: HomePage, name: 'home' },
+    {
+        path: '/projects/:slug',
+        name: 'project',
+        component: () => import('@/pages/ProjectPage.vue'),
+        props: true
+    },
+    {
+        path: '/works/:identifier',
+        name: 'work',
+        component: () => import('@/pages/ReferencePage.vue'),
+        props: route => ({ kind: 'works', identifier: route.params.identifier })
+    },
+    {
+        path: '/sources/:identifier',
+        name: 'source',
+        component: () => import('@/pages/ReferencePage.vue'),
+        props: route => ({ kind: 'sources', identifier: route.params.identifier })
+    },
+    {
+        path: '/sources',
+        name: 'sources',
+        component: () => import('@/pages/ReferencePage.vue'),
+        props: { kind: 'sources' }
+    },
     { path: '/catalog', component: CatalogPage, name: 'catalog' },
     { path: '/authors/:authorId', component: AuthorPage, name: 'author' },
     { path: '/materials', component: CategoryPage, name: 'all-materials' },
@@ -57,6 +81,11 @@ if (process.env.VUE_APP_LOGOS_EDITOR === '1') {
             component: () => import('@/pages/EditorSiteSettingsPage.vue')
         },
         { path: '/editor', name: 'editor-drafts', component: editor },
+        {
+            path: '/editor/collections',
+            name: 'editor-collections',
+            component: () => import('@/pages/EditorCollectionsPage.vue')
+        },
         {
             path: '/editor/categories',
             name: 'editor-categories',
