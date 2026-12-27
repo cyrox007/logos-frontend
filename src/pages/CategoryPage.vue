@@ -194,7 +194,9 @@ export default {
                 !Number.isSafeInteger(page) ||
                 page < 1 ||
                 (page - 1) * this.pageSize > 10000 ||
-                ['page', 'q', 'from', 'to'].some(key => Array.isArray(this.$route.query[key]))
+                ['page', 'q', 'from', 'to', 'origin'].some(key =>
+                    Array.isArray(this.$route.query[key])
+                )
             ) {
                 this.error = 'Некорректный адрес.';
                 applyErrorSeo(this.error);
@@ -208,6 +210,7 @@ export default {
                     PublicContentService.getPublications({
                         ...(all ? {} : { category: slug }),
                         q: String(this.$route.query.q || ''),
+                        origin: String(this.$route.query.origin || ''),
                         from: this.dateFrom,
                         to: this.dateTo,
                         limit: this.pageSize,
@@ -225,7 +228,11 @@ export default {
                     });
                     return;
                 }
-                this.categoryTitle = all ? 'Все материалы' : category.title;
+                this.categoryTitle = all
+                    ? { author: 'Авторские работы', archive: 'Архивные материалы' }[
+                          this.$route.query.origin
+                      ] || 'Все материалы'
+                    : category.title;
                 this.categoryDescription = category?.description || '';
                 this.articles = publicationsResponse.data.items || [];
                 this.total = publicationsResponse.data.pagination?.total ?? this.articles.length;

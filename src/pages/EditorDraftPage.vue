@@ -44,6 +44,12 @@
                     >Настройки сайта</RouterLink
                 >Рубрики</RouterLink
             >
+            <RouterLink
+                v-if="hasPermission('category') && router.hasRoute('editor-collections')"
+                class="button button--outline"
+                to="/editor/collections"
+                >Спецпроекты и курсы</RouterLink
+            >
             <button
                 v-if="hasPermission('media_read')"
                 type="button"
@@ -585,8 +591,11 @@
             v-if="draft && draft.metadata !== undefined"
             v-show="authorized"
             :metadata="draft.metadata"
+            :category-options="categoryOptions"
+            :primary-category="draft.category_id"
             :publication-id="props.uid"
             :can-manage-registry="hasPermission('category')"
+            :can-attach="hasPermission('media_write')"
             :reset-token="metadataReset"
             :request="request"
             :disabled="!authorized || busy || editorLocked || publicationUnknown || restoreUnknown"

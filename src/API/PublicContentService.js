@@ -57,6 +57,26 @@ export default class PublicContentService {
         return get(`${sitePath()}/dictionary`, { params });
     }
 
+    static async getScriptureBooks() {
+        return get(`${sitePath()}/scripture-books`);
+    }
+
+    static async getSources(params = {}) {
+        return get(`${sitePath()}/sources`, { params });
+    }
+
+    static async getReference(kind, id, params = {}) {
+        return get(`${sitePath()}/${kind}/${encodeURIComponent(id)}`, { params });
+    }
+
+    static async getCollections() {
+        return get(`${sitePath()}/collections`);
+    }
+
+    static async getCollection(slug) {
+        return get(`${sitePath()}/collections/${encodeURIComponent(slug)}`);
+    }
+
     static async getSettings() {
         return get(`${sitePath()}/settings`);
     }

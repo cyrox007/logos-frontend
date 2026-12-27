@@ -1,6 +1,54 @@
 <template>
     <main>
         <HomeHero />
+        <section class="home-section">
+            <div class="container">
+                <h2 class="section-title">Богословский архив</h2>
+                <form
+                    class="archive-search"
+                    @submit.prevent="
+                        $router.push({
+                            name: 'all-materials',
+                            query: { q: archiveQuery.trim() || undefined }
+                        })
+                    "
+                >
+                    <label for="archive-search">Поиск по архиву</label
+                    ><input id="archive-search" v-model="archiveQuery" maxlength="160" /><button
+                        class="button button--primary"
+                    >
+                        Найти
+                    </button>
+                </form>
+                <div class="archive-links">
+                    <router-link
+                        class="text-link"
+                        :to="{ name: 'all-materials', query: { origin: 'author' } }"
+                        >Авторские работы</router-link
+                    ><router-link
+                        class="text-link"
+                        :to="{ name: 'all-materials', query: { origin: 'archive' } }"
+                        >Архивные материалы</router-link
+                    ><router-link class="text-link" :to="{ name: 'dictionary' }"
+                        >Словарь</router-link
+                    >
+                    <router-link class="text-link" :to="{ name: 'sources' }">Источники</router-link>
+                </div>
+                <div v-if="collections.length" class="archive-projects">
+                    <h2>Спецпроекты и пособия</h2>
+                    <ul>
+                        <li v-for="row in collections" :key="row.slug">
+                            <router-link
+                                class="text-link"
+                                :to="{ name: 'project', params: { slug: row.slug } }"
+                                >{{ row.title }}</router-link
+                            >
+                            <p v-if="row.description">{{ row.description }}</p>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+        </section>
         <HomeCategories
             :categories="categories"
             :categories-loading="categoriesLoading"
@@ -32,6 +80,8 @@ export default {
     components: { HomeHero, HomeCategories, HomeLatest, HomePrinciples },
     data() {
         return {
+            archiveQuery: '',
+            collections: [],
             categoriesLoading: true,
             postsLoading: true,
             categoriesError: '',
@@ -83,6 +133,7 @@ export default {
                 const response = await PublicContentService.getBootstrap(
                     settings.home_latest_limit || 6
                 );
+                this.collections = response.data.collections || [];
                 const featured = settings.featured_materials || [];
                 this.recommended = featured.length > 0;
                 this.posts = this.recommended
@@ -99,3 +150,34 @@ export default {
     }
 };
 </script>
+
+<style scoped>
+.archive-search {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+}
+.archive-search input {
+    flex: 1;
+    min-width: min(100%, 12rem);
+    padding: 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    font: inherit;
+}
+.archive-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-block: 16px;
+}
+.archive-projects ul {
+    display: grid;
+    gap: 12px;
+    padding-left: 20px;
+}
+.archive-projects li {
+    overflow-wrap: anywhere;
+}
+</style>
