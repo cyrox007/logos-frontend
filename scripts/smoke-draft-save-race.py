@@ -192,7 +192,7 @@ def check_archive_editor(origin,browser,width):
     typ={'id':'00000000-0000-4000-8000-000000000030','name':'Инструкция','review_date_applicable':True,'version':1}
     work={**public_smoke.WORK,'version':1}
     draft={'publication_id':UID,'version':1,'state_version':0,'published_version':None,'status':'draft','category_id':public_smoke.CATEGORY['id'],'title':'Учебная глава','content':'<p>Текст стенда</p>','cover_asset_id':None,'metadata':None}
-    writes=[];collections=[];errors=[];context=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
+    writes=[];collections=[];collection_writes=[];errors=[];other_context=None;context=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
     def handle(route):
         req=route.request
         if not req.url.startswith(origin+'/'):route.abort();return
@@ -210,10 +210,16 @@ def check_archive_editor(origin,browser,width):
         elif path==DRAFT+'/lifecycle' and req.method=='POST':
             data=req.post_data_json;writes.append(data);m=data['metadata'];c=m['classification'];r=m['reading_context']
             draft.update(version=2,metadata={'authors':[],'bibliography':[public_smoke.SOURCE],'abstract':m['abstract'],'keywords':[], 'additional_category_ids':m['additional_category_ids'], 'classification':{'publication_type':typ,'origin':c['origin'],'origin_source_id':None,'checked_on':c['checked_on']},'reading_context':{'works':[work],'spoiler_warning':r['spoiler_warning'],'scripture':[dict(r['scripture'][0],reference='Матфей 6:9–13')],'patristic':[],'attachments':[{'asset_id':NEW,'description':r['attachments'][0]['description'],'name':'Учебная памятка.pdf','mime_type':'application/pdf','size_bytes':1024,'sha256':'0'*64}]}});reply(draft)
-        elif path=='/api/editor/materials':reply({'items':[{'publication_id':UID,'title':'Учебная глава','status':'draft'}],'next_before':None})
+        elif path=='/api/editor/materials':reply({'items':[{'publication_id':UID,'title':'Учебная глава','status':'draft'},{'publication_id':NEW,'title':'Глава второго редактора','status':'draft'}],'next_before':None})
         elif path=='/api/editor/registry/collections' and req.method=='GET':reply({'items':collections,'next_before':None})
         elif path=='/api/editor/registry/collections' and req.method=='POST':
             row={'id':'00000000-0000-4000-8000-000000000031','version':1,**req.post_data_json};collections.append(row);reply(row,201)
+        elif collections and path=='/api/editor/registry/collections/'+collections[0]['id'] and req.method=='PUT':
+            data=req.post_data_json;collection_writes.append(data)
+            if data['expected_version']!=collections[0]['version']:
+                reply({'detail':'Подборка изменилась; публичный адрес сохраняется'},409)
+            else:
+                row={**{k:v for k,v in data.items() if k!='expected_version'},'id':collections[0]['id'],'version':collections[0]['version']+1};collections[0]=row;reply(row)
         else:reply({'detail':'Unexpected synthetic endpoint'},404)
     context.route('**/*',handle);page=context.new_page();page.on('pageerror',lambda exc:errors.append(str(exc)));page.on('dialog',lambda dialog:dialog.accept())
     try:
@@ -234,10 +240,36 @@ def check_archive_editor(origin,browser,width):
         page.goto(origin+'/editor/collections');page.get_by_role('button',name='Подготовить «Приход в информационном пространстве»',exact=True).click();expect(page.get_by_label('Название',exact=True)).to_have_value('Приход в информационном пространстве')
         expect(page.locator('#collection-material-0')).to_have_accessible_name('Добавить материал');page.locator('#collection-material-0').select_option(UID);page.get_by_role('button',name='Сохранить подборку',exact=True).click();expect(page.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
         assert len(collections)==1 and not collections[0]['is_visible'] and collections[0]['kind']=='course' and collections[0]['sections'][0]['publication_ids']==[UID]
+        # Two independently hydrated actual Vue editor sessions share one versioned synthetic server.
+        collection_id=collections[0]['id'];page.get_by_label('Название',exact=True).fill('Несохранённая правка первого редактора')
+        other_context=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
+        other_context.route('**/*',handle);other=other_context.new_page();other.on('pageerror',lambda exc:errors.append(str(exc)))
+        other.goto(origin+'/editor/collections');other.locator('#collection-selector').select_option(collection_id)
+        other.locator('#collection-material-0').select_option(NEW)
+        other.get_by_role('button',name='Сохранить подборку',exact=True).click();expect(other.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
+        assert collections[0]['version']==2 and collections[0]['sections'][0]['publication_ids']==[UID,NEW]
+        page.get_by_role('button',name='Обновить список',exact=True).click()
+        expect(page.get_by_label('Название',exact=True)).to_have_value('Несохранённая правка первого редактора')
+        page.get_by_role('button',name='Сохранить подборку',exact=True).click()
+        expect(page.get_by_role('alert')).to_contain_text('Ваши правки остались в форме')
+        assert [x['expected_version'] for x in collection_writes]==[1,1]
+        assert collections[0]['version']==2 and collections[0]['sections'][0]['publication_ids']==[UID,NEW]
+        expect(page.get_by_label('Название',exact=True)).to_have_value('Несохранённая правка первого редактора')
+        page.get_by_role('button',name='Загрузить актуальную версию',exact=True).click()
+        expect(page.get_by_role('status')).to_contain_text('Актуальная версия загружена')
+        expect(page.get_by_text('Глава второго редактора',exact=True)).to_be_visible()
+        page.get_by_label('Название',exact=True).fill('Согласованная правка')
+        page.get_by_role('button',name='Сохранить подборку',exact=True).click()
+        expect(page.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
+        assert [x['expected_version'] for x in collection_writes]==[1,1,2]
+        assert collections[0]['version']==3 and collections[0]['title']=='Согласованная правка' and collections[0]['sections'][0]['publication_ids']==[UID,NEW]
+        print(f'PASS L22-R01 two editors width={width}: stale version rejected after list refresh; explicit reload; both chapters preserved')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
         assert not errors,errors
         print(f'PASS L19-L28 editor width={width}: actual classification/reading context draft payload, hidden course composition')
-    finally:context.close()
+    finally:
+        if other_context:other_context.close()
+        context.close()
 
 
 def main():

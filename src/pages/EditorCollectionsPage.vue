@@ -24,11 +24,18 @@
         </button>
         <label
             >Подборка<select
+                id="collection-selector"
                 :value="selected"
                 :disabled="busy"
                 @change="choose($event.target.value)"
             >
                 <option value="">Новая подборка</option>
+                <option
+                    v-if="selected && !collections.some(row => row.id === selected)"
+                    :value="selected"
+                >
+                    {{ draft.title }}
+                </option>
                 <option v-for="row in collections" :key="row.id" :value="row.id">
                     {{ row.title }}
                 </option>
@@ -42,6 +49,15 @@
             @click="loadCollections(true)"
         >
             Ещё подборки
+        </button>
+        <button
+            v-if="selected"
+            type="button"
+            class="button button--outline"
+            :disabled="busy"
+            @click="reloadSelected"
+        >
+            Загрузить актуальную версию
         </button>
         <div v-if="loaded && !selected" class="collection-actions">
             <button type="button" class="button button--outline" @click="prepare('culture')">
@@ -209,6 +225,7 @@ const collections = ref([]),
     nextCollection = ref(null),
     nextMaterial = ref(null),
     selected = ref(''),
+    formVersion = ref(null),
     draft = ref(empty()),
     loaded = ref(false),
     busy = ref(false),
@@ -225,7 +242,11 @@ async function request(path, method = 'GET', body) {
         body: body ? JSON.stringify(body) : undefined
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Проверьте доступ к редакции.');
+    if (!response.ok) {
+        const failure = new Error(data.detail || 'Проверьте доступ к редакции.');
+        failure.status = response.status;
+        throw failure;
+    }
     return data;
 }
 async function loadCollections(more = false) {
@@ -242,8 +263,10 @@ async function loadCollections(more = false) {
         collections.value = [...(more ? collections.value : []), ...data.items];
         nextCollection.value = data.next_before;
         loaded.value = true;
+        return true;
     } catch (e) {
         error.value = e.message;
+        return false;
     } finally {
         busy.value = false;
     }
@@ -268,8 +291,11 @@ async function loadMaterials(more = false) {
     }
 }
 function choose(id) {
-    selected.value = id;
     const row = collections.value.find(x => x.id === id);
+    if (id && !row) return;
+    selected.value = id;
+    // This version belongs to the data hydrated into the form, never to the refreshed list.
+    formVersion.value = row?.version ?? null;
     draft.value = row
         ? JSON.parse(
               JSON.stringify({
@@ -283,6 +309,18 @@ function choose(id) {
               })
           )
         : empty();
+}
+async function reloadSelected() {
+    const id = selected.value;
+    if (!id || busy.value || !window.confirm('Заменить несохранённые правки актуальной версией?'))
+        return;
+    if (!(await loadCollections())) return;
+    if (!collections.value.some(row => row.id === id)) {
+        error.value = 'Подборка не найдена в списке. Несохранённые правки сохранены в форме.';
+        return;
+    }
+    choose(id);
+    notice.value = 'Актуальная версия загружена.';
 }
 function prepare(kind) {
     draft.value =
@@ -332,17 +370,24 @@ async function save() {
     error.value = '';
     notice.value = '';
     try {
-        const row = collections.value.find(x => x.id === selected.value);
+        const id = selected.value;
+        if (id && (!Number.isInteger(formVersion.value) || formVersion.value < 1)) {
+            throw new Error('Версия формы неизвестна. Загрузите актуальную версию.');
+        }
         const result = await request(
-            'registry/collections' + (row ? '/' + row.id : ''),
-            row ? 'PUT' : 'POST',
-            { ...draft.value, ...(row ? { expected_version: row.version } : {}) }
+            'registry/collections' + (id ? '/' + id : ''),
+            id ? 'PUT' : 'POST',
+            { ...draft.value, ...(id ? { expected_version: formVersion.value } : {}) }
         );
         collections.value = [...collections.value.filter(x => x.id !== result.id), result];
         choose(result.id);
         notice.value = 'Подборка сохранена. Материалы не перепубликовывались.';
     } catch (e) {
-        error.value = e.message;
+        error.value =
+            e.status === 409 && selected.value
+                ? e.message +
+                  '. Ваши правки остались в форме. Загрузите актуальную версию перед повторным редактированием.'
+                : e.message;
     } finally {
         busy.value = false;
     }
