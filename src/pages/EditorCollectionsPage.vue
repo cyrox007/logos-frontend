@@ -141,19 +141,22 @@
                             </div>
                         </li>
                     </ol>
-                    <label
-                        >Добавить материал<select value="" @change="add(section, $event.target)">
-                            <option value="">Выберите материал</option>
-                            <option
-                                v-for="row in materials"
-                                :key="row.publication_id"
-                                :value="row.publication_id"
-                                :disabled="hasMaterial(row.publication_id)"
-                            >
-                                {{ row.title }} ({{ row.status }})
-                            </option>
-                        </select></label
+                    <label :for="'collection-material-' + index">Добавить материал</label
+                    ><select
+                        :id="'collection-material-' + index"
+                        value=""
+                        @change="add(section, $event.target)"
                     >
+                        <option value="">Выберите материал</option>
+                        <option
+                            v-for="row in materials"
+                            :key="row.publication_id"
+                            :value="row.publication_id"
+                            :disabled="hasMaterial(row.publication_id)"
+                        >
+                            {{ row.title }} ({{ row.status }})
+                        </option>
+                    </select>
                 </section>
                 <div class="collection-actions">
                     <button

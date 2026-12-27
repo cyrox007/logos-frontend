@@ -3,7 +3,9 @@
         <span class="eyebrow">{{ categoryTitle }}</span>
         <h1>{{ article.title }}</h1>
         <div
-            v-if="article.categories?.length > 1"
+            v-if="
+                article.categories?.length && (article.categories.length > 1 || !article.category)
+            "
             class="article-sheet__keywords"
             aria-label="Рубрики"
         >
@@ -56,6 +58,12 @@
                         : 'Архивный материал'
                 }}</span
             >
+            <span v-if="originSource"
+                ><strong>Источник происхождения</strong>
+                <router-link :to="{ name: 'source', params: { identifier: originSource.id } }">{{
+                    originSource.work_title || originSource.description
+                }}</router-link></span
+            >
             <time
                 v-if="profile.classification?.checked_on"
                 :datetime="profile.classification.checked_on"
@@ -85,6 +93,13 @@ export default {
         readingMinutes: { type: Number, default: 0 }
     },
     computed: {
+        originSource() {
+            return (
+                this.profile.bibliography?.find(
+                    row => row.id === this.profile.classification?.origin_source_id
+                ) || null
+            );
+        },
         articleLead() {
             return this.profile.abstract || this.article.excerpt || '';
         },

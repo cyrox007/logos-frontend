@@ -62,7 +62,9 @@ def fixture(path, origin):
         return {"site": SITE, "items": [CARD],
                 "pagination": {"limit": 20, "offset": 0, "total": 1}}
     if path == API + "/publications/sample":
-        return {"site": SITE, "item": {**CARD, "categories":[CATEGORY,SECONDARY],"content": BODY,"data":{"schema":"logos.article","version":1,"data":{"authors":[],"bibliography":[SOURCE],"keywords":[],"classification":{"publication_type":{"name":"Инструкция"},"origin":"author","checked_on":"2026-01-01"}}},"reading_context":CONTEXT,"collections":[{**PROJECTS[1],"previous":None,"next":None}]}}
+        return {"site": SITE, "item": {**CARD, "categories":[CATEGORY,SECONDARY],"content": BODY,"data":{"schema":"logos.article","version":1,"data":{"authors":[],"bibliography":[SOURCE],"keywords":[],"classification":{"publication_type":{"name":"Инструкция"},"origin":"archive","origin_source_id":SOURCE_ID,"checked_on":"2026-01-01"}}},"reading_context":CONTEXT,"collections":[{**PROJECTS[1],"previous":None,"next":None}]}}
+    if path==API+'/publications/no-primary':
+        return {'site':SITE,'item':{**CARD,'slug':'no-primary','title':'Материал дополнительной рубрики','category':None,'categories':[SECONDARY],'content':BODY}}
     if path in [API+"/collections/culture",API+"/collections/parish"]:
         row=next(row for row in PROJECTS if path.endswith('/'+row['slug']))
         return {"site":SITE,"item":{**row,"sections":[{"title":"Главы","items":[TARGET]}]}}
@@ -150,6 +152,7 @@ def check_browser(origin, http_origin, editor, observed):
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
                     page.get_by_role('link',name=CARD['title'],exact=True).click()
                     expect(page.get_by_text('Внимание: материал содержит спойлеры.',exact=True)).to_be_visible()
+                    expect(page.get_by_text('Источник происхождения',exact=True)).to_be_visible()
                     expect(page.get_by_text('Матфей 6:9–13',exact=True)).to_be_visible()
                     excerpt=page.get_by_text('Синтетический текст стенда — не цитата',exact=True)
                     expect(excerpt).to_be_hidden()
@@ -158,6 +161,9 @@ def check_browser(origin, http_origin, editor, observed):
                     expect(page.get_by_role('link',name='Памятка.pdf')).to_have_attribute('download','')
                     page.get_by_role('link',name=WORK['title'],exact=True).click()
                     expect(page.get_by_role('heading',name=WORK['title'],exact=True)).to_be_visible()
+                    page.goto(origin+'/catalog/materials/no-primary',wait_until='domcontentloaded')
+                    expect(page.get_by_role('heading',name='Материал дополнительной рубрики',exact=True)).to_be_visible()
+                    expect(page.get_by_role('link',name=SECONDARY['title'],exact=True)).to_have_attribute('href','/catalog/theology')
                     page.goto(origin+'/sources',wait_until='domcontentloaded')
                     expect(page.get_by_role('link',name=SOURCE['work_title'],exact=True)).to_be_visible()
                     page.get_by_role('link',name=SOURCE['work_title'],exact=True).click()

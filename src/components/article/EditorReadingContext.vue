@@ -23,23 +23,18 @@
                 </button>
             </li>
         </ul>
-        <label
-            >Добавить произведение<select
-                value=""
-                :disabled="disabled"
-                @change="addWork($event.target)"
+        <label for="context-work">Добавить произведение</label
+        ><select id="context-work" value="" :disabled="disabled" @change="addWork($event.target)">
+            <option value="">Выберите запись</option>
+            <option
+                v-for="row in works"
+                :key="row.id"
+                :value="row.id"
+                :disabled="model.work_ids.includes(row.id)"
             >
-                <option value="">Выберите запись</option>
-                <option
-                    v-for="row in works"
-                    :key="row.id"
-                    :value="row.id"
-                    :disabled="model.work_ids.includes(row.id)"
-                >
-                    {{ row.title }}
-                </option>
-            </select></label
-        >
+                {{ row.title }}
+            </option>
+        </select>
         <button
             type="button"
             class="button button--outline"
@@ -121,21 +116,22 @@
         </fieldset>
         <h3>Библейские ссылки</h3>
         <div v-for="(row, i) in model.scripture" :key="i" class="context-box">
-            <label
-                >Книга<select
-                    :value="row.book"
-                    :disabled="disabled"
-                    @change="update('scripture', i, { book: $event.target.value, chapter: 1 })"
-                >
-                    <option value="">Выберите книгу</option>
-                    <option v-for="book in books" :key="book.name" :value="book.name">
-                        {{ book.name }}
-                    </option>
-                </select></label
+            <label :for="'context-book-' + i">Книга</label
+            ><select
+                :id="'context-book-' + i"
+                :value="row.book"
+                :disabled="disabled"
+                @change="update('scripture', i, { book: $event.target.value, chapter: 1 })"
             >
+                <option value="">Выберите книгу</option>
+                <option v-for="book in books" :key="book.name" :value="book.name">
+                    {{ book.name }}
+                </option>
+            </select>
             <div class="context-numbers">
                 <label
                     >Глава<input
+                        :id="'context-chapter-' + i"
                         type="number"
                         min="1"
                         :max="books.find(book => book.name === row.book)?.chapters || 151"
@@ -146,6 +142,7 @@
                         " /></label
                 ><label
                     >Стих с<input
+                        :id="'context-verse-start-' + i"
                         type="number"
                         min="1"
                         max="176"
@@ -156,6 +153,7 @@
                         " /></label
                 ><label
                     >по<input
+                        :id="'context-verse-end-' + i"
                         type="number"
                         min="1"
                         max="176"
@@ -299,6 +297,7 @@
             </p>
             <label
                 >Описание<textarea
+                    :id="'context-attachment-description-' + i"
                     :value="row.description"
                     maxlength="1000"
                     :disabled="disabled"
@@ -322,22 +321,22 @@
                 @click="loadMedia()"
             >
                 Найти файл</button
-            ><label
-                >Добавить приложение<select
-                    value=""
-                    :disabled="disabled || model.attachments.length >= 24"
-                    @change="addAttachment($event.target)"
+            ><label for="context-attachment">Добавить приложение</label
+            ><select
+                id="context-attachment"
+                value=""
+                :disabled="disabled || model.attachments.length >= 24"
+                @change="addAttachment($event.target)"
+            >
+                <option value="">Выберите файл</option>
+                <option
+                    v-for="row in media"
+                    :key="row.id"
+                    :value="row.id"
+                    :disabled="model.attachments.some(x => x.asset_id === row.id)"
                 >
-                    <option value="">Выберите файл</option>
-                    <option
-                        v-for="row in media"
-                        :key="row.id"
-                        :value="row.id"
-                        :disabled="model.attachments.some(x => x.asset_id === row.id)"
-                    >
-                        {{ row.name }} ({{ Math.ceil(row.size_bytes / 1024) }} КиБ)
-                    </option>
-                </select></label
+                    {{ row.name }} ({{ Math.ceil(row.size_bytes / 1024) }} КиБ)
+                </option></select
             ><button
                 v-if="mediaCursor"
                 type="button"

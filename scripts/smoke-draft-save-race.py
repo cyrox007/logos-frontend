@@ -220,15 +220,15 @@ def check_archive_editor(origin,browser,width):
         page.get_by_text('Рубрики, тип и происхождение материала',exact=True).click()
         page.locator('#secondary-categories').select_option([public_smoke.SECONDARY['id']]);page.locator('#publication-type').select_option(typ['id']);page.locator('#publication-origin').select_option('author');page.locator('#checked-on').fill('2026-12-20')
         page.get_by_text('Произведения, цитирование и приложения',exact=True).click()
-        page.get_by_label('Добавить произведение',exact=True).select_option(work['id']);page.get_by_label('Предупредить о спойлерах перед текстом').check()
-        page.get_by_role('button',name='Добавить библейскую ссылку',exact=True).click();page.get_by_label('Книга',exact=True).select_option('Матфей');page.get_by_label('Глава',exact=True).fill('6');page.get_by_label('Стих с',exact=True).fill('9');page.get_by_label('по',exact=True).fill('13')
-        page.get_by_role('button',name='Найти файл',exact=True).click();page.get_by_label('Добавить приложение',exact=True).select_option(NEW);page.get_by_label('Описание',exact=True).last.fill('Учебная памятка')
+        expect(page.locator('#context-work')).to_have_accessible_name('Добавить произведение');page.locator('#context-work').select_option(work['id']);page.get_by_label('Предупредить о спойлерах перед текстом').check()
+        page.get_by_role('button',name='Добавить библейскую ссылку',exact=True).click();expect(page.locator('#context-book-0')).to_have_accessible_name('Книга');page.locator('#context-book-0').select_option('Матфей');page.locator('#context-chapter-0').fill('6');page.locator('#context-verse-start-0').fill('9');page.locator('#context-verse-end-0').fill('13')
+        page.get_by_role('button',name='Найти файл',exact=True).click();expect(page.locator('#context-attachment')).to_have_accessible_name('Добавить приложение');page.locator('#context-attachment').select_option(NEW);page.locator('#context-attachment-description-0').fill('Учебная памятка')
         save=page.get_by_role('button',name='Сохранить метаданные рабочей версии',exact=True);expect(save).to_be_enabled();save.click();expect(page.get_by_text('Черновик сохранён · версия 2',exact=True)).to_be_visible()
         assert len(writes)==1;m=writes[0]['metadata'];assert m['additional_category_ids']==[public_smoke.SECONDARY['id']] and m['classification']['checked_on']=='2026-12-20' and m['reading_context']['work_ids']==[work['id']]
         assert m['reading_context']['scripture'][0]['verse_start']==9 and m['reading_context']['scripture'][0]['verse_end']==13 and m['reading_context']['attachments'][0]['asset_id']==NEW
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
         page.goto(origin+'/editor/collections');page.get_by_role('button',name='Подготовить «Приход в информационном пространстве»',exact=True).click();expect(page.get_by_label('Название',exact=True)).to_have_value('Приход в информационном пространстве')
-        page.get_by_label('Добавить материал',exact=True).first.select_option(UID);page.get_by_role('button',name='Сохранить подборку',exact=True).click();expect(page.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
+        expect(page.locator('#collection-material-0')).to_have_accessible_name('Добавить материал');page.locator('#collection-material-0').select_option(UID);page.get_by_role('button',name='Сохранить подборку',exact=True).click();expect(page.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
         assert len(collections)==1 and not collections[0]['is_visible'] and collections[0]['kind']=='course' and collections[0]['sections'][0]['publication_ids']==[UID]
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
         assert not errors,errors
