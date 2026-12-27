@@ -164,30 +164,32 @@
             </div>
             <label
                 >Перевод<input
+                    :id="'context-translation-' + i"
                     :value="row.translation"
                     maxlength="160"
                     :disabled="disabled"
                     @input="update('scripture', i, { translation: $event.target.value })"
             /></label>
-            <label
-                >Источник из библиографии<select
-                    :value="row.source_id || ''"
-                    :disabled="disabled"
-                    @change="
-                        update('scripture', i, {
-                            source_id: $event.target.value || null,
-                            verified: false
-                        })
-                    "
-                >
-                    <option value="">Не указан</option>
-                    <option v-for="source in sources" :key="source.id" :value="source.id">
-                        {{ source.description }}
-                    </option>
-                </select></label
+            <label :for="'context-source-' + i">Источник из библиографии</label
+            ><select
+                :id="'context-source-' + i"
+                :value="row.source_id || ''"
+                :disabled="disabled"
+                @change="
+                    update('scripture', i, {
+                        source_id: $event.target.value || null,
+                        verified: false
+                    })
+                "
             >
+                <option value="">Не указан</option>
+                <option v-for="source in sources" :key="source.id" :value="source.id">
+                    {{ source.description }}
+                </option>
+            </select>
             <label
                 >Проверенный текст (необязательно)<textarea
+                    :id="'context-excerpt-' + i"
                     :value="row.excerpt"
                     maxlength="2000"
                     :disabled="disabled"
@@ -198,6 +200,7 @@
             </label>
             <label
                 ><input
+                    :id="'context-verified-' + i"
                     type="checkbox"
                     :checked="row.verified"
                     :disabled="disabled || !row.excerpt || !row.source_id || !row.translation"
@@ -353,6 +356,7 @@
 <script setup>
 import { ref } from 'vue';
 import PublicContentService from '@/API/PublicContentService';
+import { changeScripture } from '@/domain/editor-reading-context.mjs';
 const props = defineProps({
     model: Object,
     initialWorks: { type: Array, default: () => [] },
@@ -398,7 +402,15 @@ function change(fields) {
     emit('change', { ...props.model, ...fields });
 }
 function update(kind, i, fields) {
-    change({ [kind]: props.model[kind].map((row, j) => (j === i ? { ...row, ...fields } : row)) });
+    change({
+        [kind]: props.model[kind].map((row, j) =>
+            j === i
+                ? kind === 'scripture'
+                    ? changeScripture(row, fields)
+                    : { ...row, ...fields }
+                : row
+        )
+    });
 }
 function remove(kind, i) {
     change({ [kind]: props.model[kind].filter((_, j) => j !== i) });
