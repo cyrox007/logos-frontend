@@ -249,17 +249,17 @@ async function request(path, method = 'GET', body) {
     }
     return data;
 }
+function collectionPage(before = null) {
+    return request(
+        'registry/collections' + (before ? '?before=' + encodeURIComponent(before) : '')
+    );
+}
 async function loadCollections(more = false) {
     if (!secure) return;
     busy.value = true;
     error.value = '';
     try {
-        const data = await request(
-            'registry/collections' +
-                (more && nextCollection.value
-                    ? '?before=' + encodeURIComponent(nextCollection.value)
-                    : '')
-        );
+        const data = await collectionPage(more ? nextCollection.value : null);
         collections.value = [...(more ? collections.value : []), ...data.items];
         nextCollection.value = data.next_before;
         loaded.value = true;
@@ -314,13 +314,42 @@ async function reloadSelected() {
     const id = selected.value;
     if (!id || busy.value || !window.confirm('Заменить несохранённые правки актуальной версией?'))
         return;
-    if (!(await loadCollections())) return;
-    if (!collections.value.some(row => row.id === id)) {
-        error.value = 'Подборка не найдена в списке. Несохранённые правки сохранены в форме.';
-        return;
+    const originalDraft = draft.value;
+    const originalVersion = formVersion.value;
+    const originalSnapshot = JSON.stringify(originalDraft);
+    const stillCurrent = () =>
+        selected.value === id &&
+        formVersion.value === originalVersion &&
+        draft.value === originalDraft &&
+        JSON.stringify(draft.value) === originalSnapshot;
+    busy.value = true;
+    error.value = '';
+    notice.value = '';
+    try {
+        // The existing server contract permits at most 100 collections, 50 per page.
+        // Do not commit a partial list or replace the version/draft on a failed page.
+        const first = await collectionPage();
+        let rows = first.items;
+        let cursor = first.next_before;
+        if (stillCurrent() && !rows.some(row => row.id === id) && cursor) {
+            const second = await collectionPage(cursor);
+            rows = [...rows, ...second.items];
+            cursor = second.next_before;
+        }
+        if (!stillCurrent()) return;
+        if (!rows.some(row => row.id === id)) {
+            error.value = 'Подборка не найдена в списке. Несохранённые правки сохранены в форме.';
+            return;
+        }
+        collections.value = rows;
+        nextCollection.value = cursor;
+        choose(id);
+        notice.value = 'Актуальная версия загружена.';
+    } catch (e) {
+        if (stillCurrent()) error.value = e.message;
+    } finally {
+        busy.value = false;
     }
-    choose(id);
-    notice.value = 'Актуальная версия загружена.';
 }
 function prepare(kind) {
     draft.value =

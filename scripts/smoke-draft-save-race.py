@@ -11,7 +11,7 @@ import ssl
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from http.server import ThreadingHTTPServer
 
 from playwright.sync_api import expect, sync_playwright
@@ -192,7 +192,7 @@ def check_archive_editor(origin,browser,width):
     typ={'id':'00000000-0000-4000-8000-000000000030','name':'Инструкция','review_date_applicable':True,'version':1}
     work={**public_smoke.WORK,'version':1}
     draft={'publication_id':UID,'version':1,'state_version':0,'published_version':None,'status':'draft','category_id':public_smoke.CATEGORY['id'],'title':'Учебная глава','content':'<p>Текст стенда</p>','cover_asset_id':None,'metadata':None}
-    writes=[];collections=[];collection_writes=[];errors=[];other_context=None;context=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
+    writes=[];collections=[];collection_writes=[];collection_reads=[];read_fault=None;hide_collection=False;hold_next=False;held=[];errors=[];other_context=None;context=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
     def handle(route):
         req=route.request
         if not req.url.startswith(origin+'/'):route.abort();return
@@ -211,9 +211,18 @@ def check_archive_editor(origin,browser,width):
             data=req.post_data_json;writes.append(data);m=data['metadata'];c=m['classification'];r=m['reading_context']
             draft.update(version=2,metadata={'authors':[],'bibliography':[public_smoke.SOURCE],'abstract':m['abstract'],'keywords':[], 'additional_category_ids':m['additional_category_ids'], 'classification':{'publication_type':typ,'origin':c['origin'],'origin_source_id':None,'checked_on':c['checked_on']},'reading_context':{'works':[work],'spoiler_warning':r['spoiler_warning'],'scripture':[dict(r['scripture'][0],reference='Матфей 6:9–13')],'patristic':[],'attachments':[{'asset_id':NEW,'description':r['attachments'][0]['description'],'name':'Учебная памятка.pdf','mime_type':'application/pdf','size_bytes':1024,'sha256':'0'*64}]}});reply(draft)
         elif path=='/api/editor/materials':reply({'items':[{'publication_id':UID,'title':'Учебная глава','status':'draft'},{'publication_id':NEW,'title':'Глава второго редактора','status':'draft'}],'next_before':None})
-        elif path=='/api/editor/registry/collections' and req.method=='GET':reply({'items':collections,'next_before':None})
+        elif path=='/api/editor/registry/collections' and req.method=='GET':
+            nonlocal hold_next
+            before=parse_qs(urlsplit(req.url).query).get('before',[None])[0];collection_reads.append(before)
+            if before and read_fault:reply({'detail':'Ошибка загрузки второй страницы'},read_fault);return
+            rows=sorted((row for row in collections if not hide_collection or row is not collections[0]),key=lambda row:row['id'])
+            if before:rows=[row for row in rows if row['id']>before]
+            data={'items':rows[:50],'next_before':rows[49]['id'] if len(rows)>50 else None}
+            if hold_next:
+                hold_next=False;held.append((route,data));return
+            reply(data)
         elif path=='/api/editor/registry/collections' and req.method=='POST':
-            row={'id':'00000000-0000-4000-8000-000000000031','version':1,**req.post_data_json};collections.append(row);reply(row,201)
+            row={'id':'00000000-0000-4000-8000-0000000000ff','version':1,**req.post_data_json};collections.append(row);reply(row,201)
         elif collections and path=='/api/editor/registry/collections/'+collections[0]['id'] and req.method=='PUT':
             data=req.post_data_json;collection_writes.append(data)
             if data['expected_version']!=collections[0]['version']:
@@ -264,6 +273,72 @@ def check_archive_editor(origin,browser,width):
         assert [x['expected_version'] for x in collection_writes]==[1,1,2]
         assert collections[0]['version']==3 and collections[0]['title']=='Согласованная правка' and collections[0]['sections'][0]['publication_ids']==[UID,NEW]
         print(f'PASS L22-R01 two editors width={width}: stale version rejected after list refresh; explicit reload; both chapters preserved')
+        # The server contract caps collections at 100 and returns 50 per cursor page.
+        # Keep the original successful course as the 51st item in UUID order.
+        collections.extend({'id':f'00000000-0000-4000-8000-{i:012x}','version':1,'slug':f'fixture-{i}',
+                            'title':f'Стенд {i:02d}','description':'','kind':'project','sort_order':0,
+                            'is_visible':False,'sections':[]} for i in range(1,51))
+        for editor in (page,other):
+            editor.goto(origin+'/editor/collections')
+            expect(editor.locator('#collection-selector option')).to_have_count(51)
+            editor.get_by_role('button',name='Ещё подборки',exact=True).click()
+            expect(editor.locator('#collection-selector option')).to_have_count(52)
+            editor.locator('#collection-selector').select_option(collection_id)
+        title=page.get_by_label('Название',exact=True);title.fill('Несохранённая правка на второй странице')
+        other.get_by_label('Название',exact=True).fill('Новая версия второго редактора')
+        other.get_by_role('button',name='Сохранить подборку',exact=True).click()
+        expect(other.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
+        assert collections[0]['version']==4
+        page.get_by_role('button',name='Обновить список',exact=True).click()
+        expect(page.get_by_role('button',name='Ещё подборки',exact=True)).to_be_visible()
+        expect(title).to_have_value('Несохранённая правка на второй странице')
+        page.get_by_role('button',name='Сохранить подборку',exact=True).click()
+        expect(page.get_by_role('alert')).to_contain_text('Ваши правки остались в форме')
+        assert collection_writes[-1]['expected_version']==3
+        reload=page.get_by_role('button',name='Загрузить актуальную версию',exact=True)
+        for fault in (503,401,403):
+            read_fault=fault;reads_before=len(collection_reads);reload.click()
+            expect(page.get_by_role('alert')).to_have_text('Ошибка загрузки второй страницы')
+            expect(title).to_have_value('Несохранённая правка на второй странице')
+            expect(page.locator('#collection-selector')).to_have_value(collection_id)
+            assert len(collection_reads)==reads_before+2 and collection_reads[-2] is None and collection_reads[-1] is not None
+        read_fault=None;hide_collection=True;reload.click()
+        expect(page.get_by_role('alert')).to_contain_text('Подборка не найдена')
+        expect(title).to_have_value('Несохранённая правка на второй странице')
+        hide_collection=False
+        page.get_by_role('button',name='Сохранить подборку',exact=True).click()
+        expect(page.get_by_role('alert')).to_contain_text('Ваши правки остались в форме')
+        assert collection_writes[-1]['expected_version']==3 and collections[0]['version']==4
+        expect(title).to_have_value('Несохранённая правка на второй странице')
+        # A stale response must not overwrite a changed selection. Normal UI is
+        # disabled while loading; deliberately dispatch a controlled change event.
+        hold_next=True
+        with page.expect_request(lambda request:urlsplit(request.url).path=='/api/editor/registry/collections' and request.method=='GET'):
+            reload.click()
+        expect(page.locator('#collection-selector')).to_be_disabled()
+        for _ in range(20):
+            if held:break
+            page.wait_for_timeout(20)
+        assert len(held)==1
+        replacement=collections[1]['id']
+        page.locator('#collection-selector').evaluate('(el,id) => { el.value=id; el.dispatchEvent(new Event("change", {bubbles:true})); }',replacement)
+        expect(title).to_have_value(collections[1]['title'])
+        pending,data=held.pop();pending.fulfill(status=200,json=data,headers={'Cache-Control':'no-store'})
+        expect(page.locator('#collection-selector')).to_be_enabled()
+        expect(page.locator('#collection-selector')).to_have_value(replacement)
+        expect(title).to_have_value(collections[1]['title'])
+        page.get_by_role('button',name='Ещё подборки',exact=True).click()
+        page.locator('#collection-selector').select_option(collection_id)
+        title.fill('Проверка загрузки второй страницы')
+        reads_before=len(collection_reads);reload.click()
+        expect(page.get_by_role('status')).to_have_text('Актуальная версия загружена.')
+        expect(title).to_have_value('Новая версия второго редактора')
+        expect(page.get_by_text('Глава второго редактора',exact=True)).to_be_visible()
+        assert len(collection_reads)==reads_before+2 and collection_reads[-2] is None and collection_reads[-1] is not None
+        title.fill('Согласованная правка второй страницы');page.get_by_role('button',name='Сохранить подборку',exact=True).click()
+        expect(page.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
+        assert collection_writes[-1]['expected_version']==4 and collections[0]['version']==5 and collections[0]['sections'][0]['publication_ids']==[UID,NEW]
+        print(f'PASS L22-P3 width={width}: #51 reload across 2 pages, 401/403/503 and deleted target preserve draft, stale selection protected, concurrent version stays correct')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
         assert not errors,errors
         print(f'PASS L19-L28 editor width={width}: actual classification/reading context draft payload, hidden course composition')
