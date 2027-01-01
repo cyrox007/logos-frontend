@@ -162,7 +162,7 @@ import {
     estimateReadingMinutes,
     recommendedCitation
 } from '@/domain/publication.mjs';
-import { ARTICLE_HEADINGS } from '@/domain/toc.mjs';
+import { articleHeadingEntries } from '@/domain/toc.mjs';
 import {
     BOOKMARK_LIMIT,
     publicationKey,
@@ -370,7 +370,7 @@ export default {
             root.addEventListener('load', this.scheduleActiveSection, true);
             this.tocItems = this.$refs.articleContent.buildToc();
             const headings = new Map(
-                Array.from(root.querySelectorAll(ARTICLE_HEADINGS)).map(el => [el.id, el])
+                articleHeadingEntries(root).map(({ heading }) => [heading.id, heading])
             );
             this.sectionNodes = new Map(this.tocItems.map(({ id }) => [id, headings.get(id)]));
             this.scrollToHash(this.$route.hash);
