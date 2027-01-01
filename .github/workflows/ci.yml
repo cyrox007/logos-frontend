@@ -62,6 +62,9 @@ jobs:
       - name: Проверить длинное публичное меню рубрик на реальном Chromium
         run: python scripts/smoke-public-menu.py --dist dist --port 19473
 
+      - name: Проверить начальный маршрут без вспышки публичной оболочки
+        run: python scripts/smoke-initial-route.py --dist dist --editor ${{ matrix.editor }} --port 19473 --screenshots initial-route-screenshots
+
       - name: Проверить настраиваемый вход редактора в реальном Chromium
         run: python scripts/smoke-editor-entry.py --dist dist --editor ${{ matrix.editor }} --port 19473
 
@@ -76,6 +79,16 @@ jobs:
       - name: Проверить общую редакционную оболочку и роли
         if: matrix.editor == '1'
         run: python scripts/smoke-editor-shell.py --dist dist --port 19473 --screenshots editor-shell-screenshots
+
+      - name: Проверить изменение адреса входа из настроек редакции
+        if: matrix.editor == '1'
+        run: python scripts/smoke-entry-setting.py --dist dist --port 19473
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.editor == '1' && success()
+        with:
+          name: initial-route-synthetic-screenshots
+          path: initial-route-screenshots
 
       - uses: actions/upload-artifact@v4
         if: matrix.editor == '1' && success()
