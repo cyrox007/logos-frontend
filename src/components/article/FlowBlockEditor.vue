@@ -1,6 +1,6 @@
 <template>
     <div ref="root" class="flow-editor">
-        <div v-if="!steps.length" class="flow-editor__actions">
+        <div v-if="!steps.length && !compact" class="flow-editor__actions">
             <button
                 type="button"
                 class="button button--outline"
@@ -22,7 +22,7 @@
                 Изменить схему {{ index + 1 }}: {{ block.steps[0].title }}
             </button>
         </div>
-        <fieldset v-else :disabled="disabled" class="flow-editor__panel">
+        <fieldset v-else-if="steps.length" :disabled="disabled" class="flow-editor__panel">
             <legend>Вертикальная схема</legend>
             <p class="muted">Карточки идут сверху вниз. Стрелки добавляются автоматически.</p>
             <div v-for="(step, index) in steps" :key="step.key" class="flow-editor__step">
@@ -105,9 +105,10 @@ import {
 
 const props = defineProps({
     modelValue: { type: String, required: true },
-    disabled: { type: Boolean, default: false }
+    disabled: { type: Boolean, default: false },
+    compact: { type: Boolean, default: false }
 });
-const emit = defineEmits(['update:modelValue', 'editing-change']);
+const emit = defineEmits(['update:modelValue', 'editing-change', 'return-focus']);
 const root = ref(null);
 const steps = ref([]);
 const active = ref(null);
@@ -148,6 +149,10 @@ function close() {
     steps.value = [];
     error.value = '';
     emit('editing-change', false);
+    if (props.compact) {
+        nextTick(() => emit('return-focus'));
+        return;
+    }
     nextTick(() => {
         const edit =
             start === undefined
@@ -190,6 +195,23 @@ function apply() {
     }
     close();
 }
+const menuItems = computed(() =>
+    blocks.value.map((block, index) => ({
+        key: 'flow-edit:' + block.start,
+        label: 'Изменить схему ' + (index + 1) + ': ' + block.steps[0].title
+    }))
+);
+defineExpose({
+    menuItems,
+    openTool(tool) {
+        if (props.disabled || steps.value.length) return;
+        if (tool === 'flow') open();
+        else {
+            const block = blocks.value.find(item => 'flow-edit:' + item.start === tool);
+            if (block) open(block);
+        }
+    }
+});
 </script>
 
 <style scoped>

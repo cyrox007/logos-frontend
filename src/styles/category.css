@@ -17,6 +17,12 @@
     color: var(--color-text-muted);
     font-size: 17px;
 }
+/* The authored plain-text description keeps its paragraphs before and after Vue mounts. */
+.publication-list__header .category-description,
+.public-prerender .category-description {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
 .publication-list__toolbar {
     display: flex;
     align-items: center;
