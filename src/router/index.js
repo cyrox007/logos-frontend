@@ -83,27 +83,37 @@ if (process.env.VUE_APP_LOGOS_EDITOR === '1') {
                 path: `${editorPath}/settings`,
                 name: 'editor-settings',
                 component: () => import('@/pages/EditorSiteSettingsPage.vue'),
-                sensitive: true
+                sensitive: true,
+                meta: { editor: true }
             },
-            { path: editorPath, name: 'editor-drafts', component: editor, sensitive: true },
+            {
+                path: editorPath,
+                name: 'editor-drafts',
+                component: editor,
+                sensitive: true,
+                meta: { editor: true }
+            },
             {
                 path: `${editorPath}/collections`,
                 name: 'editor-collections',
                 component: () => import('@/pages/EditorCollectionsPage.vue'),
-                sensitive: true
+                sensitive: true,
+                meta: { editor: true }
             },
             {
                 path: `${editorPath}/categories`,
                 name: 'editor-categories',
                 component: () => import('@/pages/EditorCategoriesPage.vue'),
-                sensitive: true
+                sensitive: true,
+                meta: { editor: true }
             },
             {
                 path: `${editorPath}/drafts/:uid`,
                 name: 'editor-draft',
                 component: editor,
                 props: true,
-                sensitive: true
+                sensitive: true,
+                meta: { editor: true }
             }
         );
     }

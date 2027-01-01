@@ -1,145 +1,160 @@
 <template>
-    <main class="container publication-list">
-        <PageBreadcrumbs
-            :items="[{ label: 'Редакция', to: { name: 'editor-drafts' } }, { label: 'Рубрики' }]"
-        />
-        <header class="publication-list__header">
-            <h1>Рубрики</h1>
-            <p>
-                Создавайте рубрики, меняйте их адреса и видимость. Перенос материала выполняется в
-                редакторе материала до публикации.
+    <EditorShell ref="editorShell">
+        <main class="container publication-list">
+            <PageBreadcrumbs
+                :items="[
+                    { label: 'Редакция', to: { name: 'editor-drafts' } },
+                    { label: 'Рубрики' }
+                ]"
+            />
+            <header class="publication-list__header">
+                <h1>Рубрики</h1>
+                <p>
+                    Создавайте рубрики, меняйте их адреса и видимость. Перенос материала выполняется
+                    в редакторе материала до публикации.
+                </p>
+            </header>
+            <p class="muted">
+                Рекомендуемые направления: библейское, теоретическое, практическое и историческое
+                богословие. В практическом: гомилетика, нравственное и пастырское богословие.
+                Создайте нужные рубрики без изменения существующих адресов.
             </p>
-        </header>
-        <p class="muted">
-            Рекомендуемые направления: библейское, теоретическое, практическое и историческое
-            богословие. В практическом: гомилетика, нравственное и пастырское богословие. Создайте
-            нужные рубрики без изменения существующих адресов.
-        </p>
-        <p v-if="message" role="status">{{ message }}</p>
-        <AsyncState
-            v-if="error"
-            type="error"
-            title="Не удалось выполнить операцию"
-            :message="error"
-            action-label="Обновить список"
-            @action="load"
-        />
-        <form v-if="loaded" class="category-form" @submit.prevent="create">
-            <h2>Новая рубрика</h2>
-            <label>Название<input v-model="fresh.title" required maxlength="50" /></label>
-            <label
-                >Адрес<input
-                    v-model="fresh.slug"
-                    required
-                    maxlength="255"
-                    pattern="[a-z0-9]+(-[a-z0-9]+)*"
-            /></label>
-            <label
-                >Родительская рубрика<select v-model="fresh.parent_id">
-                    <option :value="null">Нет</option>
-                    <option v-for="row in items" :key="row.id" :value="row.id">
-                        {{ row.title }}
-                    </option>
-                </select></label
-            >
-            <button type="submit" class="button button--primary" :disabled="busy">Создать</button>
-        </form>
-        <div v-if="loaded" class="category-form">
-            <h2>Управление рубриками</h2>
-            <label
-                >Рубрика<select
-                    id="managed-category"
-                    aria-label="Рубрика"
-                    v-model="selectedId"
-                    @change="choose"
-                >
-                    <option value="">Выберите рубрику</option>
-                    <option v-for="row in items" :key="row.id" :value="row.id">
-                        {{ row.title }} / {{ row.slug }}
-                    </option>
-                </select></label
-            >
-            <form v-if="draft" class="category-form" @submit.prevent="save">
-                <label>Название<input v-model="draft.title" required maxlength="50" /></label>
+            <p v-if="message" role="status">{{ message }}</p>
+            <AsyncState
+                v-if="error"
+                type="error"
+                title="Не удалось выполнить операцию"
+                :message="error"
+                action-label="Обновить список"
+                @action="load"
+            />
+            <form v-if="loaded" class="category-form" @submit.prevent="create">
+                <h2>Новая рубрика</h2>
+                <label>Название<input v-model="fresh.title" required maxlength="50" /></label>
                 <label
                     >Адрес<input
-                        v-model="draft.slug"
+                        v-model="fresh.slug"
                         required
                         maxlength="255"
                         pattern="[a-z0-9]+(-[a-z0-9]+)*"
                 /></label>
-                <label>Описание<textarea v-model="draft.description" maxlength="4000" /></label>
-                <label>SEO-заголовок<input v-model="draft.seo_title" maxlength="255" /></label>
                 <label
-                    >SEO-описание<textarea v-model="draft.seo_description" maxlength="1000" />
-                </label>
-                <label
-                    >Родительская рубрика<select v-model="draft.parent_id">
+                    >Родительская рубрика<select v-model="fresh.parent_id">
                         <option :value="null">Нет</option>
-                        <option
-                            v-for="row in items.filter(item => item.id !== selectedId)"
-                            :key="row.id"
-                            :value="row.id"
-                        >
+                        <option v-for="row in items" :key="row.id" :value="row.id">
                             {{ row.title }}
                         </option>
                     </select></label
                 >
+                <button type="submit" class="button button--primary" :disabled="busy">
+                    Создать
+                </button>
+            </form>
+            <div v-if="loaded" class="category-form">
+                <h2>Управление рубриками</h2>
                 <label
-                    >Порядок<input
-                        v-model.number="draft.sort_order"
-                        type="number"
-                        min="-10000"
-                        max="10000"
-                        required
-                /></label>
-                <label><input v-model="draft.is_visible" type="checkbox" /> Видна в каталоге</label>
-                <div class="publication-list__toolbar">
-                    <button class="button button--primary" type="submit" :disabled="busy">
-                        Сохранить
-                    </button>
+                    >Рубрика<select
+                        id="managed-category"
+                        aria-label="Рубрика"
+                        v-model="selectedId"
+                        @change="choose"
+                    >
+                        <option value="">Выберите рубрику</option>
+                        <option v-for="row in items" :key="row.id" :value="row.id">
+                            {{ row.title }} / {{ row.slug }}
+                        </option>
+                    </select></label
+                >
+                <form v-if="draft" class="category-form" @submit.prevent="save">
+                    <label>Название<input v-model="draft.title" required maxlength="50" /></label>
+                    <label
+                        >Адрес<input
+                            v-model="draft.slug"
+                            required
+                            maxlength="255"
+                            pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                    /></label>
+                    <label>Описание<textarea v-model="draft.description" maxlength="4000" /></label>
+                    <label>SEO-заголовок<input v-model="draft.seo_title" maxlength="255" /></label>
+                    <label
+                        >SEO-описание<textarea v-model="draft.seo_description" maxlength="1000" />
+                    </label>
+                    <label
+                        >Родительская рубрика<select v-model="draft.parent_id">
+                            <option :value="null">Нет</option>
+                            <option
+                                v-for="row in items.filter(item => item.id !== selectedId)"
+                                :key="row.id"
+                                :value="row.id"
+                            >
+                                {{ row.title }}
+                            </option>
+                        </select></label
+                    >
+                    <label
+                        >Порядок<input
+                            v-model.number="draft.sort_order"
+                            type="number"
+                            min="-10000"
+                            max="10000"
+                            required
+                    /></label>
+                    <label
+                        ><input v-model="draft.is_visible" type="checkbox" /> Видна в
+                        каталоге</label
+                    >
+                    <div class="publication-list__toolbar">
+                        <button class="button button--primary" type="submit" :disabled="busy">
+                            Сохранить
+                        </button>
+                        <button
+                            class="button button--outline"
+                            type="button"
+                            :disabled="busy"
+                            @click="remove"
+                        >
+                            Удалить неиспользуемую рубрику
+                        </button>
+                    </div>
+                </form>
+                <form v-if="draft" class="category-form" @submit.prevent="saveCover">
+                    <h3>Обложка рубрики</h3>
+                    <label>Поиск изображения<input v-model="coverSearch" maxlength="120" /></label>
                     <button
                         class="button button--outline"
                         type="button"
                         :disabled="busy"
-                        @click="remove"
+                        @click="findCovers"
                     >
-                        Удалить неиспользуемую рубрику
+                        Найти изображения
                     </button>
-                </div>
-            </form>
-            <form v-if="draft" class="category-form" @submit.prevent="saveCover">
-                <h3>Обложка рубрики</h3>
-                <label>Поиск изображения<input v-model="coverSearch" maxlength="120" /></label>
-                <button
-                    class="button button--outline"
-                    type="button"
-                    :disabled="busy"
-                    @click="findCovers"
-                >
-                    Найти изображения
-                </button>
-                <label
-                    >Изображение<select v-model="selectedCover" aria-label="Изображение обложки">
-                        <option value="">Без обложки</option>
-                        <option v-for="row in covers" :key="row.id" :value="row.id">
-                            {{ row.name }}
-                        </option>
-                    </select></label
-                >
-                <label>Альтернативный текст<input v-model="coverAlt" maxlength="300" /></label>
-                <label
-                    ><input v-model="confirmCover" type="checkbox" required /> Подтверждаю изменение
-                    публичной обложки выбранной рубрики</label
-                >
-                <button class="button button--primary" :disabled="busy || !confirmCover">
-                    Изменить обложку
-                </button>
-            </form>
-        </div>
-    </main>
+                    <label
+                        >Изображение<select
+                            v-model="selectedCover"
+                            aria-label="Изображение обложки"
+                        >
+                            <option value="">Без обложки</option>
+                            <option v-for="row in covers" :key="row.id" :value="row.id">
+                                {{ row.name }}
+                            </option>
+                        </select></label
+                    >
+                    <label>Альтернативный текст<input v-model="coverAlt" maxlength="300" /></label>
+                    <label
+                        ><input v-model="confirmCover" type="checkbox" required /> Подтверждаю
+                        изменение публичной обложки выбранной рубрики</label
+                    >
+                    <button class="button button--primary" :disabled="busy || !confirmCover">
+                        Изменить обложку
+                    </button>
+                </form>
+            </div>
+        </main>
+    </EditorShell>
 </template>
 <script setup>
+import EditorShell from '@/components/editor/EditorShell.vue';
+
 import { onMounted, ref } from 'vue';
 import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
@@ -156,6 +171,7 @@ const coverSearch = ref(''),
     selectedCover = ref(''),
     coverAlt = ref(''),
     confirmCover = ref(false);
+const editorShell = ref(null);
 async function findCovers() {
     busy.value = true;
     error.value = '';
@@ -165,6 +181,7 @@ async function findCovers() {
             { credentials: 'same-origin', cache: 'no-store', redirect: 'error' }
         );
         if (!response.ok) throw new Error('Медиатека недоступна');
+        if ([401, 403].includes(response.status)) editorShell.value?.invalidate();
         const result = await response.json();
         covers.value = result.items.filter(
             row =>
@@ -205,6 +222,7 @@ async function request(path = '', method = 'GET', payload) {
         headers: payload ? { 'Content-Type': 'application/json' } : {},
         body: payload ? JSON.stringify(payload) : undefined
     });
+    if ([401, 403].includes(response.status)) editorShell.value?.invalidate();
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || 'Проверьте доступ к редакции.');
     return data;

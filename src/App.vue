@@ -1,8 +1,13 @@
 <template>
     <div class="site-shell">
-        <SiteHeader />
+        <SiteHeader v-if="!$route.meta.editor" />
         <Transition name="brand-intro">
-            <div v-if="showIntro" class="brand-intro" role="status" aria-live="polite">
+            <div
+                v-if="showIntro && !$route.meta.editor"
+                class="brand-intro"
+                role="status"
+                aria-live="polite"
+            >
                 <div class="brand-intro__panel">
                     <span class="sr-only">Загружаем библиотеку Logos…</span>
                     <KnowledgeLoader variant="full" />
@@ -18,7 +23,7 @@
                 />
             </Transition>
         </router-view>
-        <SiteFooter />
+        <SiteFooter v-if="!$route.meta.editor" />
     </div>
 </template>
 

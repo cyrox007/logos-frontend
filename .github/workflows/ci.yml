@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master, feat/editor-draft-workspace, feature/editor-category-form]
+    branches: [master, feat/editor-draft-workspace, feature/editor-category-form, feat/configurable-editor-entry]
   workflow_dispatch:
 
 permissions:
@@ -69,3 +69,13 @@ jobs:
       - name: Проверить восстановление сохранения обложки и лимит метаданных
         if: matrix.editor == '1'
         run: python scripts/smoke-draft-save-race.py --dist dist --port 19473
+
+      - name: Проверить общую редакционную оболочку и роли
+        if: matrix.editor == '1'
+        run: python scripts/smoke-editor-shell.py --dist dist --port 19473 --screenshots editor-shell-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.editor == '1' && success()
+        with:
+          name: editor-shell-synthetic-screenshots
+          path: editor-shell-screenshots
