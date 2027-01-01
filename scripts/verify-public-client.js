@@ -68,7 +68,7 @@ const checks = [
                 !['/login', '/registration', '/panel/', '/profile'].some(x => router.includes(x)) &&
                 router.includes("process.env.VUE_APP_LOGOS_EDITOR === '1'") &&
                 router.indexOf("process.env.VUE_APP_LOGOS_EDITOR === '1'") <
-                    router.indexOf("path: '/editor/drafts/:uid'") &&
+                    router.indexOf('path: `${editorPath}/drafts/:uid`') &&
                 [
                     'src/pages/LoginPage.vue',
                     'src/API/AuthService.js',

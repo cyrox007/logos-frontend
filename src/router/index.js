@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
+import { resolveEditorEntryPath } from '@/domain/editor-entry-path.mjs';
 
 import HomePage from '@/pages/HomePage.vue';
 import CatalogPage from '@/pages/CatalogPage.vue';
@@ -73,26 +74,39 @@ const routes = [
 // Не регистрируем маршрут редактора в обычной сборке. Включение только для
 // стенда с тем же HTTPS-origin и отдельно настроенным API редактора.
 if (process.env.VUE_APP_LOGOS_EDITOR === '1') {
-    const editor = () => import('@/pages/EditorDraftPage.vue');
-    routes.push(
-        {
-            path: '/editor/settings',
-            name: 'editor-settings',
-            component: () => import('@/pages/EditorSiteSettingsPage.vue')
-        },
-        { path: '/editor', name: 'editor-drafts', component: editor },
-        {
-            path: '/editor/collections',
-            name: 'editor-collections',
-            component: () => import('@/pages/EditorCollectionsPage.vue')
-        },
-        {
-            path: '/editor/categories',
-            name: 'editor-categories',
-            component: () => import('@/pages/EditorCategoriesPage.vue')
-        },
-        { path: '/editor/drafts/:uid', name: 'editor-draft', component: editor, props: true }
-    );
+    const meta = document.querySelector('meta[name="logos-editor-entry-path"]');
+    const editorPath = resolveEditorEntryPath(meta ? meta.content : undefined);
+    if (editorPath) {
+        const editor = () => import('@/pages/EditorDraftPage.vue');
+        routes.push(
+            {
+                path: `${editorPath}/settings`,
+                name: 'editor-settings',
+                component: () => import('@/pages/EditorSiteSettingsPage.vue'),
+                sensitive: true
+            },
+            { path: editorPath, name: 'editor-drafts', component: editor, sensitive: true },
+            {
+                path: `${editorPath}/collections`,
+                name: 'editor-collections',
+                component: () => import('@/pages/EditorCollectionsPage.vue'),
+                sensitive: true
+            },
+            {
+                path: `${editorPath}/categories`,
+                name: 'editor-categories',
+                component: () => import('@/pages/EditorCategoriesPage.vue'),
+                sensitive: true
+            },
+            {
+                path: `${editorPath}/drafts/:uid`,
+                name: 'editor-draft',
+                component: editor,
+                props: true,
+                sensitive: true
+            }
+        );
+    }
 }
 routes.push({ path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundPage });
 
