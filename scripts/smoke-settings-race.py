@@ -152,6 +152,7 @@ def run_browser(origin, fixture):
             context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
             page = context.new_page()
             page.goto(origin + "/editor/settings")
+            page.get_by_role("tab", name="Страницы", exact=True).click()
             heading = page.get_by_role("heading", name="Информационные страницы")
             expect(heading).to_be_visible()
             form = page.locator("form").filter(has=heading)
