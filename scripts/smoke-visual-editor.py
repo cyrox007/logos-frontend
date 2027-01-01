@@ -48,20 +48,27 @@ def paste(page,html):
 def check(browser,origin,width,shots):
     draft={'publication_id':UID,'title':'Источники церковной истории','content':RICH,'version':1,'state_version':0,'status':'draft','published_version':None,'category_id':ROOT,'cover_asset_id':None,'metadata':None}
     writes=[];errors=[];external=[]
+    session={'actor':UID,'deny_preview':False}
     ctx=browser.new_context(viewport={'width':width,'height':968},ignore_https_errors=True)
     def handle(route):
         req=route.request;path=urlsplit(req.url).path
         if not req.url.startswith(origin+'/'):external.append(req.url);route.abort();return
         if not path.startswith('/api/editor/'):route.continue_();return
         def reply(data,status=200):route.fulfill(status=status,json=data,headers={'Cache-Control':'no-store'})
-        if path=='/api/editor/me':reply({'uid':UID,'role':'admin','permissions':fixtures.PERMISSIONS})
+        if path=='/api/editor/me':reply({'uid':session['actor'],'role':'admin','permissions':fixtures.PERMISSIONS})
+        elif path=='/api/editor/session/password':
+            session['actor']='00000000-0000-4000-8000-000000000099';route.fulfill(status=204,body='')
         elif path=='/api/editor/categories':reply({'items':fixtures.CATEGORIES})
         elif path=='/api/editor/materials':reply({'items':[dict(publication_id=UID,title=draft['title'],version=draft['version'],updated_at=fixtures.public_smoke.STAMP,status='draft')],'next_before':None})
         elif path=='/api/editor/settings/entry':reply({'enabled':False,'path':ENTRY,'version':None})
         elif path.endswith('/workflow'):reply({'publication_id':UID,'draft_version':draft['version'],'state_version':0,'workflow_version':0,'required':False,'status':'none','history':[]})
         elif path=='/api/editor/drafts/'+UID:
+            if session['deny_preview'] and urlsplit(req.url).query=='view=preview':
+                session['deny_preview']=False;reply({'detail':'Synthetic expired session'},401);return
             if req.method=='PUT':
-                data=req.post_data_json;writes.append(deepcopy(data));draft.update(title=data['title'],content=data['content'],version=draft['version']+1)
+                data=req.post_data_json;writes.append(deepcopy(data))
+                if data['expected_version']!=draft['version']:reply({'current_version':draft['version']},409);return
+                draft.update(title=data['title'],content=data['content'],version=draft['version']+1)
             reply(draft)
         elif path=='/api/editor/media':reply({'items':[{'id':i,'name':name,'mime_type':'image/png','is_public':False,'size_bytes':len(PNG)} for i,name in [(IMAGE,'Стендовая'),(NEW_IMAGE,'Новая иллюстрация')]],'next_before':None})
         elif path.startswith('/api/editor/media/') and path.endswith('/preview'):route.fulfill(status=200,content_type='image/png',body=PNG)
@@ -168,8 +175,20 @@ def check(browser,origin,width,shots):
         assert writes and writes[-1]['content']==value,writes
         expect(page.locator('.draft-save-toast')).to_contain_text('Черновик сохранён · версия')
         page.reload();expect(body).to_be_visible();assert source(page)==value
+        if width<=600:page.get_by_role('button',name='Формат',exact=True).click()
+        expect(page.get_by_role('button',name='Отменить',exact=True)).to_be_disabled()
+        if width<=600:page.keyboard.press('Escape')
         # Exact visual caret -> existing footnote and media insertion mechanisms.
         selector='#editor-body > p:nth-of-type(2)'
+        before_typing=source(page)
+        select_text(page,selector,16,16)
+        page.keyboard.insert_text(' проба')
+        typed_once=source(page)
+        assert before_typing!=typed_once
+        select_text(page,selector,22,22)
+        page.keyboard.insert_text(' далее')
+        typed_twice=source(page)
+        assert typed_once!=typed_twice
         select_text(page,selector,2,2)
         page.get_by_role('button',name='Сноска',exact=True).click()
         expect(page.locator('#editor-footnote')).to_be_focused()
@@ -179,6 +198,15 @@ def check(browser,origin,width,shots):
         assert re.search(r'От<sup><a href="#note-[0-9a-f]{32}">\[\*\]</a></sup>дельный',new_source),new_source
         assert 'Новая научная сноска' in new_source
         page.get_by_role('button',name='Закрыть сноски',exact=True).click()
+        # The local footnote is one history transaction, with both earlier
+        # native typing snapshots still reachable.
+        format_button('Отменить');assert page.evaluate('getSelection().anchorOffset')==2
+        assert source(page)==typed_twice
+        format_button('Отменить');assert source(page)==typed_once
+        format_button('Отменить');assert source(page)==before_typing
+        format_button('Повторить');assert source(page)==typed_once
+        format_button('Повторить');assert source(page)==typed_twice
+        format_button('Повторить');assert source(page)==new_source
         select_text(page,selector,1,1)
         open_insert('Изображение')
         page.get_by_role('button',name='Открыть медиатеку',exact=True).click()
@@ -191,6 +219,54 @@ def check(browser,origin,width,shots):
         final=source(page)
         assert re.search(r'инструментов\.</p>\s*<figure><img data-logos-editor-image="'+NEW_IMAGE+'" alt="Новая"><figcaption>Новая подпись</figcaption></figure>',final),final
         assert TABLE in final and FLOW in final and FIGURE in final and FOOTNOTE in final
+        # Parent image transaction shares the same history with the preceding
+        # footnote and native text. Edit and delete are separate entries.
+        format_button('Отменить');assert source(page)==new_source
+        format_button('Отменить');assert source(page)==typed_twice
+        format_button('Повторить');assert source(page)==new_source
+        format_button('Повторить');assert source(page)==final
+        def choose_media():
+            open_insert('Изображение')
+            toggle=page.get_by_role('button',name='Открыть медиатеку',exact=True)
+            if toggle.count():toggle.click()
+            page.locator('[data-media-id="'+NEW_IMAGE+'"]').click()
+        choose_media()
+        page.locator('#editor-media-alt').fill('Изменённый альтернативный текст')
+        page.get_by_role('button',name='Применить альтернативный текст',exact=True).click()
+        page.get_by_role('tab',name='Текст',exact=True).click()
+        image_edited=source(page);assert 'Изменённый альтернативный текст' in image_edited
+        format_button('Отменить');assert source(page)==final
+        format_button('Повторить');assert source(page)==image_edited
+        choose_media()
+        page.get_by_role('button',name='Убрать из черновика',exact=True).click()
+        page.get_by_role('tab',name='Текст',exact=True).click()
+        image_removed=source(page);assert NEW_IMAGE not in image_removed
+        format_button('Отменить');assert source(page)==image_edited
+        format_button('Повторить');assert source(page)==image_removed
+        format_button('Отменить');assert source(page)==image_edited
+        # Divergent structured insertion invalidates redo, but its own undo
+        # and earlier typing/footnote/image entries remain available.
+        open_insert('Таблица')
+        pane=page.get_by_role('group',name='Таблица',exact=True)
+        for label,text in [('Заголовок столбца 1','Новый источник'),('Заголовок столбца 2','Год'),('Строка 1, столбец 1','Издание'),('Строка 1, столбец 2','1900')]:
+            pane.get_by_label(label,exact=True).fill(text)
+        pane.get_by_role('button',name='Вставить блок в материал',exact=True).click()
+        table_inserted=source(page);assert 'Новый источник' in table_inserted and table_inserted.count('data-logos-block="table"')==2
+        if width<=600:page.get_by_role('button',name='Формат',exact=True).click()
+        expect(page.get_by_role('button',name='Повторить',exact=True)).to_be_disabled()
+        if width<=600:page.keyboard.press('Escape')
+        format_button('Отменить');assert source(page)==image_edited
+        format_button('Отменить');assert source(page)==final
+        format_button('Повторить');assert source(page)==image_edited
+        format_button('Повторить');assert source(page)==table_inserted
+        open_insert('Изменить таблицу 4')
+        pane=page.get_by_role('group',name='Таблица',exact=True)
+        pane.get_by_label('Заголовок столбца 1',exact=True).fill('Изменённый источник')
+        pane.get_by_role('button',name='Применить изменения блока',exact=True).click()
+        table_edited=source(page);assert 'Изменённый источник' in table_edited
+        format_button('Отменить');assert source(page)==table_inserted
+        format_button('Повторить');assert source(page)==table_edited
+        final=table_edited
         # Invalid source remains dirty/inert and cannot trigger autosave or
         # manual save, even when viewing the visual surface again.
         page.get_by_role('button',name='HTML-исходник',exact=True).click()
@@ -215,8 +291,47 @@ def check(browser,origin,width,shots):
         if width<=600:page.get_by_role('button',name='Формат',exact=True).click()
         expect(page.get_by_role('button',name='Отменить',exact=True)).to_be_disabled()
         if width<=600:page.keyboard.press('Escape')
+        # An authoritative reset is not a local transaction even when the
+        # server snapshot contains byte-identical HTML.
+        select_text(page,selector,1,1);page.keyboard.insert_text(' Возврат')
+        authoritative=source(page)
+        draft.update(content=authoritative,version=draft['version']+1)
+        page.get_by_role('button',name='Сохранить черновик',exact=True).click()
+        page.get_by_role('button',name='Посмотреть версию сервера',exact=True).click()
+        page.once('dialog',lambda dialog:dialog.accept())
+        page.get_by_role('button',name='Отбросить мои правки',exact=True).click()
+        assert source(page)==authoritative
+        if width<=600:page.get_by_role('button',name='Формат',exact=True).click()
+        expect(page.get_by_role('button',name='Отменить',exact=True)).to_be_disabled()
+        expect(page.get_by_role('button',name='Повторить',exact=True)).to_be_disabled()
+        if width<=600:page.keyboard.press('Escape')
+        # An own confirmed save keeps local history. A real auth 401 then
+        # login as another fixture actor is a hard boundary even when the
+        # same article/HTML is returned by the authority.
+        select_text(page,selector,1,1);page.keyboard.insert_text(' Новая правка')
+        own_saved=source(page)
+        page.get_by_role('button',name='Сохранить черновик',exact=True).click()
+        expect(page.get_by_role('button',name='Предпросмотр статьи',exact=True)).to_be_enabled()
+        assert draft['content']==own_saved
+        if width<=600:page.get_by_role('button',name='Формат',exact=True).click()
+        expect(page.get_by_role('button',name='Отменить',exact=True)).to_be_enabled()
+        if width<=600:page.keyboard.press('Escape')
+        session['deny_preview']=True
+        page.get_by_role('button',name='Предпросмотр статьи',exact=True).click()
+        expect(page.locator('#editor-login')).to_be_visible()
+        page.locator('#editor-login').fill('synthetic-other')
+        page.locator('#editor-password').fill('fixture-only')
+        page.get_by_role('button',name='Войти',exact=True).click()
+        page.get_by_role('tab',name='Текст',exact=True).click()
+        expect(body).to_have_attribute('contenteditable','true')
+        assert source(page)==own_saved
+        if width<=600:page.get_by_role('button',name='Формат',exact=True).click()
+        expect(page.get_by_role('button',name='Отменить',exact=True)).to_be_disabled()
+        expect(page.get_by_role('button',name='Повторить',exact=True)).to_be_disabled()
+        if width<=600:page.keyboard.press('Escape')
         assert not external and not errors,(external,errors)
         print(f'PASS visual editor width={width}: exact untouched HTML, rich blocks stable, toolbar, undo/redo, malicious paste, save/reload; no pageerrors/external requests')
+        print(f'PASS R01 history width={width}: footnote + two native edits, caret, image insert/alt/remove, table insert/edit, divergent redo, own-save retention, same-HTML authoritative reset, 401/account switch, invalid source barrier')
     finally:ctx.close()
 
 def main():

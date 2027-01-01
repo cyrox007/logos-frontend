@@ -486,6 +486,8 @@ const inlineTools = [
     { command: 'superscript', label: 'Верхний индекс', tag: 'span', icon: 'x²' }
 ];
 let savedRange = null,
+    retainedSelection = null,
+    beforeEditSelection = null,
     current = props.modelValue,
     undoStack = [],
     redoStack = [];
@@ -494,43 +496,103 @@ function updateHistory() {
     undoable.value = !!undoStack.length;
     redoable.value = !!redoStack.length;
 }
-function pushHistory(stack, value) {
-    stack.push(value);
-    while (stack.length > 40 || stack.reduce((n, item) => n + item.length, 0) > 4 * 1024 * 1024)
+function pushHistory(stack, value, offsets = null) {
+    stack.push({ value, offsets });
+    while (
+        stack.length > 40 ||
+        stack.reduce((n, item) => n + item.value.length, 0) > 4 * 1024 * 1024
+    )
         stack.shift();
 }
-function load(value) {
+function resetHistory() {
+    undoStack = [];
+    redoStack = [];
+    savedRange = null;
+    retainedSelection = null;
+    beforeEditSelection = null;
+    updateHistory();
+}
+function parsedSource(value) {
     const result = prepareEditorHtml(value);
+    const canonical = serializeEditor(result.fragment).source;
+    return {
+        fragment: result.fragment,
+        valid:
+            !result.changed &&
+            (value === canonical || translateEditorOffset(value, canonical, 0) !== null)
+    };
+}
+function load(value) {
+    const result = parsedSource(value);
     surface.value.replaceChildren(result.fragment);
     decorateEditor(surface.value);
-    const canonical = serializeEditor(surface.value).source;
     // Browser repairs (e.g. missing table wrappers/unbalanced tags) cannot
     // silently rewrite the stored document merely by opening or typing.
-    legacy.value =
-        result.changed ||
-        (value !== canonical && translateEditorOffset(value, canonical, 0) === null);
+    legacy.value = !result.valid;
     savedRange = null;
+    retainedSelection = null;
+    beforeEditSelection = null;
 }
 function change(value, rememberPrevious = true) {
-    if (value === current) return;
+    if (value === current) {
+        beforeEditSelection = null;
+        return;
+    }
     if (rememberPrevious) {
-        pushHistory(undoStack, current);
+        pushHistory(undoStack, current, beforeEditSelection);
         redoStack = [];
     }
+    beforeEditSelection = null;
     current = value;
     updateHistory();
     emit('update:modelValue', value);
+}
+// Only the parent's explicit local tool command may extend visual history.
+// Arbitrary prop changes remain authoritative loads and never receive this
+// treatment, even if they happen to have identical editorial HTML.
+function applyLocalTransaction(previous, next) {
+    if (previous === next) return;
+    if (
+        !surface.value ||
+        previous !== current ||
+        props.invalidSource ||
+        props.readonly ||
+        !parsedSource(previous).valid ||
+        !parsedSource(next).valid
+    ) {
+        resetHistory();
+        return;
+    }
+    const offsets = captureOffsets();
+    pushHistory(undoStack, current, offsets);
+    redoStack = [];
+    current = next;
+    load(next);
+    if (offsets) {
+        // Preserve the actual selection only in unchanged prefix/suffix text.
+        // Never guess a caret inside a structurally replaced fragment.
+        const map = offset => {
+            if (previous.slice(0, offset) === next.slice(0, offset)) return offset;
+            const distance = previous.length - offset;
+            return previous.slice(offset) === next.slice(next.length - distance)
+                ? next.length - distance
+                : null;
+        };
+        const start = map(offsets.start),
+            end = map(offsets.end);
+        if (start !== null && end !== null && start >= 0 && end >= start && end <= next.length)
+            retainedSelection = { start, end };
+    }
+    updateHistory();
 }
 watch(
     () => props.modelValue,
     value => {
         if (value === current || !surface.value) return;
-        // Parent block/media controls and accepted server revisions remain the sole
-        // owner of the source; never write stale DOM back after an external update.
+        // A server snapshot, restore, or other unclassified update is a new
+        // history boundary, not a local editing command.
         current = value;
-        undoStack = [];
-        redoStack = [];
-        updateHistory();
+        resetHistory();
         load(value);
     }
 );
@@ -551,6 +613,25 @@ function selection() {
         surface.value.contains(range.endContainer)
         ? range
         : null;
+}
+function captureOffsets() {
+    if (sourceMode.value && sourceInput.value)
+        return { start: sourceInput.value.selectionStart, end: sourceInput.value.selectionEnd };
+    const range = selection() || savedRange;
+    if (
+        !range ||
+        !surface.value.contains(range.startContainer) ||
+        !surface.value.contains(range.endContainer)
+    )
+        return retainedSelection;
+    const a = serializeEditor(surface.value, {
+        node: range.startContainer,
+        offset: range.startOffset
+    });
+    const b = serializeEditor(surface.value, { node: range.endContainer, offset: range.endOffset });
+    const start = translateEditorOffset(a.source, current, a.offset),
+        end = translateEditorOffset(b.source, current, b.offset);
+    return start === null || end === null ? null : { start, end };
 }
 function refreshTools() {
     if (!selection()) return;
@@ -575,6 +656,7 @@ function remember() {
     const range = selection();
     if (range) {
         savedRange = range.cloneRange();
+        retainedSelection = null;
         refreshTools();
     }
 }
@@ -588,6 +670,8 @@ function restoreRange() {
     ) {
         sel.removeAllRanges();
         sel.addRange(savedRange);
+    } else if (retainedSelection) {
+        setSelectionRange(retainedSelection.start, retainedSelection.end);
     } else if (!selection()) {
         const range = document.createRange();
         range.selectNodeContents(surface.value);
@@ -669,6 +753,7 @@ function command(name, value = null) {
     if (locked.value || sourceMode.value) return;
     restoreRange();
     if (protectedRange()) return;
+    beforeEditSelection = captureOffsets();
     document.execCommand(name, false, value);
     onInput();
 }
@@ -686,16 +771,27 @@ function paste(event) {
     command('insertHTML', serializeEditor(box).source);
 }
 function history(direction) {
-    if (locked.value || sourceMode.value) return;
+    if (locked.value || sourceMode.value || props.invalidSource) return;
     const from = direction === 'undo' ? undoStack : redoStack,
         to = direction === 'undo' ? redoStack : undoStack;
     if (!from.length) return;
-    pushHistory(to, current);
-    const value = from.pop();
-    load(value);
-    change(value, false);
+    const snapshot = from.at(-1);
+    // Defense in depth: no invalid source/legacy snapshot can enter the DOM
+    // through history, even if the caller changes in the future.
+    if (!parsedSource(snapshot.value).valid) {
+        resetHistory();
+        return;
+    }
+    pushHistory(to, current, captureOffsets());
+    from.pop();
+    load(snapshot.value);
+    change(snapshot.value, false);
     surface.value.focus({ preventScroll: true });
-    setSelectionRange(value.length, value.length);
+    const offsets = snapshot.offsets || {
+        start: snapshot.value.length,
+        end: snapshot.value.length
+    };
+    setSelectionRange(offsets.start, offsets.end);
     updateHistory();
 }
 const undo = () => history('undo'),
@@ -717,8 +813,9 @@ function beforeInput(event) {
     if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
         event.preventDefault();
         (event.inputType === 'historyUndo' ? undo : redo)();
-    } else if (locked.value || (event.inputType.startsWith('format') && protectedRange()))
+    } else if (locked.value || (event.inputType?.startsWith('format') && protectedRange()))
         event.preventDefault();
+    else if (!composing) beforeEditSelection = captureOffsets();
 }
 function onClick(event) {
     if (event.target.closest('a')) event.preventDefault();
@@ -767,8 +864,7 @@ function sourceChanged(event) {
     // Source textarea has its native editing history. Do not retain invalid
     // intermediate source as a visual undo snapshot (which could bypass the
     // source validation when undo is invoked after correction).
-    undoStack = [];
-    redoStack = [];
+    resetHistory();
     change(value, false);
     updateHistory();
 }
@@ -814,7 +910,7 @@ function setSelectionRange(start, end) {
     const canonical = serializeEditor(surface.value).source;
     const a = translateEditorOffset(current, canonical, start),
         b = translateEditorOffset(current, canonical, end);
-    if (a === null || b === null) return;
+    if (a === null || b === null || a > b) return;
     const left = editorBoundary(surface.value, a),
         right = editorBoundary(surface.value, b);
     const range = document.createRange();
@@ -826,6 +922,7 @@ function setSelectionRange(start, end) {
     savedRange = range.cloneRange();
 }
 const compositionStart = () => {
+        beforeEditSelection = captureOffsets();
         composing = true;
     },
     compositionEnd = () => {
@@ -858,7 +955,14 @@ onBeforeUnmount(() => {
     window.removeEventListener('resize', positionPopup);
     window.removeEventListener('scroll', positionPopup);
 });
-defineExpose({ focus, setSelectionRange, captureSelection: onBlur, focusInsert });
+defineExpose({
+    focus,
+    setSelectionRange,
+    captureSelection: onBlur,
+    focusInsert,
+    applyLocalTransaction,
+    resetHistory
+});
 </script>
 
 <style scoped>

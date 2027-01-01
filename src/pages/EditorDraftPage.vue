@@ -822,7 +822,8 @@
                             ref="flowBlockEditor"
                             compact
                             @return-focus="editorBody?.focusInsert()"
-                            v-model="content"
+                            :model-value="content"
+                            @update:model-value="applyLocalContent"
                             @editing-change="flowEditing = $event"
                             v-if="!articleBlockEditing"
                             :disabled="
@@ -839,7 +840,8 @@
                             ref="articleBlockEditor"
                             compact
                             @return-focus="editorBody?.focusInsert()"
-                            v-model="content"
+                            :model-value="content"
+                            @update:model-value="applyLocalContent"
                             @editing-change="articleBlockEditing = $event"
                             @navigation-insert="editorBody?.focus({ preventScroll: true })"
                             v-if="!flowEditing"
@@ -1666,6 +1668,17 @@ const publicationNotice = ref('');
 const needsLogin = ref(false);
 const authorized = ref(false);
 const capability = ref(null);
+watch(
+    [
+        authorized,
+        () => capability.value?.uid,
+        () => capability.value?.role,
+        () => capability.value?.permissions?.join(',')
+    ],
+    () => editorBody.value?.resetHistory(),
+    { flush: 'sync' }
+);
+
 const capabilityError = ref('');
 const adminSection = computed(() =>
     authorized.value && listMode
@@ -1739,6 +1752,7 @@ watch(createMode, async value => {
     titleInput.value?.focus();
 });
 function resetCreation() {
+    editorBody.value?.resetHistory();
     sourceInvalid.value = false;
     title.value = content.value = createSlug.value = createCategory.value = '';
     createSlugEdited.value = false;
@@ -2010,7 +2024,7 @@ async function commitFootnote(remove = false) {
     }
     selectFootnote('');
     footnoteSpot.value = null;
-    content.value = result.content;
+    applyLocalContent(result.content);
     await nextTick();
     if (props.uid === uid && content.value === result.content) {
         editorBody.value?.focus({ preventScroll: true });
@@ -2028,7 +2042,7 @@ async function insertImage(id, alt, caption, afterParagraph = false) {
     const block = draftImageBlock(id, alt, caption);
     if (!block) return;
     if (!afterParagraph) {
-        content.value += (content.value ? '\n\n' : '') + block;
+        applyLocalContent(content.value + (content.value ? '\n\n' : '') + block);
         return;
     }
     const end = imageParagraphEnd.value;
@@ -2038,7 +2052,7 @@ async function insertImage(id, alt, caption, afterParagraph = false) {
     const suffix = content.value.slice(end);
     const next = inserted + (suffix ? '\n\n' : '') + suffix;
     imageSpot.value = null;
-    content.value = next;
+    applyLocalContent(next);
     await nextTick();
     const input = editorBody.value;
     if (props.uid === uid && input && content.value === next) {
@@ -2047,20 +2061,36 @@ async function insertImage(id, alt, caption, afterParagraph = false) {
     }
 }
 
+// These are the only parent-driven local HTML editing commands. Keep
+// their content mutations in the visual undo chain; server loads still use
+// direct assignment, which the editor treats as an authority boundary.
+function applyLocalContent(next) {
+    if (
+        typeof next !== 'string' ||
+        next === content.value ||
+        sourceInvalid.value ||
+        !authorized.value ||
+        !hasPermission('write')
+    )
+        return;
+    editorBody.value?.applyLocalTransaction(content.value, next);
+    content.value = next;
+}
+
 function updateImageAlt(id, alt) {
-    if (canEditImage.value) content.value = updateDraftImageAlt(content.value, id, alt);
+    if (canEditImage.value) applyLocalContent(updateDraftImageAlt(content.value, id, alt));
 }
 
 function updateImageCaption(id, caption) {
-    if (canEditImage.value) content.value = updateDraftImageCaption(content.value, id, caption);
+    if (canEditImage.value) applyLocalContent(updateDraftImageCaption(content.value, id, caption));
 }
 
 function changeImagePair(id) {
-    if (canEditImage.value) content.value = toggleDraftImagePair(content.value, id);
+    if (canEditImage.value) applyLocalContent(toggleDraftImagePair(content.value, id));
 }
 
 function removeImage(id) {
-    if (canEditImage.value) content.value = removeDraftImage(content.value, id);
+    if (canEditImage.value) applyLocalContent(removeDraftImage(content.value, id));
 }
 
 const status = computed(() => {
@@ -2194,6 +2224,7 @@ function updatePublicationState(result) {
 }
 
 function accept(result) {
+    editorBody.value?.resetHistory();
     sourceInvalid.value = false;
     updatePublicationState(result);
     uncertainSave.value = null;
