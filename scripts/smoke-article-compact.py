@@ -74,7 +74,7 @@ def run(origin,dist,screens,baseline=False):
                 buttons=actions.get_by_role('button');expect(buttons).to_have_count(4)
                 bounds=buttons.evaluate_all('els=>els.map(e=>{let b=e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]})')
                 assert all(b[2]>=44 and b[3]>=44 for b in bounds) and len({round(b[1]) for b in bounds})==1,bounds
-                date=header.locator('time').bounding_box();minutes=header.locator('.article-reading-duration').bounding_box();assert abs(date['y']-minutes['y'])<=1,(date,minutes)
+                date,minutes=header.evaluate("el=>['time','.article-reading-duration'].map(selector=>{let b=el.querySelector(selector).getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:b.height}})");assert abs(date['y']-minutes['y'])<=1 and minutes['x']>=date['x']+date['width'],(date,minutes)
                 pdf=actions.get_by_role('button',name='Скачать PDF',exact=True);expect(pdf.get_by_text('PDF',exact=True)).to_be_visible();printer=actions.get_by_role('button',name='Печать',exact=True)
                 citation=actions.get_by_role('button',name='Копировать цитирование',exact=True);fragment=actions.get_by_role('button',name='Цитировать выделенный фрагмент',exact=True)
                 pdf.focus();expect(pdf).to_be_focused();page.keyboard.press('Tab');expect(printer).to_be_focused();page.keyboard.press('Enter');assert page.evaluate('window.__printed')==1
