@@ -148,3 +148,13 @@ jobs:
         with:
           name: editor-catalog-synthetic-screenshots
           path: editor-catalog-screenshots
+
+      - name: Проверить прямой импорт материала и восстановление загрузок
+        if: matrix.editor == '1'
+        run: python scripts/smoke-article-import.py --dist dist --port 19473 --screenshots article-import-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.editor == '1' && success()
+        with:
+          name: article-import-synthetic-screenshots
+          path: article-import-screenshots
