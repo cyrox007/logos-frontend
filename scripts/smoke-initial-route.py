@@ -43,7 +43,18 @@ def make_handler(dist,origin,state):
                 if gate.fail:return self.send_error(503)
             if path=='/projects/culture':
                 document=html.replace('</head>',f'<meta name="logos-editor-entry-path" content=""><link rel="canonical" href="{origin}/projects/culture"></head>',1)
-                document=document.replace('<div id="app"></div>','<div id="app"><main id="ssr-public-proof"><h1>Богословие и современная культура</h1><a href="/catalog">Каталог знаний</a></main></div>')
+                # Representative markup emitted by backend public_shell; the real PG/HTTPS
+                # backend contract separately verifies the authoritative settings and links.
+                document=re.sub(r'<noscript>.*?</noscript>','',document,flags=re.S)
+                root_links=''.join(f'<a href="/catalog/rubric-{i}">Рубрика стенда {i} — название материала</a>' for i in range(12))
+                document=document.replace('<div id="app"></div>', '<div id="app"><div class="site-shell public-prerender">'
+                    '<header class="site-header"><div class="site-header__topline"></div><div class="container site-header__inner">'
+                    '<a class="site-header__brand" href="/"><span class="site-header__brand-mark">λ</span><span class="site-header__brand-name">λόγος<small>православная библиотека</small></span></a>'
+                    '<nav class="site-header__nav" aria-label="Основная навигация"><a href="/">Главная</a>'+root_links+'</nav>'
+                    '<a class="site-header__action" href="/catalog">Исследовать</a></div></header>'
+                    '<main class="container" id="ssr-public-proof"><h1>Богословие и современная культура</h1><p>Описание стенда</p><a href="/catalog">Каталог знаний</a>'
+                    '<form action="/materials" method="get"><label>Поиск по архиву <input name="q" maxlength="160"></label><button>Найти</button></form></main>'
+                    '<footer class="footer"><div class="container footer__inner"><div class="footer__identity"><a class="footer__logo" href="/">λόγος</a><p>Православная библиотека</p></div><nav class="footer__links" aria-label="Навигация внизу страницы"><a href="/materials">Все материалы</a></nav></div></footer></div></div>')
                 body=document.encode();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
             return super().do_GET()
     return Handler
@@ -126,11 +137,44 @@ def check_editor(browser,origin,state,width,authorized,path,screens):
         state['gate']=None;ctx.close()
 
 
+def check_styled_public(page,width):
+    shell=page.locator('.public-prerender');expect(shell).to_be_visible()
+    expect(shell.locator('.site-header')).to_have_count(1);expect(shell.locator('.footer')).to_have_count(1)
+    nav=page.get_by_role('navigation',name='Основная навигация');expect(nav).to_be_visible()
+    assert nav.locator('a').count()==13
+    assert nav.evaluate('el=>el.scrollWidth <= el.clientWidth + 1')
+    assert page.locator('body').evaluate('el=>el.scrollWidth')<=width+1
+    assert shell.locator('h1').evaluate('el=>parseFloat(getComputedStyle(el).fontSize)')>=36
+    assert shell.locator('form input').evaluate('el=>el.getBoundingClientRect().height')>=48
+    expect(page.get_by_role('textbox',name='Поиск по архиву')).to_be_visible()
+    nav.locator('a').first.focus()
+    for _ in range(12):page.keyboard.press('Tab')
+    expect(nav.locator('a').last).to_be_focused()
+    # Scroll back to top after verifying last link remains keyboard reachable.
+    page.evaluate('window.scrollTo(0,0)')
+
+
+def check_no_js(browser,origin,width,screens):
+    ctx=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True,java_script_enabled=False)
+    page=ctx.new_page()
+    try:
+        page.goto(origin+'/projects/culture')
+        check_styled_public(page,width)
+        expect(page.locator('link[rel=canonical]')).to_have_attribute('href',origin+'/projects/culture')
+        screen(page,screens/f'public-no-js-{width}.png' if screens else None)
+        page.get_by_role('textbox',name='Поиск по архиву').fill('fixture')
+        page.get_by_role('button',name='Найти').click();expect(page).to_have_url(origin+'/materials?q=fixture')
+        print(f'PASS styled no-JS shell, native search and keyboard navigation {width}',flush=True)
+    finally:ctx.close()
+
+
 def check_public(browser,origin,state,width,screens):
     ctx,outside,editor_requests=context(browser,origin,width);page=ctx.new_page();gate=None
     try:
         gate=delayed(page,origin,'/projects/culture',state)
         expect(page.locator('#ssr-public-proof')).to_be_visible()
+        check_styled_public(page,width)
+        screen(page,screens/f'public-held-{width}.png' if screens else None)
         expect(page.locator('link[rel=canonical]')).to_have_attribute('href',origin+'/projects/culture')
         expect(page.locator('.route-bootstrap')).to_have_count(0)
         gate.release.set()
@@ -158,9 +202,11 @@ def check_public_error(browser,origin,state):
     try:
         gate=delayed(page,origin,'/projects/culture',state,fail=True)
         expect(page.locator('#ssr-public-proof')).to_be_visible()
+        check_styled_public(page,390)
         gate.release.set()
         expect(page.get_by_role('alert').filter(has_text='Не удалось загрузить страницу')).to_be_visible()
         expect(page.locator('#ssr-public-proof')).to_be_visible()
+        check_styled_public(page,390)
         expect(page.locator('link[rel=canonical]')).to_have_attribute('href',origin+'/projects/culture')
         expect(page.locator('.route-bootstrap--inline')).to_be_visible()
         state['gate']=None
@@ -213,7 +259,9 @@ def main():
                             check_editor(browser,origin,state,1280,True,ENTRY,args.screenshots)
                             check_editor(browser,origin,state,390,False,ENTRY+'/drafts/'+public_smoke.UID,args.screenshots)
                             check_error(browser,origin,state,args.screenshots)
-                        for width in (390,1280):check_public(browser,origin,state,width,args.screenshots)
+                        for width in (390,1151,1280):
+                            check_no_js(browser,origin,width,args.screenshots)
+                            check_public(browser,origin,state,width,args.screenshots)
                         check_public_error(browser,origin,state)
                     finally:browser.close()
             finally:server.shutdown();thread.join()

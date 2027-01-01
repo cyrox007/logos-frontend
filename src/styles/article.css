@@ -368,6 +368,50 @@
     color: var(--color-text-muted);
 }
 
+/* Captioned, authored diagrams retain their literal labels and lane structure.
+ * Canonical strong-only flow steps keep the existing decorative arrow. */
+.article-sheet__content
+    figure:has(
+        > ol[data-logos-block='flow'],
+        > table[data-logos-block='table'],
+        > .article-table-scroll
+    )
+    > figcaption {
+    margin: 0 0 12px;
+    color: var(--color-text);
+    font: 600 16px/1.5 var(--font-body);
+    text-align: left;
+}
+.article-sheet__content
+    figure:has(> figcaption)
+    > ol[data-logos-block='flow']
+    > li
+    + li:has(> b:first-child + strong)::before {
+    content: none;
+}
+.article-sheet__content
+    figure:has(> figcaption)
+    > ol[data-logos-block='flow']
+    > li
+    + li
+    > b:first-child:has(+ strong) {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: -29px;
+    line-height: 28px;
+    color: var(--color-text-muted);
+}
+/* Small comparison tables wrap inside the reading column. Existing five-plus
+ * column tables retain their scroll region and keyboard controls. */
+.article-sheet__content
+    figure:has(> figcaption)
+    > table[data-logos-block='table']:not(:has(> thead > tr > :nth-child(5))) {
+    display: table;
+    width: 100%;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+}
+
 .article-sheet__content ol.article-flow-graph {
     display: grid;
     gap: 0.6rem;
@@ -536,5 +580,149 @@
     .article-sheet p {
         orphans: 3;
         widows: 3;
+    }
+}
+
+/* Reader controls use the existing article aside; no changes to content flow. */
+.reader-progress {
+    position: fixed;
+    z-index: 31;
+    inset: 0 0 auto;
+    height: 3px;
+    background: var(--color-border);
+    pointer-events: none;
+}
+.reader-progress span {
+    display: block;
+    height: 100%;
+    background: var(--color-accent-dark);
+}
+.reader-tools {
+    min-width: 0;
+    position: relative;
+}
+.reader-tools__toggle {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    padding: 9px 13px;
+    min-height: 44px;
+    width: 100%;
+    border: 1px solid var(--color-border);
+    border-radius: 11px;
+    background: var(--color-surface);
+    color: var(--color-accent-dark);
+    font: 700 14px/1.3 var(--font-body);
+    cursor: pointer;
+}
+.reader-tools__toggle svg {
+    width: 18px;
+    height: 18px;
+    flex: none;
+}
+.reader-tools__panel {
+    margin-top: 6px;
+    padding: 13px;
+    border: 1px solid var(--color-border);
+    border-radius: 11px;
+    background: var(--color-surface);
+    min-width: 0;
+    max-height: 38dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    font-size: 13px;
+}
+.reader-tools__heading {
+    font-weight: 750;
+    margin-bottom: 8px;
+}
+.reader-tools__panel button {
+    font: inherit;
+    color: var(--color-accent-dark);
+    background: transparent;
+    cursor: pointer;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    min-height: 36px;
+}
+.reader-tools__add {
+    width: 100%;
+    font-weight: bold;
+}
+.reader-tools__list {
+    list-style: none;
+    padding: 0;
+    margin: 8px 0;
+}
+.reader-tools__list li {
+    display: flex;
+    gap: 5px;
+    margin: 5px 0;
+}
+.reader-tools__jump {
+    flex: 1;
+    text-align: left;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.reader-tools__remove {
+    flex: none;
+    min-width: 36px;
+}
+.reader-tools__note {
+    font-size: 12px;
+    color: var(--color-text-muted);
+    margin: 8px 0;
+}
+.reader-tools__notice {
+    color: var(--color-accent-dark);
+    margin: 8px 0;
+}
+.reader-tools__clear-link {
+    width: 100%;
+    text-decoration: underline;
+}
+.reader-tools__clear {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+@media (min-width: 951px) {
+    .article-aside {
+        max-height: calc(100dvh - 130px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+}
+@media (max-width: 950px) {
+    .reader-tools {
+        position: fixed;
+        inset-inline-start: max(16px, env(safe-area-inset-left));
+        inset-block-end: max(16px, env(safe-area-inset-bottom));
+        z-index: 21;
+    }
+    .reader-tools__toggle {
+        width: auto;
+        border-radius: 24px;
+        box-shadow: var(--shadow-soft);
+    }
+    .reader-tools__panel {
+        position: absolute;
+        bottom: calc(100% + 8px);
+        left: 0;
+        width: min(320px, calc(100vw - 32px));
+        max-height: min(55dvh, 360px);
+        box-shadow: var(--shadow-soft);
+    }
+    .reader-tools__panel button {
+        min-height: 44px;
+    }
+}
+
+@media print {
+    .reader-progress,
+    .reader-tools {
+        display: none !important;
     }
 }

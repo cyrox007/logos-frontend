@@ -20,6 +20,17 @@
                     @action="loadArticle"
                 />
                 <div v-else-if="article" key="article" class="article-page__layout">
+                    <div
+                        v-if="article.content"
+                        class="reader-progress"
+                        role="progressbar"
+                        aria-label="Прогресс чтения статьи"
+                        :aria-valuenow="readingPercent"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                    >
+                        <span :style="{ width: readingPercent + '%' }"></span>
+                    </div>
                     <article ref="articleSheet" class="article-sheet">
                         <ArticleHeader
                             :article="article"
@@ -120,6 +131,15 @@
                     <ArticleAside
                         :toc-items="tocItems"
                         :active-id="activeId"
+                        :can-bookmark="Boolean(bookmarkArticle && article.content)"
+                        :bookmarks="articleBookmarks"
+                        :bookmark-total="bookmarks.length"
+                        :bookmark-message="bookmarkMessage"
+                        @bookmark-add="addBookmark"
+                        @bookmark-open="syncBookmarks"
+                        @bookmark-jump="jumpBookmark"
+                        @bookmark-remove="removeBookmark"
+                        @bookmark-clear="saveBookmarks([])"
                         @navigate="navigateSection"
                     />
                 </div>
@@ -143,6 +163,15 @@ import {
     recommendedCitation
 } from '@/domain/publication.mjs';
 import { ARTICLE_HEADINGS } from '@/domain/toc.mjs';
+import {
+    BOOKMARK_LIMIT,
+    publicationKey,
+    readBookmarks,
+    bookmarkCookie,
+    captureBookmark,
+    locateBookmark,
+    readingProgress
+} from '@/domain/reading-bookmarks.mjs';
 import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
@@ -176,10 +205,19 @@ export default {
             notFound: false,
             article: null,
             tocItems: [],
-            activeId: ''
+            activeId: '',
+            readingPercent: 0,
+            bookmarks: [],
+            bookmarkMessage: ''
         };
     },
     computed: {
+        bookmarkArticle() {
+            return publicationKey(this.article?.id);
+        },
+        articleBookmarks() {
+            return this.bookmarks.filter(entry => entry.article === this.bookmarkArticle);
+        },
         profile() {
             return getPublicationProfile(this.article);
         },
@@ -231,17 +269,105 @@ export default {
     mounted() {
         window.addEventListener('scroll', this.scheduleActiveSection, { passive: true });
         window.addEventListener('resize', this.scheduleActiveSection);
+        window.visualViewport?.addEventListener('resize', this.scheduleActiveSection);
     },
     beforeUnmount() {
         window.removeEventListener('scroll', this.scheduleActiveSection);
         window.removeEventListener('resize', this.scheduleActiveSection);
+        window.visualViewport?.removeEventListener('resize', this.scheduleActiveSection);
         window.cancelAnimationFrame(this.sectionFrame);
+        this.stopReadingObserver();
     },
     methods: {
+        readingLine() {
+            return Math.min(
+                window.innerHeight - 1,
+                Math.max(
+                    0,
+                    document.querySelector('.site-header')?.getBoundingClientRect().bottom || 0
+                ) + 18
+            );
+        },
+        stopReadingObserver() {
+            this.readingObserver?.disconnect();
+            this.tocRoot?.removeEventListener('load', this.scheduleActiveSection, true);
+        },
+        syncBookmarks() {
+            try {
+                this.bookmarks = readBookmarks(document.cookie);
+            } catch {
+                this.bookmarks = [];
+            }
+        },
+        saveBookmarks(entries) {
+            if (!this.bookmarkArticle) return;
+            try {
+                const value = bookmarkCookie(entries);
+                if (!value) throw new Error('size');
+                document.cookie = value;
+                this.syncBookmarks();
+                if (JSON.stringify(this.bookmarks) !== JSON.stringify(entries))
+                    throw new Error('cookie');
+                this.bookmarkMessage = entries.length ? 'Закладки сохранены.' : 'Закладки удалены.';
+            } catch {
+                this.bookmarkMessage =
+                    'Не удалось сохранить закладки. Проверьте разрешение на cookie.';
+            }
+        },
+        addBookmark() {
+            if (!this.tocRoot || !this.bookmarkArticle) return;
+            this.syncBookmarks();
+            const entry = captureBookmark(this.tocRoot, this.bookmarkArticle, this.readingLine());
+            if (
+                this.articleBookmarks.some(
+                    e =>
+                        e.anchor === entry.anchor &&
+                        Math.abs(e.fraction - entry.fraction) <= 5 &&
+                        Math.abs(e.offset - entry.offset) <= 50
+                )
+            ) {
+                this.bookmarkMessage = 'Здесь уже есть закладка.';
+                return;
+            }
+            if (this.bookmarks.length >= BOOKMARK_LIMIT) {
+                this.bookmarkMessage = 'Лимит: 12 закладок на устройстве. Удалите ненужные.';
+                return;
+            }
+            this.saveBookmarks([...this.bookmarks, entry]);
+        },
+        removeBookmark(entry) {
+            this.syncBookmarks();
+            this.saveBookmarks(
+                this.bookmarks.filter(e => !Object.keys(entry).every(key => entry[key] === e[key]))
+            );
+        },
+        jumpBookmark(entry) {
+            if (!this.tocRoot || entry.article !== this.bookmarkArticle) return;
+            const { target, y } = locateBookmark(this.tocRoot, entry);
+            window.scrollTo({ top: window.scrollY + y - this.readingLine(), behavior: 'instant' });
+            if (!target.hasAttribute('tabindex')) {
+                target.setAttribute('tabindex', '-1');
+                target.addEventListener('blur', () => target.removeAttribute('tabindex'), {
+                    once: true
+                });
+            }
+            target.focus({ preventScroll: true });
+            this.scheduleActiveSection();
+        },
         buildToc() {
             const root = this.$refs.articleSheet?.querySelector('.article-sheet__content');
             if (!root || root === this.tocRoot) return;
+            this.stopReadingObserver();
             this.tocRoot = root;
+            this.syncBookmarks();
+            if (typeof ResizeObserver !== 'undefined') {
+                this.readingObserver = new ResizeObserver(this.scheduleActiveSection);
+                this.readingObserver.observe(root);
+                this.readingObserver.observe(this.$refs.articleSheet);
+                const header = document.querySelector('.site-header');
+                if (header) this.readingObserver.observe(header);
+            }
+            root.addEventListener('load', this.scheduleActiveSection, true);
             this.tocItems = this.$refs.articleContent.buildToc();
             const headings = new Map(
                 Array.from(root.querySelectorAll(ARTICLE_HEADINGS)).map(el => [el.id, el])
@@ -254,6 +380,12 @@ export default {
             if (this.sectionFrame) return;
             this.sectionFrame = window.requestAnimationFrame(() => {
                 this.sectionFrame = 0;
+                if (this.tocRoot)
+                    this.readingPercent = readingProgress(
+                        this.tocRoot.getBoundingClientRect(),
+                        this.readingLine(),
+                        window.innerHeight
+                    );
                 // At the end of a short article a selected heading can be visible
                 // without ever reaching the usual scroll threshold.
                 const linkedId = this.$route.hash.slice(1);
@@ -313,7 +445,11 @@ export default {
             this.tocItems = [];
             this.activeId = '';
             this.sectionNodes = null;
+            this.stopReadingObserver();
             this.tocRoot = null;
+            this.readingPercent = 0;
+            this.bookmarks = [];
+            this.bookmarkMessage = '';
             this.error = '';
             this.notFound = false;
             try {
