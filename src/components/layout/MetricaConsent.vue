@@ -17,6 +17,11 @@
                     >Политика Яндекса</a
                 >. Выбор можно изменить в настройках аналитики.
             </p>
+            <p v-if="persistenceError" role="alert" class="analytics-consent__warning">
+                Аналитика отключена. Браузер не позволил сохранить выбор. Отказ действует в этой
+                вкладке, но может не сохраниться после перезагрузки или закрытия. Проверьте
+                настройки хранения данных сайта или удалите сохранённые данные сайта в браузере.
+            </p>
             <div class="analytics-consent__actions">
                 <button type="button" class="button button--outline" @click="choose('reject')">
                     Отклонить
@@ -42,6 +47,7 @@ import {
     cleanMetricaRoute,
     createMetricaTracker,
     loadMetricaScript,
+    hasMetricaSessionRejection,
     metricaCounter,
     metricaPage,
     publicMetricaRoute,
@@ -57,10 +63,15 @@ const counter = computed(() => metricaCounter(siteSettings.value.metrica_counter
 const publicRoute = computed(() => publicMetricaRoute(route));
 const expanded = ref(false);
 const choice = ref(null);
-const storage = {
-    getItem: key => window.localStorage.getItem(key),
-    setItem: (key, value) => window.localStorage.setItem(key, value)
-};
+const persistenceError = ref(false);
+let failedCounter = null;
+const browserStorage = name => ({
+    getItem: key => window[name].getItem(key),
+    setItem: (key, value) => window[name].setItem(key, value),
+    removeItem: key => window[name].removeItem(key)
+});
+const storage = browserStorage('localStorage');
+const session = browserStorage('sessionStorage');
 const tracker = createMetricaTracker({
     load: () => loadMetricaScript(window, document),
     call: (...args) => window.ym(...args),
@@ -83,15 +94,28 @@ function refresh() {
     });
 }
 function readChoice() {
-    choice.value = readMetricaChoice(storage, counter.value);
-    expanded.value = false;
+    persistenceError.value =
+        !!counter.value &&
+        (failedCounter === counter.value ||
+            (hasMetricaSessionRejection(session, counter.value) &&
+                readMetricaChoice(storage, counter.value) !== 'reject'));
+    choice.value = persistenceError.value
+        ? 'reject'
+        : readMetricaChoice(storage, counter.value, session);
+    expanded.value = persistenceError.value;
     refresh();
 }
 function choose(next) {
     if (!counter.value) return;
-    choice.value = next;
-    writeMetricaChoice(storage, counter.value, next);
-    expanded.value = false;
+    if (next === 'reject') {
+        choice.value = 'reject';
+        refresh();
+    }
+    const saved = writeMetricaChoice(storage, counter.value, next, session);
+    failedCounter = saved ? null : counter.value;
+    persistenceError.value = !saved;
+    choice.value = saved ? next : 'reject';
+    expanded.value = !saved;
     refresh();
 }
 function synchronize(event) {
@@ -158,6 +182,9 @@ onBeforeUnmount(() => {
 }
 .analytics-consent__notice p {
     margin: 0 0 10px;
+}
+.analytics-consent__warning {
+    font-weight: 600;
 }
 .analytics-consent__actions {
     display: flex;

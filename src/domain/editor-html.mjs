@@ -1,0 +1,283 @@
+import { escapeBlockText } from './editor-blocks.mjs';
+
+// Keep this allowlist aligned with _ReadingHtml in logos-backend. Raw source is
+// never mounted into the live DOM: template is inert, then every node is rebuilt.
+const tags = new Set(
+    'p h2 h3 h4 h5 h6 strong b em i u s sub sup blockquote pre code ul ol li table thead tbody tr th td figure figcaption br a img'.split(
+        ' '
+    )
+);
+const blocked = new Set(
+    'script style iframe object svg math template noscript form input button select textarea video audio embed link meta base'.split(
+        ' '
+    )
+);
+const voidTags = new Set(['img', 'br']);
+const anchor = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const path = /^\/catalog\/[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const safeEditorHref = value =>
+    typeof value === 'string' &&
+    ((value.startsWith('#') && value.length <= 65 && anchor.test(value.slice(1))) ||
+        (value.length <= 250 && path.test(value)));
+
+function allowedAttribute(tag, name, value) {
+    if (name === 'id')
+        return /^(p|h[2-6]|li)$/.test(tag) && value.length <= 64 && anchor.test(value);
+    if (name === 'href') return tag === 'a' && safeEditorHref(value);
+    if (name === 'data-logos-editor-image') return tag === 'img' && uuid.test(value);
+    if (name === 'alt') return tag === 'img' && [...value].length <= 300 && !value.includes('\0');
+    if (name === 'data-logos-block')
+        return (
+            (tag === 'table' && value === 'table') ||
+            (tag === 'blockquote' && value === 'callout') ||
+            (tag === 'ol' && ['flow', 'flow-graph'].includes(value))
+        );
+    if (name === 'data-logos-edges') return tag === 'ol' && /^[0-9:,]{1,143}$/.test(value);
+    return false;
+}
+
+function allowedAttrs(node) {
+    const tag = node.localName;
+    return [...node.attributes].filter(({ name, value }) => allowedAttribute(tag, name, value));
+}
+
+export function prepareEditorHtml(source, { paste = false } = {}) {
+    const template = document.createElement('template');
+    template.innerHTML = source;
+    const fragment = document.createDocumentFragment();
+    let changed = false;
+    function copy(node, parent) {
+        if (node.nodeType === Node.TEXT_NODE) {
+            parent.append(document.createTextNode(node.data));
+            return;
+        }
+        if (
+            node.nodeType !== Node.ELEMENT_NODE ||
+            node.namespaceURI !== 'http://www.w3.org/1999/xhtml'
+        ) {
+            changed = true;
+            return;
+        }
+        let tag = node.localName;
+        if (blocked.has(tag)) {
+            changed = true;
+            return;
+        }
+        // Chromium's native command produces <strike>; the backend allows <s>.
+        if (paste && ['strike', 'del'].includes(tag)) {
+            tag = 's';
+            changed = true;
+        }
+        if (tag === 'div' && paste) {
+            tag = 'p';
+            changed = true;
+        }
+        if (!tags.has(tag)) {
+            changed = true;
+            for (const child of node.childNodes) copy(child, parent);
+            return;
+        }
+        const element = document.createElement(tag);
+        const attrs = allowedAttrs(node);
+        if (attrs.length !== node.attributes.length) changed = true;
+        for (const { name, value } of attrs) element.setAttribute(name, value);
+        if (
+            tag === 'img' &&
+            (!element.hasAttribute('data-logos-editor-image') || !element.hasAttribute('alt'))
+        ) {
+            changed = true;
+            return;
+        }
+        parent.append(element);
+        for (const child of node.childNodes) copy(child, element);
+    }
+    for (const child of template.content.childNodes) copy(child, fragment);
+    return { fragment, changed };
+}
+
+// A normal keystroke must not parse and clone an entire 512 KiB article.
+// Only normalize browser-created wrappers/attributes or a new inline-only body.
+export function editorNeedsNormalization(root) {
+    const inline = /^(a|b|strong|i|em|u|s|sub|sup|code|br)$/;
+    if (
+        root.textContent.trim() &&
+        [...root.childNodes].every(
+            node => node.nodeType === Node.TEXT_NODE || inline.test(node.localName)
+        )
+    )
+        return true;
+    const walker = document.createTreeWalker(
+        root,
+        NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT
+    );
+    let node;
+    while ((node = walker.nextNode())) {
+        if (
+            node.nodeType !== Node.ELEMENT_NODE ||
+            node.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
+            !tags.has(node.localName)
+        )
+            return true;
+        for (const { name, value } of node.attributes) {
+            if (name === 'contenteditable' && value === 'false') continue;
+            if (
+                name === 'src' &&
+                node.localName === 'img' &&
+                uuid.test(node.getAttribute('data-logos-editor-image') || '') &&
+                value ===
+                    '/api/editor/media/' + node.getAttribute('data-logos-editor-image') + '/preview'
+            )
+                continue;
+            if (!allowedAttribute(node.localName, name, value)) return true;
+        }
+    }
+    return false;
+}
+
+export function decorateEditor(root, images = true) {
+    // Existing block editors require these exact canonical structures; protect
+    // them from browser formatting mutations and use the established controls.
+    for (const node of root.querySelectorAll(
+        '[data-logos-block], figure, img, p[id^="note-"], sup:has(a[href^="#note-"])'
+    ))
+        node.setAttribute('contenteditable', 'false');
+    if (images)
+        for (const image of root.querySelectorAll('img[data-logos-editor-image]')) {
+            const id = image.getAttribute('data-logos-editor-image');
+            if (uuid.test(id)) image.setAttribute('src', '/api/editor/media/' + id + '/preview');
+        }
+}
+
+function openTag(node) {
+    return (
+        '<' +
+        node.localName +
+        allowedAttrs(node)
+            .map(({ name, value }) => ' ' + name + '="' + escapeBlockText(value) + '"')
+            .join('') +
+        '>'
+    );
+}
+
+export function serializeEditor(root, boundary = null) {
+    let source = '',
+        offset = null;
+    const walk = node => {
+        if (node.nodeType === Node.TEXT_NODE) {
+            if (node === boundary?.node)
+                offset =
+                    source.length + escapeBlockText(node.data.slice(0, boundary.offset)).length;
+            source += escapeBlockText(node.data);
+            return;
+        }
+        if (node !== root && (node.nodeType !== Node.ELEMENT_NODE || !tags.has(node.localName)))
+            return;
+        if (node !== root) source += openTag(node);
+        if (boundary?.node === node && boundary.offset === 0) offset = source.length;
+        if (node === root || !voidTags.has(node.localName)) {
+            [...node.childNodes].forEach((child, index) => {
+                walk(child);
+                if (boundary?.node === node && boundary.offset === index + 1)
+                    offset = source.length;
+            });
+            if (node !== root) source += '</' + node.localName + '>';
+        }
+    };
+    walk(root);
+    return { source, offset };
+}
+
+export function editorBoundary(root, offset) {
+    let position = 0,
+        nearest = { node: root, offset: 0 },
+        best = Infinity;
+    const candidate = (node, index, length) => {
+        const distance = Math.abs(offset - length);
+        if (distance < best || (distance === best && node.nodeType === Node.TEXT_NODE)) {
+            best = distance;
+            nearest = { node, offset: index };
+        }
+    };
+    const walk = node => {
+        if (node.nodeType === Node.TEXT_NODE) {
+            let count = position;
+            candidate(node, 0, count);
+            for (let index = 0; index < node.data.length; index++) {
+                count += escapeBlockText(node.data[index]).length;
+                candidate(node, index + 1, count);
+            }
+            position = count;
+            return;
+        }
+        if (node !== root && (node.nodeType !== Node.ELEMENT_NODE || !tags.has(node.localName)))
+            return;
+        if (node !== root) position += openTag(node).length;
+        if (node !== root && node.getAttribute('contenteditable') === 'false') {
+            const size = serializeEditor(node).source.length;
+            position += size;
+            if (!voidTags.has(node.localName)) position += node.localName.length + 3;
+            return;
+        }
+        candidate(node, 0, position);
+        if (node === root || !voidTags.has(node.localName)) {
+            [...node.childNodes].forEach((child, index) => {
+                walk(child);
+                candidate(node, index + 1, position);
+            });
+            if (node !== root) position += node.localName.length + 3;
+        }
+    };
+    walk(root);
+    return nearest;
+}
+
+const tokens = source => [
+    ...source.matchAll(/<\/?[a-z][a-z0-9-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+|</gi)
+];
+function decoded(value) {
+    const node = document.createElement('textarea');
+    node.innerHTML = value.replace(/</g, '&lt;');
+    return node.value;
+}
+function tokenKey(value) {
+    return /^<\/?[a-z]/i.test(value)
+        ? value.match(/^<\/?[a-z][a-z0-9-]*/i)[0].toLowerCase()
+        : decoded(value);
+}
+
+// Preserve exact stored source until a user edit. Map canonical DOM ranges
+// back to that source when equivalent HTML differs only in entities/quoting.
+export function translateEditorOffset(from, to, offset) {
+    if (offset === null || !Number.isInteger(offset)) return null;
+    if (from === to) return offset;
+    const a = tokens(from),
+        b = tokens(to);
+    if (
+        a.length !== b.length ||
+        a.some((token, index) => tokenKey(token[0]) !== tokenKey(b[index][0]))
+    )
+        return null;
+    for (let i = 0; i < a.length; i++) {
+        const x = a[i],
+            y = b[i],
+            local = offset - x.index;
+        if (local < 0 || local > x[0].length) continue;
+        if (local === 0) return y.index;
+        if (local === x[0].length) return y.index + y[0].length;
+        if (/^<\/?[a-z]/i.test(x[0])) return null;
+        const prefix = decoded(x[0].slice(0, local));
+        // Do not put a source caret inside an entity.
+        const parts = [
+            ...y[0].matchAll(/&(?:#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);|[\s\S]/g)
+        ];
+        let text = '';
+        for (const part of parts) {
+            text += decoded(part[0]);
+            if (text === prefix) return y.index + part.index + part[0].length;
+            if (text.length > prefix.length) return null;
+        }
+        return null;
+    }
+    return offset === from.length ? to.length : null;
+}

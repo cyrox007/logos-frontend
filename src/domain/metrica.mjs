@@ -99,23 +99,83 @@ export function safeMetricaReferrer(referrer, origin) {
     }
 }
 
-export function readMetricaChoice(storage, counter) {
+const METRICA_STORAGE_PROBE = 'logos.analytics-choice.probe';
+
+function storedChoice(storage, counter) {
+    const value = JSON.parse(storage.getItem(METRICA_CHOICE_KEY));
+    return value?.counter === counter && ['accept', 'reject'].includes(value.choice)
+        ? value.choice
+        : null;
+}
+
+export function hasMetricaSessionRejection(session, counter) {
+    try {
+        return !!session && storedChoice(session, counter) === 'reject';
+    } catch {
+        return false;
+    }
+}
+
+export function readMetricaChoice(storage, counter, session) {
     if (!counter) return null;
     try {
-        const value = JSON.parse(storage.getItem(METRICA_CHOICE_KEY));
-        return value?.counter === counter && ['accept', 'reject'].includes(value.choice)
-            ? value.choice
-            : null;
+        // A tab-local refusal survives restored access to the persistent store.
+        if (session && storedChoice(session, counter) === 'reject') return 'reject';
+        const choice = storedChoice(storage, counter);
+        if (choice !== 'accept') return choice;
+        // Readable consent is not trustworthy when revocation cannot be stored.
+        // Probe a separate key, never overwrite a concurrent decision in another tab.
+        storage.removeItem(METRICA_STORAGE_PROBE);
+        if (storage.getItem(METRICA_STORAGE_PROBE) !== null) return null;
+        storage.setItem(METRICA_STORAGE_PROBE, '1');
+        if (storage.getItem(METRICA_STORAGE_PROBE) !== '1') return null;
+        storage.removeItem(METRICA_STORAGE_PROBE);
+        if (storage.getItem(METRICA_STORAGE_PROBE) !== null) return null;
+        return storedChoice(storage, counter) === 'accept' ? 'accept' : null;
     } catch {
         return null;
     }
 }
-export function writeMetricaChoice(storage, counter, choice) {
+
+export function writeMetricaChoice(storage, counter, choice, session) {
+    if (choice === 'reject') {
+        // Remove stale consent even if writes now fail (e.g. quota exceeded).
+        try {
+            storage.removeItem(METRICA_CHOICE_KEY);
+        } catch {
+            // Some browsers deny removal but still permit replacement.
+        }
+        try {
+            storage.setItem(METRICA_CHOICE_KEY, JSON.stringify({ counter, choice }));
+            if (storedChoice(storage, counter) === 'reject') {
+                try {
+                    session?.removeItem(METRICA_CHOICE_KEY);
+                } catch {
+                    // The durable rejection already takes precedence.
+                }
+                return true;
+            }
+        } catch {
+            // Fall back to the current tab, not to an old persistent acceptance.
+        }
+        try {
+            session?.setItem(METRICA_CHOICE_KEY, JSON.stringify({ counter, choice }));
+        } catch {
+            // The component retains refusal in memory and explains the limitation.
+        }
+        return false;
+    }
+    if (choice !== 'accept') return false;
     try {
         storage.setItem(METRICA_CHOICE_KEY, JSON.stringify({ counter, choice }));
+        // Only a new explicit acceptance can clear the tab-local refusal.
+        session?.removeItem(METRICA_CHOICE_KEY);
+        if (readMetricaChoice(storage, counter, session) === 'accept') return true;
     } catch {
-        // Private browsing may disable storage: retain only the current tab choice.
+        // A failed acceptance must not enable analytics or leave stale consent.
     }
+    writeMetricaChoice(storage, counter, 'reject', session);
+    return false;
 }
 
 export function loadMetricaScript(window, document) {

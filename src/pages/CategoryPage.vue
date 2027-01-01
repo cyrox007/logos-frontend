@@ -8,7 +8,9 @@
                     $route.name === 'all-materials' ? 'Библиотека' : 'Рубрика библиотеки'
                 }}</span>
                 <h1>{{ categoryTitle }}</h1>
-                <p v-if="categoryDescription">{{ categoryDescription }}</p>
+                <p v-if="categoryDescription" class="category-description">
+                    {{ categoryDescription }}
+                </p>
                 <p v-else>Статьи, исследования и другие материалы по выбранной теме.</p>
             </header>
 

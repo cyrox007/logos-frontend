@@ -54,16 +54,39 @@ def check(browser, origin, state, width, screenshots):
     ctx.route('**/*', allow)
     page = ctx.new_page()
     page.on('pageerror', lambda error: errors.append(str(error)))
+    def header_bounds():
+        return page.locator('.site-header').evaluate('''header => {
+            const brand=header.querySelector('.site-header__brand').getBoundingClientRect();
+            const menu=header.querySelector('.site-header__menu').getBoundingClientRect();
+            return {document:document.documentElement.scrollWidth, viewport:innerWidth,
+                brandLeft:brand.left, brandRight:brand.right, menuLeft:menu.left,
+                menuRight:menu.right, menuHeight:menu.height};
+        }''')
+    def assert_header():
+        dims = header_bounds()
+        assert dims['document'] <= width + 1 and dims['viewport'] == width, dims
+        assert dims['brandLeft'] >= 0 and dims['brandRight'] <= width + 1, dims
+        if mobile:
+            assert dims['menuRight'] <= width + 1 and dims['menuLeft'] >= dims['brandRight'] - 1, dims
+            assert dims['menuHeight'] >= 44, dims
     def open_menu():
         if mobile:
             button = page.get_by_role('button', name='Открыть меню')
+            assert_header()
+            button.focus(); button.press('Enter')
+            expect(page.get_by_role('button', name='Закрыть меню')).to_have_attribute('aria-expanded', 'true')
+            assert_header()
+            page.get_by_role('button', name='Закрыть меню').press('Enter')
+            expect(button).to_have_attribute('aria-expanded', 'false')
             button.tap()
             expect(page.get_by_role('button', name='Закрыть меню')).to_have_attribute('aria-expanded', 'true')
+            assert_header()
             return page.get_by_role('navigation', name='Мобильная навигация')
         return page.get_by_role('navigation', name='Основная навигация')
     def load(expected):
         with page.expect_response(lambda response: response.url == origin + public_smoke.API + '/settings' and response.status == 200):
             page.goto(origin + '/materials')
+        assert_header()
         nav = open_menu()
         assert_menu(nav, expected)
         expect(nav).to_be_visible()
@@ -71,14 +94,14 @@ def check(browser, origin, state, width, screenshots):
     try:
         state['menu'] = None
         default_nav = load(DEFAULT)
-        baseline = page.evaluate('document.documentElement.scrollWidth')
+        assert_header()
         assert geometry(default_nav)['scrollWidth'] <= geometry(default_nav)['width'] + 1
         state['menu'] = MENU
         nav = load(MENU)
         dim = geometry(nav)
         assert dim['scrollWidth'] <= dim['width'] + 1, dim
         assert dim['right'] <= width + 1 and dim['bottom'] <= 801, dim
-        assert page.evaluate('document.documentElement.scrollWidth') <= max(width + 1, baseline), dim
+        assert_header()
         assert dim['scrollHeight'] > dim['height'], dim  # Genuine overflowing menu, not a short fixture.
         first, last = nav.locator('a').first, nav.locator('a').last
         first.focus()
@@ -100,6 +123,16 @@ def check(browser, origin, state, width, screenshots):
         expect(page.get_by_role('heading', name=ROOTS[-1]['label'], exact=True)).to_be_visible()
         if mobile:
             expect(page.get_by_role('button', name='Открыть меню')).to_have_attribute('aria-expanded', 'false')
+        # The reported overflow also occurs on the article route, independent of
+        # the catalogue grid or the dynamically projected menu.
+        page.goto(origin + '/catalog/samples/sample', wait_until='domcontentloaded')
+        expect(page.locator('.article-sheet__content')).to_be_visible()
+        assert_header()
+        if screenshots:
+            page.screenshot(path=str(screenshots / f'article-header-{width}.png'))
+        article_nav = open_menu()
+        assert_menu(article_nav, MENU)
+        assert_header()
         assert not errors, errors
         assert not external, external
         print(f'PASS width={width}: default + {len(MENU)} custom/root links, bounded scroll, keyboard focus, {"touch" if mobile else "Enter"} route; {dim}')

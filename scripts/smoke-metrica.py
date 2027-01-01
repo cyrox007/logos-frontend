@@ -168,6 +168,57 @@ def public_cases(browser,origin,width):
         assert page.evaluate('window.__metricaCalls')==[] and len(tags)==1
         assert not outside and not errors and not editor_api
     finally:ctx.close()
+    # Stored approval becomes read-only at withdrawal; old accept cannot return
+    # on reload, and persistent failure must remain visible and actionable.
+    for deny_remove,deny_session in ((False,False),(True,False),(True,True)):
+        ctx,state,tags,outside,errors,editor_api=fixture(browser,origin,width,COUNTER)
+        try:
+            page=ctx.new_page();page.goto(origin);expect(banner(page)).to_be_visible()
+            choose(page,'Разрешить');wait_hits(page,1)
+            fault_script="""(() => {
+                const write = Storage.prototype.setItem, remove = Storage.prototype.removeItem;
+                window.__storageFault = sessionStorage.getItem('fixture-restore-storage') !== 'yes';
+                function blocked(store) {
+                    return window.__storageFault && (store === localStorage || DENY_SESSION);
+                }
+                Storage.prototype.setItem=function(...args) {
+                    if (blocked(this)) throw new DOMException('Denied','QuotaExceededError');
+                    return write.apply(this,args);
+                };
+                Storage.prototype.removeItem=function(...args) {
+                    if (DENY_REMOVE && blocked(this)) throw new DOMException('Denied','SecurityError');
+                    return remove.apply(this,args);
+                };
+            })()""".replace('DENY_REMOVE',str(deny_remove).lower()).replace('DENY_SESSION',str(deny_session).lower())
+            page.evaluate(fault_script);ctx.add_init_script(fault_script)
+            page.get_by_role('button',name='Настройки аналитики').click();choose(page,'Отклонить')
+            expect(banner(page).get_by_role('alert')).to_contain_text('Браузер не позволил сохранить выбор')
+            page.wait_for_function("window.__metricaCalls.some(x=>x[1]==='destruct')")
+            assert page.evaluate('(key)=>localStorage.getItem(key)',CHOICE) == (None if not deny_remove else '{"counter":"123456789","choice":"accept"}')
+            page.locator('.footer__links').get_by_role('link',name='Каталог знаний',exact=True).click()
+            expect(page).to_have_url(origin+'/catalog');assert len(hits(page))==1 and len(tags)==1
+            # Even a storage event after permissions recover in this document
+            # cannot resurrect a refusal which could not be written anywhere.
+            page.evaluate("window.__storageFault=false;window.dispatchEvent(new StorageEvent('storage',{key:'logos.analytics-choice.v1'}))")
+            expect(banner(page).get_by_role('alert')).to_be_visible()
+            assert len(hits(page))==1 and len(tags)==1
+            page.evaluate('window.__storageFault=true')
+            page.reload();expect(banner(page).get_by_role('button',name='Разрешить')).to_be_visible()
+            if not deny_session:
+                expect(banner(page).get_by_role('alert')).to_be_visible()
+                # Reload with actual restored localStorage access; the session
+                # marker is still authoritative, even for an old accept record.
+                page.evaluate("sessionStorage.setItem('fixture-restore-storage','yes')")
+                page.reload()
+                expect(banner(page).get_by_role('alert')).to_be_visible()
+                assert not page.evaluate('window.__storageFault')
+            page.wait_for_timeout(150)
+            assert not hits(page) and len(tags)==1 and not outside and not errors and not editor_api
+            if not deny_session:
+                choose(page,'Разрешить');wait_hits(page,1)
+                assert len(tags)==2
+        finally:ctx.close()
+    print(f'PASS Metrica withdrawal {width}: read OK/write denied, remove denied, both stores denied; no reload hit, tab refusal survives restored access')
     # Stored consent still cannot authorize a query, hash, private/unknown or invalid canonical URL.
     ctx,state,tags,outside,errors,editor_api=fixture(browser,origin,width,COUNTER)
     ctx.add_init_script("localStorage.setItem('logos.analytics-choice.v1', JSON.stringify({counter:'123456789',choice:'accept'}))")

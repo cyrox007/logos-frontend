@@ -8,6 +8,7 @@ import {
     createMetricaTracker,
     readMetricaChoice,
     writeMetricaChoice,
+    METRICA_CHOICE_KEY,
     METRICA_OPTIONS
 } from '../src/domain/metrica.mjs';
 
@@ -53,8 +54,7 @@ test('Метрика принимает только известные публ
 });
 
 test('Решение хранится только для текущего счётчика, отказ или недоступное хранилище безопасны', () => {
-    let saved;
-    const storage = { getItem: () => saved, setItem: (key, value) => (saved = value) };
+    const storage = consentStorage();
     assert.equal(readMetricaChoice(storage, '123'), null);
     writeMetricaChoice(storage, '123', 'accept');
     assert.equal(readMetricaChoice(storage, '123'), 'accept');
@@ -72,6 +72,59 @@ test('Решение хранится только для текущего сч�
         ),
         null
     );
+});
+
+function consentStorage() {
+    const values = new Map();
+    const storage = {
+        denyWrite: false,
+        denyRemove: false,
+        getItem: key => values.get(key) ?? null,
+        setItem(key, value) {
+            if (this.denyWrite) throw Error('write denied');
+            values.set(key, value);
+        },
+        removeItem(key) {
+            if (this.denyRemove) throw Error('remove denied');
+            values.delete(key);
+        }
+    };
+    return storage;
+}
+
+test('Неудачный отзыв удаляет старое согласие и сообщает о невозможности сохранить отказ', () => {
+    const local = consentStorage();
+    const session = consentStorage();
+    assert.equal(writeMetricaChoice(local, '123', 'accept', session), true);
+    local.denyWrite = true;
+    assert.equal(writeMetricaChoice(local, '123', 'reject', session), false);
+    assert.equal(local.getItem(METRICA_CHOICE_KEY), null);
+    assert.equal(readMetricaChoice(local, '123', session), 'reject');
+    local.denyWrite = false;
+    assert.equal(readMetricaChoice(local, '123', session), 'reject');
+    assert.equal(writeMetricaChoice(local, '123', 'accept', session), true);
+    assert.equal(readMetricaChoice(local, '123', session), 'accept');
+});
+
+test('Read-only localStorage не восстанавливает старое согласие даже без sessionStorage', () => {
+    const local = consentStorage();
+    const session = consentStorage();
+    writeMetricaChoice(local, '123', 'accept', session);
+    local.denyWrite = local.denyRemove = true;
+    session.denyWrite = session.denyRemove = true;
+    assert.equal(writeMetricaChoice(local, '123', 'reject', session), false);
+    assert.match(local.getItem(METRICA_CHOICE_KEY), /accept/);
+    assert.notEqual(readMetricaChoice(local, '123', session), 'accept');
+});
+
+test('Отказ в sessionStorage переживает перезагрузку и восстановление доступа localStorage', () => {
+    const local = consentStorage();
+    const session = consentStorage();
+    writeMetricaChoice(local, '123', 'accept', session);
+    local.denyWrite = local.denyRemove = true;
+    assert.equal(writeMetricaChoice(local, '123', 'reject', session), false);
+    local.denyWrite = local.denyRemove = false;
+    assert.equal(readMetricaChoice(local, '123', session), 'reject');
 });
 
 test('Один init, один hit на чистый переход; отказ, отзыв и непубличный URL без hit', async () => {
