@@ -45,6 +45,7 @@
 import { flowGraphTargets, footnoteSourceUrl } from '@/domain/editor-blocks.mjs';
 import { safePublicImage } from '@/domain/public-media.mjs';
 import { buildArticleToc } from '@/domain/toc.mjs';
+import { decorateReadingQuotes } from '@/domain/reading-quotes.mjs';
 export default {
     name: 'ArticleContent',
     props: { html: { type: String, default: '' } },
@@ -59,6 +60,7 @@ export default {
     },
     methods: {
         decorateArticleHtml() {
+            decorateReadingQuotes(this.$refs.contentRoot);
             this.renderFlowGraphs();
             this.renderFootnotes();
             this.wrapWideTables();
