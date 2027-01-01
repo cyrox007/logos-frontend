@@ -62,6 +62,9 @@ jobs:
       - name: Проверить длинное публичное меню рубрик на реальном Chromium
         run: python scripts/smoke-public-menu.py --dist dist --port 19473
 
+      - name: Проверить сохранение публичных абзацев и схем до и после Vue
+        run: python scripts/smoke-public-reading.py --dist dist --port 19473
+
       - name: Проверить начальный маршрут без вспышки публичной оболочки
         run: python scripts/smoke-initial-route.py --dist dist --editor ${{ matrix.editor }} --port 19473 --screenshots initial-route-screenshots
 

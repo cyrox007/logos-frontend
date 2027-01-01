@@ -368,6 +368,50 @@
     color: var(--color-text-muted);
 }
 
+/* Captioned, authored diagrams retain their literal labels and lane structure.
+ * Canonical strong-only flow steps keep the existing decorative arrow. */
+.article-sheet__content
+    figure:has(
+        > ol[data-logos-block='flow'],
+        > table[data-logos-block='table'],
+        > .article-table-scroll
+    )
+    > figcaption {
+    margin: 0 0 12px;
+    color: var(--color-text);
+    font: 600 16px/1.5 var(--font-body);
+    text-align: left;
+}
+.article-sheet__content
+    figure:has(> figcaption)
+    > ol[data-logos-block='flow']
+    > li
+    + li:has(> b:first-child + strong)::before {
+    content: none;
+}
+.article-sheet__content
+    figure:has(> figcaption)
+    > ol[data-logos-block='flow']
+    > li
+    + li
+    > b:first-child:has(+ strong) {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: -29px;
+    line-height: 28px;
+    color: var(--color-text-muted);
+}
+/* Small comparison tables wrap inside the reading column. Existing five-plus
+ * column tables retain their scroll region and keyboard controls. */
+.article-sheet__content
+    figure:has(> figcaption)
+    > table[data-logos-block='table']:not(:has(> thead > tr > :nth-child(5))) {
+    display: table;
+    width: 100%;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+}
+
 .article-sheet__content ol.article-flow-graph {
     display: grid;
     gap: 0.6rem;
