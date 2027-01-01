@@ -1,32 +1,30 @@
 <template>
     <EditorShell ref="editorShell">
         <main class="container publication-list">
-            <PageBreadcrumbs
-                :items="[
-                    { label: 'Редакция', to: { name: 'editor-drafts' } },
-                    { label: 'Рубрики' }
-                ]"
-            />
-            <header class="publication-list__header">
-                <h1>Рубрики</h1>
-                <RouterLink
-                    class="button button--outline"
-                    :to="{
-                        name: 'editor-drafts',
-                        query: selectedId ? { category: selectedId } : {}
-                    }"
-                    >К каталогу</RouterLink
-                >
-                <p>
-                    Создавайте рубрики, меняйте их адреса и видимость. Перенос материала выполняется
-                    в редакторе материала до публикации.
-                </p>
-            </header>
-            <p class="muted">
-                Рекомендуемые направления: библейское, теоретическое, практическое и историческое
-                богословие. В практическом: гомилетика, нравственное и пастырское богословие.
-                Создайте нужные рубрики без изменения существующих адресов.
-            </p>
+            <EditorPageHeader title="Рубрики">
+                <template #actions>
+                    <RouterLink
+                        class="button button--outline"
+                        :to="{
+                            name: 'editor-drafts',
+                            query: selectedId ? { category: selectedId } : {}
+                        }"
+                        >К каталогу</RouterLink
+                    >
+                </template>
+                <template #help>
+                    <p>
+                        Создавайте рубрики, меняйте их адреса и видимость. Перенос материала
+                        выполняется в редакторе материала до публикации.
+                    </p>
+                    <p>
+                        Рекомендуемые направления: библейское, теоретическое, практическое и
+                        историческое богословие. В практическом: гомилетика, нравственное и
+                        пастырское богословие. Создайте нужные рубрики без изменения существующих
+                        адресов.
+                    </p>
+                </template>
+            </EditorPageHeader>
             <p v-if="message" role="status">{{ message }}</p>
             <AsyncState
                 v-if="error"
@@ -117,6 +115,12 @@
                     role="tabpanel"
                     aria-labelledby="editor-tab-details"
                 >
+                    <div class="category-related">
+                        <RouterLink :to="{ name: 'editor-collections' }"
+                            >Спецпроекты и курсы</RouterLink
+                        >
+                        <small>Подборки существующих материалов</small>
+                    </div>
                     <form v-if="draft" class="category-form" @submit.prevent="save">
                         <fieldset :disabled="busy" class="category-fields">
                             <label
@@ -250,7 +254,7 @@ import { useRoute } from 'vue-router';
 const route = useRoute();
 const newCategoryTitle = ref(null);
 const newCategoryForm = ref(null);
-import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
+import EditorPageHeader from '@/components/editor/EditorPageHeader.vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
 const activeTab = ref(route.query.create === '1' ? 'create' : 'details');
 const categoryTabs = [
@@ -450,6 +454,18 @@ onMounted(async () => {
 });
 </script>
 <style scoped>
+.category-related {
+    display: flex;
+    align-items: center;
+    gap: 6px 12px;
+    flex-wrap: wrap;
+    margin: 0 0 8px;
+    font-size: 14px;
+}
+.category-related small {
+    color: var(--color-text-muted);
+    font-size: 12px;
+}
 .category-fields {
     display: grid;
     gap: 8px;

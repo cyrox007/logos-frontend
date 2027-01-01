@@ -1,13 +1,13 @@
 <template>
     <EditorShell ref="editorShell">
         <main class="container publication-list">
-            <PageBreadcrumbs
-                :items="[
-                    { label: 'Редакция', to: { name: 'editor-drafts' } },
-                    { label: 'Настройки сайта' }
-                ]"
-            />
-            <header class="publication-list__header"><h1>Настройки сайта</h1></header>
+            <EditorPageHeader title="Настройки сайта">
+                <template #actions>
+                    <RouterLink class="button button--outline" :to="{ name: 'editor-drafts' }"
+                        >К каталогу</RouterLink
+                    >
+                </template>
+            </EditorPageHeader>
             <p v-if="validationError" role="alert">{{ validationError }}</p>
             <p v-if="message" role="status">{{ message }}</p>
             <AsyncState
@@ -503,7 +503,7 @@ import {
     editorEntryTarget,
     confirmedEditorEntryTarget
 } from '@/domain/editor-entry-setting.mjs';
-import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
+import EditorPageHeader from '@/components/editor/EditorPageHeader.vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import { defaultMenu, loadSiteSettings } from '@/domain/site-settings';
 import PublicContentService from '@/API/PublicContentService';

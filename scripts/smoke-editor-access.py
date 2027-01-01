@@ -67,18 +67,29 @@ def main():
                 ctx = context()
                 try:
                     page = ctx.new_page()
+                    draft_posts = []
+                    page.on("request", lambda req: draft_posts.append(req.post_data_json) if req.method == "POST" and urlsplit(req.url).path == "/api/editor/drafts" else None)
                     page.goto(origin + "/editor")
                     page.locator("#editor-login").fill(name)
                     page.locator("#editor-password").fill(synthetic_password)
                     page.get_by_role("button", name="Войти", exact=True).click()
                     page.get_by_role("button", name="Новая статья", exact=True).click()
-                    expect(page.get_by_role("heading", name="Новый черновик")).to_be_visible()
+                    expect(page.get_by_role("heading", name="Новая статья")).to_be_visible()
+                    assert not draft_posts
                     expect(page.get_by_role("button", name="Пользователи", exact=True)).to_have_count(0)
                     expect(page.get_by_role("button", name="Новая рубрика", exact=True)).to_have_count(0)
-                    page.locator("#create-title").fill("Мой материал " + str(width))
+                    page.locator("#editor-title").fill("Мой материал " + str(width))
+                    page.locator("#editor-body").fill("<p>Синтетический текст</p>")
+                    page.get_by_role("tab", name="Публикация", exact=True).click()
                     page.locator("#create-slug").fill(prefix + "-own-" + str(width))
-                    page.get_by_role("button", name="Создать черновик", exact=True).click()
+                    page.get_by_role("tab", name="Сведения и источники", exact=True).click()
+                    page.get_by_label("Аннотация", exact=True).fill("Синтетическая аннотация")
+                    page.get_by_role("button", name="Сохранить черновик", exact=True).click()
                     expect(page.get_by_role("heading", name="Черновик материала")).to_be_visible()
+                    expect(page.locator("#editor-body")).to_have_value("<p>Синтетический текст</p>")
+                    page.get_by_role("tab", name="Сведения и источники", exact=True).click()
+                    expect(page.get_by_label("Аннотация", exact=True)).to_have_value("Синтетическая аннотация")
+                    assert len(draft_posts) == 1 and draft_posts[0]["metadata"]["abstract"] == "Синтетическая аннотация"
                     expect(page.get_by_role("button", name="Опубликовать", exact=True)).to_have_count(0)
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
                 finally:

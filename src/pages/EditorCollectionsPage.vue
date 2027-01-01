@@ -1,66 +1,68 @@
 <template>
     <EditorShell ref="editorShell">
         <main class="container publication-list">
-            <PageBreadcrumbs
-                :items="[
-                    { label: 'Редакция', to: { name: 'editor-drafts' } },
-                    { label: 'Спецпроекты и курсы' }
-                ]"
-            />
-            <header class="publication-list__header">
-                <h1>Спецпроекты и курсы</h1>
-                <p>
-                    Подборки содержат ссылки на оригинальные материалы. Снятые с публикации главы
-                    скрываются автоматически. Новая подборка по умолчанию скрыта.
-                </p>
-            </header>
+            <EditorPageHeader title="Спецпроекты и курсы">
+                <template #actions>
+                    <RouterLink class="button button--outline" :to="{ name: 'editor-drafts' }"
+                        >К каталогу</RouterLink
+                    >
+                </template>
+                <template #help>
+                    <p>
+                        Подборки содержат ссылки на оригинальные материалы. Снятые с публикации
+                        главы скрываются автоматически. Новая подборка по умолчанию скрыта.
+                    </p>
+                </template>
+            </EditorPageHeader>
             <p v-if="validationError" role="alert">{{ validationError }}</p>
             <p v-if="error" role="alert">{{ error }}</p>
             <p v-if="notice" role="status">{{ notice }}</p>
-            <button
-                class="button button--outline"
-                :disabled="busy || !secure"
-                @click="loadCollections()"
-            >
-                Обновить список
-            </button>
-            <label
-                >Подборка<select
-                    id="collection-selector"
-                    :value="selected"
-                    :disabled="busy"
-                    @change="choose($event.target.value)"
+            <div class="collection-toolbar">
+                <button
+                    class="button button--outline"
+                    :disabled="busy || !secure"
+                    @click="loadCollections()"
                 >
-                    <option value="">Новая подборка</option>
-                    <option
-                        v-if="selected && !collections.some(row => row.id === selected)"
+                    Обновить список
+                </button>
+                <label
+                    >Подборка<select
+                        id="collection-selector"
                         :value="selected"
+                        :disabled="busy"
+                        @change="choose($event.target.value)"
                     >
-                        {{ draft.title }}
-                    </option>
-                    <option v-for="row in collections" :key="row.id" :value="row.id">
-                        {{ row.title }}
-                    </option>
-                </select></label
-            >
-            <button
-                v-if="nextCollection"
-                type="button"
-                class="button button--outline"
-                :disabled="busy"
-                @click="loadCollections(true)"
-            >
-                Ещё подборки
-            </button>
-            <button
-                v-if="selected"
-                type="button"
-                class="button button--outline"
-                :disabled="busy"
-                @click="reloadSelected"
-            >
-                Загрузить актуальную версию
-            </button>
+                        <option value="">Новая подборка</option>
+                        <option
+                            v-if="selected && !collections.some(row => row.id === selected)"
+                            :value="selected"
+                        >
+                            {{ draft.title }}
+                        </option>
+                        <option v-for="row in collections" :key="row.id" :value="row.id">
+                            {{ row.title }}
+                        </option>
+                    </select></label
+                >
+                <button
+                    v-if="nextCollection"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="busy"
+                    @click="loadCollections(true)"
+                >
+                    Ещё подборки
+                </button>
+                <button
+                    v-if="selected"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="busy"
+                    @click="reloadSelected"
+                >
+                    Загрузить актуальную версию
+                </button>
+            </div>
             <div v-if="loaded && !selected" class="collection-actions">
                 <button type="button" class="button button--outline" @click="prepare('culture')">
                     Подготовить «Богословие и современная культура»</button
@@ -254,7 +256,7 @@ import EditorTabs from '@/components/editor/EditorTabs.vue';
 import { firstInvalidField, editorValidationMessage } from '@/domain/editor-form-validation.mjs';
 
 import { ref, reactive, onMounted, nextTick } from 'vue';
-import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
+import EditorPageHeader from '@/components/editor/EditorPageHeader.vue';
 import { applyErrorSeo } from '@/seo';
 const validationError = ref('');
 let invalidField = null;
@@ -507,6 +509,23 @@ onMounted(async () => {
 });
 </script>
 <style scoped>
+.collection-toolbar {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.collection-toolbar label {
+    display: grid;
+    gap: 4px;
+    flex: 1 1 240px;
+    min-width: 0;
+}
+.collection-toolbar select {
+    width: 100%;
+    min-width: 0;
+}
 .collection-tab-panel {
     display: grid;
     gap: 8px;

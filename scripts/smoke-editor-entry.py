@@ -63,11 +63,13 @@ def check(origin, editor, observed):
                         assert ('GET','/api/editor/materials') in editor_requests and ('GET','/api/editor/drafts/'+UID) in editor_requests
                         authorized=True
                         page.goto(origin+ENTRY,wait_until='domcontentloaded')
+                        expect(page.get_by_role('link',name='Спецпроекты и курсы',exact=True)).to_have_count(0)
+                        page.get_by_role('link',name='Новый раздел',exact=True).click();page.get_by_role('tab',name='Настройки',exact=True).click()
                         link=page.get_by_role('link',name='Спецпроекты и курсы',exact=True);expect(link).to_have_attribute('href',ENTRY+'/collections');link.click()
                         expect(page.get_by_role('heading',name='Спецпроекты и курсы',exact=True)).to_be_visible()
                         assert urlsplit(page.url).path==ENTRY+'/collections'
                         page.reload(wait_until='domcontentloaded');expect(page.get_by_role('heading',name='Спецпроекты и курсы',exact=True)).to_be_visible()
-                        expect(page.get_by_role('link',name='Редакция',exact=True)).to_have_attribute('href',ENTRY)
+                        expect(page.get_by_role('link',name='К каталогу',exact=True)).to_have_attribute('href',ENTRY)
                         page.goto(origin+ENTRY+'#qr='+UID,wait_until='domcontentloaded')
                         expect(page.get_by_text('Подтвердить вход в Логос',exact=True)).to_be_visible();expect(page.get_by_text('123456',exact=True)).to_be_visible()
                         expect(page.get_by_role('link',name='К редакции',exact=True)).to_have_attribute('href',ENTRY)
