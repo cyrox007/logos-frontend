@@ -1,5 +1,5 @@
 <template>
-    <header class="site-header">
+    <header class="site-header" :class="{ 'site-header--reading': $route.name === 'publication' }">
         <div class="site-header__topline" aria-hidden="true"></div>
         <div class="container site-header__inner">
             <router-link
@@ -303,6 +303,60 @@ export default {
         min-width: 0;
         overflow-wrap: anywhere;
         font-size: 27px;
+    }
+}
+/* A slightly shorter sticky bar exclusively in the mobile article reader.
+   Brand and menu remain full-size touch targets; normal public pages and
+   tablet/desktop breakpoints retain the shared header as before. */
+@media screen and (max-width: 650px) {
+    :is(.site-header--reading, .public-prerender:has(> main > .article-sheet) > .site-header)
+        .site-header__inner {
+        width: auto;
+        min-height: calc(60px + env(safe-area-inset-top, 0px));
+        margin-inline-start: max(18px, env(safe-area-inset-left, 0px));
+        margin-inline-end: max(18px, env(safe-area-inset-right, 0px));
+        padding-block-start: env(safe-area-inset-top, 0px);
+        gap: 10px;
+    }
+    :is(.site-header--reading, .public-prerender:has(> main > .article-sheet) > .site-header)
+        .site-header__brand {
+        min-height: 44px;
+    }
+    :is(.site-header--reading, .public-prerender:has(> main > .article-sheet) > .site-header)
+        .site-header__brand-mark {
+        width: 36px;
+        height: 36px;
+        flex-basis: 36px;
+        font-size: 26px;
+    }
+    :is(.site-header--reading, .public-prerender:has(> main > .article-sheet) > .site-header)
+        .site-header__brand-name {
+        font-size: 25px;
+    }
+    :is(.site-header--reading, .public-prerender:has(> main > .article-sheet) > .site-header)
+        .site-header__brand-name
+        small {
+        margin-top: 4px;
+    }
+    .site-header--reading .site-header__menu {
+        min-width: 44px;
+    }
+    /* Server HTML has no menu button without JS. Keep its actual native links
+       visible and scrollable; only tighten the brand row and gaps. */
+    .public-prerender:has(> main > .article-sheet) > .site-header .site-header__inner {
+        padding-block: calc(4px + env(safe-area-inset-top, 0px)) 4px;
+        gap: 6px;
+    }
+    .public-prerender:has(> main > .article-sheet) > .site-header .site-header__nav {
+        max-height: min(132px, 25vh);
+        gap: 2px 14px;
+        padding: 2px;
+    }
+    .public-prerender:has(> main > .article-sheet) > .site-header .site-header__nav a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding-block: 8px;
     }
 }
 </style>
