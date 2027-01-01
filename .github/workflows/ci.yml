@@ -59,6 +59,12 @@ jobs:
       - name: Проверить реальные маршруты сборки на локальном HTTPS
         run: python scripts/smoke-build.py --dist dist --editor ${{ matrix.editor }} --port 19473
 
+      - name: Проверить длинное публичное меню рубрик на реальном Chromium
+        run: python scripts/smoke-public-menu.py --dist dist --port 19473
+
+      - name: Проверить сохранение публичных абзацев и схем до и после Vue
+        run: python scripts/smoke-public-reading.py --dist dist --port 19473
+
       - name: Проверить начальный маршрут без вспышки публичной оболочки
         run: python scripts/smoke-initial-route.py --dist dist --editor ${{ matrix.editor }} --port 19473 --screenshots initial-route-screenshots
 
@@ -92,3 +98,17 @@ jobs:
         with:
           name: editor-shell-synthetic-screenshots
           path: editor-shell-screenshots
+
+      - name: Проверить компактный каталог, создание и вкладки
+        if: matrix.editor == '1'
+        run: python scripts/smoke-editor-catalog.py --dist dist --port 19473 --screenshots editor-catalog-screenshots
+
+      - name: Проверить восстановление первого сохранения черновика (R03)
+        if: matrix.editor == '1'
+        run: python scripts/smoke-creation-reconciliation.py --dist dist --port 19473
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.editor == '1' && success()
+        with:
+          name: editor-catalog-synthetic-screenshots
+          path: editor-catalog-screenshots

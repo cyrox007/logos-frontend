@@ -84,6 +84,7 @@ def context(browser,origin,width,authorized=False):
         def reply(data,status=200):route.fulfill(status=status,json=data,headers={'Cache-Control':'no-store'})
         if path=='/api/editor/materials':reply({'items':[{'publication_id':uid,'title':draft['title'],'version':1,'updated_at':public_smoke.STAMP,'status':'draft'}],'next_before':None})
         elif path=='/api/editor/me':reply({'uid':uid,'role':'admin','permissions':['read','write','publish','category','users']})
+        elif path=='/api/editor/categories':reply({'items':[dict(public_smoke.CATEGORY,is_visible=True,sort_order=0,category_version=1)]})
         elif path=='/api/editor/drafts/'+uid:reply(draft)
         elif path=='/api/editor/drafts/'+uid+'/workflow':reply({'publication_id':uid,'version':1,'state_version':0,'workflow_version':0,'required':False,'status':'none','history':[]})
         elif path.startswith('/api/editor/registry/') or path.startswith('/api/editor/media'):reply({'items':[],'next_before':None})
@@ -116,7 +117,13 @@ def check_editor(browser,origin,state,width,authorized,path,screens):
         print(f'held initial route: neutral={neutral}, public DOM mutations={flash_during}',flush=True)
         screen(page,screens/f'initial-{width}-{int(authorized)}.png' if screens else None)
         gate.release.set()
-        if authorized: expect(page.get_by_role('navigation',name='Разделы редакции')).to_be_visible(timeout=15000)
+        if authorized:
+            expect(page.get_by_role('navigation',name='Разделы редакции')).to_be_visible(timeout=15000)
+            # The unified catalog also loads the administrator's category list.
+            # Do not let a transient navigation frame pass before a fixture 401.
+            expect(page.get_by_role('list',name='Вложенные разделы').get_by_role('button',name=public_smoke.CATEGORY['title'],exact=True)).to_be_visible()
+            expect(page.get_by_role('heading',name='Вход в редакцию',exact=True)).to_have_count(0)
+            assert ('GET','/api/editor/categories') in editor_requests
         else:expect(page.get_by_role('heading',name='Вход в редакцию',exact=True)).to_be_visible()
         expect(page.locator('.route-bootstrap')).to_have_count(0)
         expect(page.locator(SELECTOR)).to_have_count(0)
