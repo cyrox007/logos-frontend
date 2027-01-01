@@ -1,5 +1,5 @@
 """Real built direct-import UI, synthetic same-origin HTTPS fixture only."""
-import argparse, base64, hashlib, importlib.util, re, ssl, struct, subprocess, zlib
+import argparse, base64, hashlib, importlib.util, json, re, ssl, struct, subprocess, zlib
 from copy import deepcopy
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -22,7 +22,7 @@ HTML='<h2 id="chapter">Стендовая глава</h2><p id="ref">Текст 
 
 def check(browser,origin,width,shots):
     ctx=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
-    errors=[];external=[];calls=[];drafts={};sessions={};actors={'uid':UID,'role':'admin','permissions':PERMISSIONS};fault={'start':False,'upload':False,'complete':False,'reject':False,'expired':False};
+    errors=[];external=[];calls=[];drafts={};sessions={};cancelled=set();actors={'uid':UID,'role':'admin','permissions':PERMISSIONS};fault={'start':False,'upload':False,'complete':False,'reject':False,'expired':False,'uncommitted':False,'cancel_failed':False,'cancel_lost':False};
     def receipt(session):
         data={'uid':session['manifest']['uid'],'status':'completed' if session['completed'] else 'uploading','images':deepcopy(session['images'])}
         if session['completed']:data.update(publication_id=data['uid'],version=1)
@@ -37,12 +37,23 @@ def check(browser,origin,width,shots):
         if path=='/api/editor/categories':reply(route,{'items':fixture.CATEGORIES});return
         if path=='/api/editor/materials':reply(route,{'items':[{'publication_id':d['publication_id'],'title':d['title'],'version':1,'updated_at':F.STAMP,'status':'draft'} for d in drafts.values()],'next_before':None});return
         if path=='/api/editor/settings/entry':reply(route,{'enabled':False,'path':ENTRY,'version':None});return
+        if path==API+'/current' and req.method=='GET':
+            if actors['role']!='admin':reply(route,{'detail':'denied'},403);return
+            own=next((v for v in sessions.values() if v['owner']==actors['uid'] and not v['completed']),None)
+            if own:
+                current=receipt(own);current['fingerprint']=hashlib.sha256(json.dumps(own['manifest'],ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest();current['expires_at']='2027-01-02T18:00:00+00:00';reply(route,current)
+            else:route.fulfill(status=200,body='null',content_type='application/json',headers={'Cache-Control':'no-store'})
+            return
         if path==API and req.method=='POST':
             value=req.post_data_json;uid=value['uid'];calls.append(('start',uid,deepcopy(value)))
+            if fault['uncommitted']:fault['uncommitted']=False;route.abort();return
+            if (actors['uid'],uid) in cancelled:reply(route,{'code':'import_cancelled'},409);return
+            if uid in drafts and uid not in sessions:reply(route,{'code':'import_conflict'},409);return
             if fault['reject']:reply(route,{'code':'import_invalid','detail':'fixture'},422);return
             if actors['role']!='admin':reply(route,{'detail':'denied'},403);return
             if uid in sessions:
-                assert value==sessions[uid]['manifest'];reply(route,receipt(sessions[uid]));return
+                if value!=sessions[uid]['manifest']:reply(route,{'code':'import_conflict'},409);return
+                reply(route,receipt(sessions[uid]));return
             assert value['category_id']==ROOT
             if value['images']:
                 assert value['images']==[{'key':f'image-{i:02d}','name':f['name'],'mime_type':'image/png','size_bytes':len(f['buffer']),'sha256':hashlib.sha256(f['buffer']).hexdigest()} for i,f in enumerate(FILES,1)]
@@ -53,6 +64,15 @@ def check(browser,origin,width,shots):
             reply(route,receipt(state),201);return
         if path.startswith(API+'/'):
             bits=path.split('/');uid=bits[4];session=sessions.get(uid);calls.append((req.method,path))
+            if path.endswith('/cancel') and req.method=='POST':
+                if fault['cancel_failed']:fault['cancel_failed']=False;reply(route,{'detail':'unavailable'},503);return
+                result={'uid':uid,'status':'cancelled'}
+                if uid in drafts and drafts[uid].get('_owner')==actors['uid']:result.update(status='draft_exists',publication_id=uid)
+                else:
+                    cancelled.add((actors['uid'],uid))
+                    if session and session['owner']==actors['uid'] and not session['completed']:del sessions[uid]
+                if fault['cancel_lost']:fault['cancel_lost']=False;route.abort();return
+                reply(route,result);return
             if not session or actors['uid']!=session['owner']:reply(route,{'code':'import_not_found','detail':'fixture'},404);return
             if fault['expired']:fault['expired']=False;reply(route,{'detail':'expired'},401);return
             if req.method=='GET':reply(route,receipt(session));return
@@ -65,7 +85,7 @@ def check(browser,origin,width,shots):
                 assert not session['completed'] and all(i['status']=='uploaded' for i in session['images']);session['completed']=True;content=session['manifest']['content']
                 for i,row in enumerate(session['images'],1):
                     asset=f'00000000-0000-4000-8000-{i+1000:012d}';row['asset_id']=asset;content=content.replace(f'src="/api/editor/import-media/{row["key"]}"',f'data-logos-editor-image="{asset}"')
-                drafts[uid]={'publication_id':uid,'title':session['manifest']['title'],'content':content,'version':1,'state_version':0,'status':'draft','published_version':None,'category_id':ROOT,'cover_asset_id':None,'metadata':None}
+                drafts[uid]={'publication_id':uid,'title':session['manifest']['title'],'content':content,'version':1,'state_version':0,'status':'draft','published_version':None,'category_id':ROOT,'cover_asset_id':None,'metadata':None,'_owner':actors['uid']}
                 if fault['complete']:fault['complete']=False;route.abort();return
                 reply(route,receipt(session));return
             raise AssertionError('unexpected import operation')
@@ -89,6 +109,7 @@ def check(browser,origin,width,shots):
     try:
         page.goto(origin+ENTRY);expect(page.get_by_role('button',name='Новая статья')).to_be_visible();panel=open_form();expect(panel.get_by_label('Название статьи')).to_be_focused();fill(panel)
         save=panel.get_by_role('button',name='Создать черновик');expect(save).to_be_enabled()
+        panel.get_by_label('Рубрика').evaluate("e=>{e.value='';e.dispatchEvent(new Event('change',{bubbles:true}))}");expect(save).to_be_disabled();expect(panel.get_by_text('Выберите существующую рубрику',exact=False)).to_be_visible();assert not calls;panel.get_by_label('Рубрика').select_option(ROOT);expect(save).to_be_enabled()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1') and panel.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
         if shots:shots.mkdir(parents=True,exist_ok=True);page.screenshot(path=str(shots/f'import-{width}.png'))
         # Missing, duplicate, external image and syntactically ambiguous source never transmit.
@@ -123,16 +144,33 @@ def check(browser,origin,width,shots):
             fault['start']=True;panel.get_by_role('button',name='Создать черновик').click();expect(panel.get_by_text('Связь прервалась.',exact=False)).to_be_visible();uid2=next(k for k in sessions if k!=uid)
             saved_pointer=page.evaluate("JSON.parse(sessionStorage.getItem('logos.article-import.pending.v1'))")
             assert set(saved_pointer)=={'owner','uid','fingerprint'} and saved_pointer['uid']==uid2
-            page.reload();panel=open_form();expect(panel.get_by_text('В этой вкладке есть незавершённый импорт.',exact=False)).to_be_visible()
+            page.reload();panel=open_form();expect(panel.get_by_text('Есть незавершённый импорт.',exact=False)).to_be_visible()
             fill(panel,'Другой заголовок');before=len(calls);panel.get_by_role('button',name='Проверить и продолжить').click();expect(panel.get_by_text('Выбранные данные отличаются',exact=False)).to_be_visible();assert len(calls)==before
             fill(panel,'Повтор после перезагрузки');expect(panel.get_by_role('button',name='Проверить и продолжить')).to_be_enabled();panel.get_by_role('button',name='Проверить и продолжить').click();expect(page).to_have_url(origin+ENTRY+'/drafts/'+uid2);assert len(drafts)==2
-            # Definite invalid request returns to editable state with same UID.
+            # Definite invalid request terminally retires its UUID before editing.
             page.goto(origin+ENTRY);panel=open_form();fill(panel,'Исправляемый импорт');fault['reject']=True;panel.get_by_role('button',name='Создать черновик').click();expect(panel.get_by_text('Сервер отклонил данные.',exact=False)).to_be_visible();expect(panel.get_by_label('Название статьи')).to_be_enabled();rejected_uid=[c[1] for c in calls if c[0]=='start'][-1];fault['reject']=False
-            panel.get_by_label('Название статьи').fill('Исправленный импорт');fault['start']=True;panel.get_by_role('button',name='Создать черновик').click();expect(panel.get_by_text('Связь прервалась.',exact=False)).to_be_visible();assert [c[1] for c in calls if c[0]=='start'][-1]==rejected_uid
+            panel.get_by_label('Название статьи').fill('Исправленный импорт');fault['start']=True;panel.get_by_role('button',name='Создать черновик').click();expect(panel.get_by_text('Связь прервалась.',exact=False)).to_be_visible();new_uid=[c[1] for c in calls if c[0]=='start'][-1];assert new_uid!=rejected_uid and (UID,rejected_uid) in cancelled
             # Explicit cancel discards server staging, not any completed draft.
-            panel.get_by_role('button',name='Отменить импорт').click();expect(panel.get_by_text('Импорт отменён.',exact=False)).to_be_visible();assert rejected_uid not in sessions and len(drafts)==2
-            fill(panel,'Истечение сеанса');fault['start']=True;panel.get_by_role('button',name='Создать черновик').click();expect(panel.get_by_text('Связь прервалась.',exact=False)).to_be_visible();old_session=next(k for k,v in sessions.items() if not v['completed']);fault['expired']=True;panel.get_by_role('button',name='Проверить и продолжить').click();expect(page.locator('#editor-login')).to_be_visible();actors['uid']=OTHER;page.locator('#editor-login').fill('fixture');page.locator('#editor-password').fill('fixture');page.get_by_role('button',name='Войти',exact=True).click();panel=open_form();expect(panel.get_by_label('Название статьи')).to_have_value('');expect(panel.get_by_label('HTML статьи')).to_have_value('');expect(panel.get_by_role('button',name='Создать черновик')).to_be_disabled();assert old_session in sessions and len(drafts)==2
-            print('PASS direct import recovery: reload/reselect exact fingerprint, mismatch no requests, 422 correction same UID, explicit discard, 401 and different-account isolation')
+            panel.get_by_role('button',name='Отменить импорт').click();expect(panel.get_by_text('Импорт отменён.',exact=False)).to_be_visible();assert new_uid not in sessions and len(drafts)==2
+            # Lost PRE-dispatch start, status404, replay422, cancellation503 and lost ACK.
+            fill(panel,'Потерянный старт');fault['uncommitted']=True;panel.get_by_role('button',name='Создать черновик').click();expect(panel.get_by_text('Связь прервалась.',exact=False)).to_be_visible();missing_uid=[c[1] for c in calls if c[0]=='start'][-1];assert missing_uid not in sessions
+            fault['reject']=True;panel.get_by_role('button',name='Проверить и продолжить').click();expect(panel.get_by_text('Сервер отклонил данные.',exact=False)).to_be_visible();expect(panel.get_by_label('Название статьи')).to_be_disabled();fault['reject']=False
+            fault['cancel_failed']=True;panel.get_by_role('button',name='Исправить данные').click();expect(panel.get_by_text('Не удалось подтвердить отмену.',exact=False)).to_be_visible();expect(panel.get_by_label('Название статьи')).to_be_disabled();assert (UID,missing_uid) not in cancelled
+            fault['cancel_lost']=True;panel.get_by_role('button',name='Исправить данные').click();expect(panel.get_by_text('Связь прервалась.',exact=False)).to_be_visible();expect(panel.get_by_label('Название статьи')).to_be_disabled();assert (UID,missing_uid) in cancelled
+            panel.get_by_role('button',name='Исправить данные').click();expect(panel.get_by_label('Название статьи')).to_be_enabled();expect(panel.get_by_label('Название статьи')).to_have_value('Потерянный старт');expect(panel.get_by_label('HTML статьи')).to_have_value(HTML);assert not page.evaluate("sessionStorage.getItem('logos.article-import.pending.v1')")
+            panel.get_by_label('Название статьи').fill('Новая попытка после отмены');fault['start']=True;panel.get_by_role('button',name='Создать черновик').click();expect(panel.get_by_text('Связь прервалась.',exact=False)).to_be_visible();new_id=[c[1] for c in calls if c[0]=='start'][-1];assert new_id!=missing_uid
+            # New independent tab (no sessionStorage): discover and compare exact manifest.
+            second=ctx.new_page();second.goto(origin+ENTRY);second.get_by_role('button',name='Импорт материала').click();new_panel=second.get_by_role('dialog',name='Импорт материала');expect(new_panel.get_by_text('Есть незавершённый импорт.',exact=False)).to_be_visible();assert second.evaluate("JSON.parse(sessionStorage.getItem('logos.article-import.pending.v1')).uid")==new_id
+            fill(new_panel,'Неверный материал');before=len(calls);new_panel.get_by_role('button',name='Проверить и продолжить').click();expect(new_panel.get_by_text('Выбранные данные отличаются',exact=False)).to_be_visible();assert len(calls)==before
+            fill(new_panel,'Новая попытка после отмены');fault['complete']=True;new_panel.get_by_role('button',name='Проверить и продолжить').click();expect(new_panel.get_by_text('Связь прервалась.',exact=False)).to_be_visible();assert sessions[new_id]['completed'];del sessions[new_id] # receipt TTL expires, actual draft remains
+            second.on('dialog',lambda dialog:dialog.accept());new_panel.get_by_role('button',name='Отменить импорт').click();expect(new_panel.get_by_role('button',name='Открыть черновик')).to_be_enabled();new_panel.get_by_role('button',name='Открыть черновик').click();expect(second).to_have_url(origin+ENTRY+'/drafts/'+new_id);assert len(drafts)==3;second.close()
+            # Original stale tab cancels: server points to already committed draft instead of duplication.
+            panel.get_by_role('button',name='Отменить импорт').click();expect(panel.get_by_role('button',name='Открыть черновик')).to_be_enabled();panel.get_by_role('button',name='Открыть черновик').click();expect(page).to_have_url(origin+ENTRY+'/drafts/'+new_id);page.goto(origin+ENTRY);panel=open_form()
+            # TTL without a publication must also permit explicit safe cancellation.
+            fill(panel,'Просроченная загрузка');fault['start']=True;panel.get_by_role('button',name='Создать черновик').click();expect(panel.get_by_text('Связь прервалась.',exact=False)).to_be_visible();ttl_uid=[c[1] for c in calls if c[0]=='start'][-1];del sessions[ttl_uid];panel.get_by_role('button',name='Отменить импорт').click();expect(panel.get_by_text('Импорт отменён.',exact=False)).to_be_visible();assert (UID,ttl_uid) in cancelled
+            print('PASS R01: lost uncommitted+404+422, cancel503/lost ACK, terminal retirement, new-tab exact discovery, receipt TTL committed safe open and uncommitted cancel')
+            fill(panel,'Истечение сеанса');fault['start']=True;panel.get_by_role('button',name='Создать черновик').click();expect(panel.get_by_text('Связь прервалась.',exact=False)).to_be_visible();old_session=next(k for k,v in sessions.items() if not v['completed']);fault['expired']=True;panel.get_by_role('button',name='Проверить и продолжить').click();expect(page.locator('#editor-login')).to_be_visible();actors['uid']=OTHER;page.locator('#editor-login').fill('fixture');page.locator('#editor-password').fill('fixture');page.get_by_role('button',name='Войти',exact=True).click();panel=open_form();expect(panel.get_by_label('Название статьи')).to_have_value('');expect(panel.get_by_label('HTML статьи')).to_have_value('');expect(panel.get_by_role('button',name='Создать черновик')).to_be_disabled();assert old_session in sessions and len(drafts)==3
+            print('PASS direct import recovery: reload/reselect exact fingerprint, mismatch no requests, 422 correction after terminal cancellation, explicit discard, 401 and different-account isolation')
 
     finally:ctx.close()
 

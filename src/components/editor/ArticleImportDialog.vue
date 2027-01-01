@@ -23,9 +23,14 @@
             </header>
             <div class="article-import__body">
                 <p v-if="resumeRecord && !attempt" role="status" class="article-import__notice">
-                    В этой вкладке есть незавершённый импорт. Выберите тот же текст, заголовок,
-                    адрес, рубрику и файлы, чтобы продолжить, либо проверьте статус или отмените
-                    импорт.
+                    Есть незавершённый импорт. Выберите тот же текст, заголовок, адрес, рубрику и
+                    файлы, чтобы продолжить, либо проверьте статус или отмените импорт.
+                </p>
+                <p v-if="!discoveryReady && !working" role="status" class="article-import__notice">
+                    Не удалось проверить незавершённые импорты аккаунта.
+                    <button type="button" class="button button--outline" @click="discover">
+                        Проверить снова
+                    </button>
                 </p>
                 <div class="article-import__grid">
                     <label class="article-import__field"
@@ -53,13 +58,17 @@
                         >Рубрика
                         <select
                             v-model="categoryId"
+                            required
                             :disabled="locked || working || !!completedUid"
                         >
-                            <option value="">Без рубрики</option>
+                            <option value="" disabled>Выберите рубрику</option>
                             <option v-for="item in categories" :key="item.id" :value="item.id">
                                 {{ item.label }}{{ item.visible ? '' : ' (скрыта)' }}
                             </option>
                         </select>
+                        <span v-if="!categoryId" class="article-import__hint"
+                            >Выберите существующую рубрику для сохранения статьи.</span
+                        >
                     </label>
                 </div>
                 <fieldset
@@ -226,6 +235,15 @@
                     Отменить импорт
                 </button>
                 <button
+                    v-if="(attempt || resumeRecord) && !completedUid"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="working"
+                    @click="correct"
+                >
+                    Исправить данные
+                </button>
+                <button
                     v-if="resumeRecord && !attempt && !completedUid"
                     type="button"
                     class="button button--outline"
@@ -266,7 +284,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { suggestedEditorSlug } from '@/domain/editor-catalog.mjs';
 import {
     buildImportPayload,
-    importDigest,
+    importFingerprint,
     IMPORT_BODY_LIMIT,
     IMPORT_SLUG,
     prepareArticleImport,
@@ -299,12 +317,12 @@ const files = shallowRef([]),
 const working = ref(false),
     phase = ref(''),
     error = ref(''),
-    storageWarning = ref(false);
+    storageWarning = ref(false),
+    discoveryReady = ref(false);
 let owner = null,
     controller = null,
     generation = 0,
-    sourceGeneration = 0,
-    reservedUid = null;
+    sourceGeneration = 0;
 const STORAGE = 'logos.article-import.pending.v1';
 const base = '/api/editor/article-imports';
 const plan = computed(() => prepareArticleImport(source.value, mode.value, files.value));
@@ -324,12 +342,13 @@ const canSave = computed(
     () =>
         props.allowed &&
         props.actor === owner &&
+        discoveryReady.value &&
         (attempt.value ||
             (title.value.trim() &&
                 [...title.value.trim()].length <= 255 &&
                 slug.value.length <= 255 &&
                 IMPORT_SLUG.test(slug.value) &&
-                (!categoryId.value || props.categories.some(c => c.id === categoryId.value)) &&
+                props.categories.some(c => c.id === categoryId.value) &&
                 plan.value.content &&
                 !plan.value.errors.length))
 );
@@ -409,7 +428,7 @@ function changeActor(actor) {
     if (owner !== actor) {
         stop();
         clearForm(false);
-        reservedUid = null;
+        discoveryReady.value = false;
         owner = actor;
         resumeRecord.value = readPointer(actor);
     }
@@ -418,7 +437,10 @@ watch(
     () => props.actor,
     actor => {
         changeActor(actor);
-        if (!actor || !props.allowed) emit('close');
+        if (!actor || !props.allowed) {
+            discoveryReady.value = false;
+            emit('close');
+        }
     },
     { immediate: true, flush: 'sync' }
 );
@@ -426,6 +448,7 @@ watch(
     () => props.allowed,
     allowed => {
         if (!allowed) {
+            discoveryReady.value = false;
             stop();
             emit('close');
         }
@@ -439,7 +462,9 @@ watch(
         if (open && props.allowed && props.actor === owner) {
             if (!dirty.value) categoryId.value = props.initialCategory || '';
             if (!dialog.value.open) dialog.value.showModal();
-            titleInput.value?.focus();
+            await discover();
+            await nextTick();
+            if (props.open && !locked.value && !working.value) titleInput.value?.focus();
         } else if (dialog.value.open) dialog.value.close();
     }
 );
@@ -504,15 +529,17 @@ async function request(path, method = 'GET', payload = null, raw = false) {
             : {},
         body: raw ? payload : payload !== null ? JSON.stringify(payload) : undefined
     });
-    let body = null;
+    let body = null,
+        jsonValid = false;
     if (response.status !== 204) {
         try {
             body = await response.json();
+            jsonValid = true;
         } catch {
             /* A write may have committed; reconcile by UID. */
         }
     }
-    return { status: response.status, body };
+    return { status: response.status, body, jsonValid };
 }
 function denied(response, token) {
     if (!current(token)) return true;
@@ -538,7 +565,9 @@ const failureText = result =>
         import_quota: 'Недостаточно места в медиатеке. Освободите место или отмените импорт.',
         import_invalid: 'Сервер отклонил данные. Проверьте разметку, имена и файлы.',
         import_not_found:
-            'Состояние импорта недоступно. Проверьте каталог или повторите тот же запрос.'
+            'Состояние импорта недоступно. Повторите тот же запрос либо выберите «Исправить данные» или «Отменить импорт» для безопасной проверки результата.',
+        import_cancelled:
+            'Импорт уже отменён. Выберите «Исправить данные», чтобы безопасно начать заново.'
     }[result.body?.code] ||
     (result.status === 429
         ? 'Слишком много загрузок. Попробуйте продолжить позже.'
@@ -602,12 +631,49 @@ async function run(action) {
         }
     }
 }
+async function discover() {
+    if (!props.open) return;
+    discoveryReady.value = false;
+    await run(async token => {
+        const result = await request(`${base}/current`);
+        if (denied(result, token) || !current(token)) return;
+        if (
+            result.status !== 200 ||
+            !result.jsonValid ||
+            (result.body !== null &&
+                (result.body.status !== 'uploading' ||
+                    !verifyImportStatus(result.body, result.body.uid) ||
+                    !/^[a-f0-9]{64}$/.test(result.body.fingerprint || '')))
+        ) {
+            error.value = 'Не удалось проверить незавершённые импорты. Повторите проверку.';
+            return;
+        }
+        if (!(await confirmActor(token)) || !current(token)) return;
+        const found = result.body;
+        if (found && !resumeRecord.value && !attempt.value) {
+            writePointer({ owner, uid: found.uid, fingerprint: found.fingerprint });
+            status.value = found;
+            phase.value = 'Найден незавершённый импорт. Выберите прежний текст и файлы.';
+        } else if (
+            found &&
+            (resumeRecord.value?.uid !== found.uid ||
+                resumeRecord.value?.fingerprint !== found.fingerprint)
+        ) {
+            // Preserve a possibly completed previous attempt until explicit
+            // resolution; never silently replace its UID with another import.
+            error.value =
+                'В аккаунте есть другой незавершённый импорт. Сначала проверьте или отмените прежний импорт.';
+            return;
+        }
+        discoveryReady.value = true;
+    });
+}
 async function save() {
     if (!canSave.value) return;
     await run(async token => {
         if (!attempt.value) {
             phase.value = 'Проверяем файлы…';
-            const uid = resumeRecord.value?.uid || reservedUid || crypto.randomUUID();
+            const uid = resumeRecord.value?.uid || crypto.randomUUID();
             const nextPlan = plan.value;
             const payload = await buildImportPayload({
                 uid,
@@ -616,7 +682,7 @@ async function save() {
                 categoryId: categoryId.value,
                 plan: nextPlan
             });
-            const fingerprint = await importDigest(JSON.stringify(payload));
+            const fingerprint = await importFingerprint(payload);
             if (!current(token)) return;
             if (resumeRecord.value && resumeRecord.value.fingerprint !== fingerprint) {
                 error.value =
@@ -627,7 +693,8 @@ async function save() {
             attempt.value = {
                 payload,
                 matches: nextPlan.matches,
-                dispatched: !!resumeRecord.value
+                dispatched: !!resumeRecord.value,
+                needsReplay: !!resumeRecord.value
             };
             writePointer({ owner, uid, fingerprint });
         }
@@ -642,13 +709,18 @@ async function save() {
             if (denied(response, token) || !current(token)) return;
             if (!absent(response) && !acceptStatus(response, uid, keys, token)) return;
         }
-        if (!response || absent(response)) {
+        if (
+            !response ||
+            absent(response) ||
+            (a.needsReplay && status.value?.status === 'uploading')
+        ) {
             const alreadyDispatched = a.dispatched;
             a.dispatched = true;
             response = await request(base, 'POST', a.payload);
             if (!acceptStatus(response, uid, keys, token)) {
-                // A definite first validation rejection can be corrected using
-                // the same UUID, but after uncertainty never infer absence.
+                // A definite first validation rejection may release the form
+                // only after a terminal server cancellation. Unknown results
+                // require explicit user cancellation and can never clear on 404.
                 if (
                     current(token) &&
                     !alreadyDispatched &&
@@ -656,14 +728,12 @@ async function save() {
                 ) {
                     const checked = await request(path);
                     if (current(token) && absent(checked)) {
-                        reservedUid = uid;
-                        clearPointer();
-                        attempt.value = null;
-                        status.value = null;
+                        await terminateImport(token, uid, true);
                     }
                 }
                 return;
             }
+            a.needsReplay = false;
         }
         if (await completed(token, uid)) {
             finishCompleted();
@@ -702,34 +772,78 @@ async function checkResume() {
         }
     });
 }
-async function discard() {
-    const uid = attempt.value?.payload.uid || resumeRecord.value?.uid;
-    if (!uid || !window.confirm('Отменить незавершённый импорт и удалить его временные файлы?'))
+async function terminateImport(token, uid, keepFields) {
+    const result = await request(`${routeFor(uid)}/cancel`, 'POST');
+    if (denied(result, token) || !current(token)) return;
+    if (
+        result.status !== 200 ||
+        result.body?.uid !== uid ||
+        !['cancelled', 'draft_exists'].includes(result.body?.status) ||
+        (result.body.status === 'draft_exists' && result.body.publication_id !== uid)
+    ) {
+        error.value =
+            'Не удалось подтвердить отмену. Данные и прежний идентификатор сохранены. Повторите проверку.';
         return;
-    await run(async token => {
-        const path = routeFor(uid);
-        const result = await request(path);
-        if (
-            !acceptStatus(result, uid, attempt.value?.payload.images.map(i => i.key) || null, token)
-        )
-            return;
-        if ((await completed(token, uid)) || !current(token)) return;
-        const deleted = await request(path, 'DELETE');
-        if (denied(deleted, token) || !current(token)) return;
-        if (deleted.status !== 204) {
-            error.value = failureText(deleted);
-            return;
-        }
+    }
+    if (!(await confirmActor(token)) || !current(token)) return;
+    if (result.body.status === 'draft_exists') {
+        completedUid.value = uid;
+        phase.value = 'Черновик уже сохранён. Откройте его, чтобы не создавать дубликат.';
+        error.value = '';
+        return;
+    }
+    if (keepFields) {
+        clearPointer();
+        attempt.value = status.value = completedUid.value = null;
+        phase.value = 'Импорт отменён. Исправьте данные и сохраните заново.';
+    } else {
         clearForm();
-        reservedUid = null;
         phase.value = 'Импорт отменён. Можно выбрать другой материал.';
-    });
+    }
+    // The server tombstone permanently retires this UID for this client.
+    discoveryReady.value = false;
+    // A different pending import may have appeared while resolving this UID.
+    // Re-check before allowing any new manifest, preserving typed fields.
+    const next = await request(`${base}/current`);
+    if (denied(next, token) || !current(token)) return;
+    if (next.status === 200 && next.jsonValid && next.body === null) discoveryReady.value = true;
+    else if (
+        next.status === 200 &&
+        next.jsonValid &&
+        next.body?.status === 'uploading' &&
+        verifyImportStatus(next.body, next.body.uid) &&
+        /^[a-f0-9]{64}$/.test(next.body.fingerprint || '')
+    ) {
+        writePointer({ owner, uid: next.body.uid, fingerprint: next.body.fingerprint });
+        status.value = next.body;
+        discoveryReady.value = true;
+        phase.value =
+            'Найден другой незавершённый импорт. Выберите именно его данные или отмените его.';
+    } else error.value = 'Отмена подтверждена, но список импортов недоступен. Повторите проверку.';
+}
+async function cancel(keepFields) {
+    const uid = attempt.value?.payload.uid || resumeRecord.value?.uid;
+    if (
+        !uid ||
+        !window.confirm(
+            keepFields
+                ? 'Безопасно отменить прежнюю попытку и сохранить введённые данные для исправления? Если черновик уже создан, будет предложено открыть его.'
+                : 'Отменить незавершённый импорт и удалить его временные файлы? Если черновик уже создан, он сохранится.'
+        )
+    )
+        return;
+    await run(token => terminateImport(token, uid, keepFields));
+}
+function discard() {
+    return cancel(false);
+}
+function correct() {
+    return cancel(true);
 }
 function finishCompleted() {
     const uid = completedUid.value;
     if (!uid) return;
     clearForm();
-    reservedUid = null;
     working.value = false;
     emit('complete', uid);
     emit('close');

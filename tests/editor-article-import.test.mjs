@@ -102,7 +102,7 @@ test('Хешируем выбранный файл браузерным SHA256, 
         uid,
         title: ' Статья ',
         slug: 'article',
-        categoryId: '',
+        categoryId: asset,
         plan: {
             content: '<img src="/api/editor/import-media/image-01" alt="">',
             errors: [],
@@ -111,7 +111,16 @@ test('Хешируем выбранный файл браузерным SHA256, 
     });
     assert.equal(payload.uid, uid);
     assert.equal(payload.title, 'Статья');
-    assert.equal(payload.category_id, null);
+    assert.equal(payload.category_id, asset);
+    await assert.rejects(() =>
+        buildImportPayload({
+            uid,
+            title: 'Статья',
+            slug: 'article',
+            categoryId: '',
+            plan: { content: '<p>Текст</p>', errors: [], matches: [] }
+        })
+    );
     assert.equal(payload.images[0].sha256, await importDigest(data));
 });
 test('Статус привязан к UID, точным ключам и завершённым снимкам', () => {

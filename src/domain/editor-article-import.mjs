@@ -22,10 +22,11 @@ export function importFileName(value) {
     const name = value.normalize('NFC');
     if (
         !name ||
+        name !== name.trim() ||
         name === '.' ||
         name === '..' ||
-        /[\\/\p{Cc}\p{Cf}]/u.test(name) ||
-        name.length > 255
+        /[\\/\p{C}]/u.test(name) ||
+        [...name].length > 150
     )
         return null;
     return name;
@@ -258,6 +259,22 @@ export async function importDigest(value) {
     return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// The manifest uses ASCII property names, integers, strings and arrays only.
+// This mirrors the server's UTF-8 sorted-key, no-whitespace JSON digest.
+export async function importFingerprint(payload) {
+    function ordered(value) {
+        if (Array.isArray(value)) return value.map(ordered);
+        if (value && typeof value === 'object')
+            return Object.fromEntries(
+                Object.keys(value)
+                    .sort()
+                    .map(key => [key, ordered(value[key])])
+            );
+        return value;
+    }
+    return importDigest(JSON.stringify(ordered(payload)));
+}
+
 export async function buildImportPayload({ uid, title, slug, categoryId, plan }) {
     if (
         !uuidPattern.test(uid) ||
@@ -265,7 +282,7 @@ export async function buildImportPayload({ uid, title, slug, categoryId, plan })
         [...title.trim()].length > 255 ||
         slug.length > 255 ||
         !IMPORT_SLUG.test(slug) ||
-        (categoryId && !uuidPattern.test(categoryId)) ||
+        !uuidPattern.test(categoryId || '') ||
         plan.errors.length ||
         !plan.content
     )
@@ -283,7 +300,7 @@ export async function buildImportPayload({ uid, title, slug, categoryId, plan })
         uid,
         slug,
         title: title.trim(),
-        category_id: categoryId || null,
+        category_id: categoryId,
         content: plan.content,
         images
     };
