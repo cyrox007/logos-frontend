@@ -164,6 +164,23 @@
                                 :maxlength="field.max"
                                 :required="field.required"
                         /></label>
+                        <label>
+                            Номер счётчика Яндекс Метрики (необязательно)
+                            <input
+                                :value="values.metrica_counter_id || ''"
+                                inputmode="numeric"
+                                pattern="[1-9][0-9]{0,9}"
+                                maxlength="10"
+                                autocomplete="off"
+                                :disabled="entryBusy"
+                                @input="values.metrica_counter_id = $event.target.value || null"
+                            />
+                        </label>
+                        <p class="muted">
+                            Пустое поле отключает аналитику. Только публичные страницы после
+                            согласия посетителя; запись сессий и форм отключена. Перед включением
+                            проверьте настройки счётчика и текст политики конфиденциальности сайта.
+                        </p>
                         <label
                             >Последних материалов на главной<input
                                 v-model.number="values.home_latest_limit"

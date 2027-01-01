@@ -24,21 +24,29 @@
             </Transition>
         </router-view>
         <SiteFooter v-if="!$route.meta.editor" />
+        <component :is="metricaConsent" v-if="metricaConsent && !$route.meta.editor" />
     </div>
 </template>
 
 <script>
+import { defineAsyncComponent, markRaw } from 'vue';
 import { loadSiteSettings } from '@/domain/site-settings';
 import SiteHeader from '@/components/layout/SiteHeader.vue';
 import SiteFooter from '@/components/layout/SiteFooter.vue';
 import KnowledgeLoader from '@/components/ui/KnowledgeLoader.vue';
 import { createBrandLoadingController } from '@/domain/brand-loading.mjs';
 
+// The hosted editor build never imports the external analytics loader at all.
+const metricaConsent =
+    process.env.VUE_APP_LOGOS_EDITOR === '1'
+        ? null
+        : markRaw(defineAsyncComponent(() => import('@/components/layout/MetricaConsent.vue')));
+
 export default {
     name: 'App',
     components: { SiteHeader, SiteFooter, KnowledgeLoader },
     data() {
-        return { showIntro: false, loadingController: null };
+        return { showIntro: false, loadingController: null, metricaConsent };
     },
     watch: {
         '$route.fullPath'(path) {
