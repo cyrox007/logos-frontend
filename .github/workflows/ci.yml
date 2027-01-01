@@ -59,6 +59,14 @@ jobs:
       - name: Проверить реальные маршруты сборки на локальном HTTPS
         run: python scripts/smoke-build.py --dist dist --editor ${{ matrix.editor }} --port 19473
 
+      - name: Проверить чтение и закладки гостя на трёх ширинах
+        run: python scripts/smoke-reader-bookmarks.py --dist dist --port 19473 --screenshots reader-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.editor == '0' && success()
+        with:
+          name: reader-synthetic-screenshots
+          path: reader-screenshots
       - name: Проверить длинное публичное меню рубрик на реальном Chromium
         run: python scripts/smoke-public-menu.py --dist dist --port 19473
 
