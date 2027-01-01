@@ -12,7 +12,13 @@
                 v-if="authorized"
                 class="button button--outline"
                 type="button"
-                :disabled="busy || mayLoseDraft"
+                :disabled="
+                    busy ||
+                    mayLoseDraft ||
+                    creationDirty ||
+                    creationUnknown ||
+                    !!categoryOutcomeUnknown
+                "
                 @click="logout"
             >
                 Выйти
@@ -20,15 +26,50 @@
         </template>
         <main class="container draft-workspace">
             <header class="draft-heading">
-                <div>
-                    <p class="draft-label">Логос · Редакция</p>
-                    <h1>{{ listMode ? 'Материалы редакции' : 'Черновик материала' }}</h1>
+                <div class="draft-heading__title">
+                    <h1>{{ pageHeading }}</h1>
                     <RouterLink
-                        v-if="!listMode"
+                        v-if="!listMode || createMode"
+                        class="button button--outline"
                         :to="{ name: 'editor-drafts', query: materialQuery }"
                     >
-                        К списку материалов
+                        К каталогу
                     </RouterLink>
+                </div>
+                <div
+                    v-if="
+                        catalogMode && authorized && draftListLoaded && adminSection === 'materials'
+                    "
+                    class="catalog-header-actions"
+                >
+                    <RouterLink
+                        v-if="activeCategory && hasPermission('category')"
+                        class="button button--outline"
+                        :to="{ name: 'editor-categories', query: { selected: activeCategory.id } }"
+                        >Настроить раздел</RouterLink
+                    >
+                    <RouterLink
+                        v-if="hasPermission('category')"
+                        class="button button--outline"
+                        :to="{
+                            name: 'editor-categories',
+                            query: {
+                                create: '1',
+                                ...(activeCategory ? { parent: activeCategory.id } : {})
+                            }
+                        }"
+                        >{{ activeCategory ? 'Создать подраздел' : 'Новый раздел' }}</RouterLink
+                    >
+                    <button
+                        v-if="hasPermission('create') && hasPermission('write')"
+                        type="button"
+                        class="button button--primary"
+                        ref="createEntry"
+                        :disabled="busy"
+                        @click="startCreation"
+                    >
+                        Новая статья
+                    </button>
                 </div>
             </header>
             <p v-if="authorized && !capability" role="status">
@@ -198,126 +239,843 @@
                 {{ listMode ? 'Повторить загрузку' : 'Повторить открытие' }}
             </button>
 
-            <form
-                v-if="
-                    listMode &&
-                    authorized &&
-                    draftListLoaded &&
-                    adminSection === 'materials' &&
-                    hasPermission('create')
-                "
-                class="draft-panel draft-create"
-                aria-labelledby="create-heading"
-                @submit.prevent="createDraft"
+            <section
+                v-if="creationRoute && authorized && capability && !createMode"
+                class="draft-panel"
+                role="status"
             >
-                <h2 id="create-heading">Новый черновик</h2>
-                <label for="create-title">Заголовок</label>
-                <input
-                    id="create-title"
-                    v-model="createTitle"
-                    required
-                    maxlength="255"
-                    :readonly="busy"
-                />
-                <label for="create-slug">Короткий адрес материала</label>
-                <input
-                    id="create-slug"
-                    v-model="createSlug"
-                    required
-                    maxlength="255"
-                    :pattern="slugPattern.source"
-                    autocapitalize="none"
-                    spellcheck="false"
-                    aria-describedby="create-slug-help"
-                    :readonly="busy"
-                />
-                <p id="create-slug-help" class="muted">
-                    Латинские строчные буквы, цифры и дефисы. Например, pervaya-statya.
+                <p>
+                    {{
+                        creationOwner && creationOwner !== capability.uid
+                            ? 'Несохранённая статья принадлежит другой учётной записи. Войдите в исходную запись для продолжения.'
+                            : 'Нет права создавать статьи в текущем сеансе.'
+                    }}
                 </p>
-                <label for="create-category">Категория (необязательно)</label>
-                <select
-                    id="create-category"
-                    ref="categorySelect"
-                    v-model="createCategory"
-                    :disabled="busy || categoriesLoading || !!categoriesError"
+                <RouterLink
+                    class="button button--outline"
+                    :to="{ name: 'editor-drafts', query: materialQuery }"
+                    >К каталогу</RouterLink
                 >
-                    <option value="">Без категории</option>
-                    <option
-                        v-for="category in categoryOptions"
-                        :key="category.id"
-                        :value="category.id"
-                    >
-                        {{ category.label }}
-                    </option>
-                </select>
-                <p v-if="categoriesLoading" class="muted" role="status">Загружаем категории…</p>
+            </section>
+
+            <section
+                v-if="catalogMode && authorized && draftListLoaded && adminSection === 'materials'"
+                class="draft-panel catalog-panel"
+                aria-label="Каталог разделов и материалов"
+            >
+                <div class="materials-workspace">
+                    <nav aria-label="Рубрики материалов" class="material-rubrics">
+                        <h2>Разделы</h2>
+                        <ul>
+                            <li>
+                                <button
+                                    class="button button--outline"
+                                    type="button"
+                                    :aria-disabled="busy ? 'true' : null"
+                                    :aria-pressed="materialCategory === ''"
+                                    @click="filterMaterialCategory('')"
+                                >
+                                    Все материалы
+                                </button>
+                            </li>
+                            <li v-for="category in categoryOptions" :key="category.id">
+                                <button
+                                    class="button button--outline"
+                                    type="button"
+                                    :aria-label="category.label"
+                                    :data-depth="Math.min(category.depth, 3)"
+                                    :aria-disabled="busy ? 'true' : null"
+                                    :aria-pressed="materialCategory === category.id"
+                                    @click="filterMaterialCategory(category.id)"
+                                >
+                                    {{ category.title }}
+                                    <small v-if="!category.visible">(скрыта)</small>
+                                </button>
+                            </li>
+                        </ul>
+                        <p v-if="categoriesLoading" class="muted" role="status">
+                            Загружаем рубрики…
+                        </p>
+                        <button
+                            v-else-if="categoriesError"
+                            class="button button--outline"
+                            type="button"
+                            @click="loadCategories"
+                        >
+                            Повторить загрузку рубрик
+                        </button>
+                    </nav>
+                    <div class="material-results">
+                        <label class="catalog-mobile-category"
+                            >Раздел<select
+                                :value="materialCategory"
+                                :disabled="busy"
+                                @change="filterMaterialCategory($event.target.value)"
+                            >
+                                <option value="">Все материалы</option>
+                                <option
+                                    v-for="category in categoryOptions"
+                                    :key="category.id"
+                                    :value="category.id"
+                                >
+                                    {{ category.label }}
+                                </option>
+                            </select></label
+                        >
+                        <div class="catalog-location">
+                            <strong>{{
+                                activeCategory ? activeCategory.label : 'Все материалы'
+                            }}</strong
+                            ><button
+                                v-if="activeCategory"
+                                type="button"
+                                class="button button--outline"
+                                :disabled="busy"
+                                @click="filterMaterialCategory(activeCategory.parentId || '')"
+                            >
+                                На уровень выше
+                            </button>
+                        </div>
+                        <div class="catalog-filters" role="group" aria-label="Статус материалов">
+                            <button
+                                v-for="filter in materialFilters"
+                                :key="filter.value"
+                                class="button button--outline"
+                                type="button"
+                                :aria-disabled="busy ? 'true' : null"
+                                :aria-pressed="materialStatus === filter.value"
+                                @click="filterMaterials(filter.value)"
+                            >
+                                {{ filter.label }}
+                            </button>
+                        </div>
+                        <ul
+                            v-if="childCategories.length"
+                            class="catalog-rows catalog-folders"
+                            aria-label="Вложенные разделы"
+                        >
+                            <li
+                                v-for="folder in childCategories"
+                                :key="folder.id"
+                                class="catalog-row"
+                            >
+                                <button
+                                    type="button"
+                                    class="catalog-name"
+                                    :disabled="busy"
+                                    @click="filterMaterialCategory(folder.id)"
+                                >
+                                    <span aria-hidden="true">▰</span> {{ folder.title }}
+                                </button>
+                                <span class="catalog-badge">{{
+                                    folder.visible ? 'Раздел' : 'Скрытый раздел'
+                                }}</span>
+                                <RouterLink
+                                    v-if="hasPermission('category')"
+                                    class="button button--outline"
+                                    :to="{
+                                        name: 'editor-categories',
+                                        query: { selected: folder.id }
+                                    }"
+                                    :aria-label="'Настроить раздел ' + folder.title"
+                                    >Настроить</RouterLink
+                                >
+                            </li>
+                        </ul>
+                        <p v-if="!draftRows.length" class="catalog-empty" role="status">
+                            {{ emptyMaterials }}
+                        </p>
+                        <ul
+                            v-else
+                            ref="materialList"
+                            class="catalog-rows draft-list"
+                            aria-label="Материалы"
+                        >
+                            <li
+                                v-for="row in draftRows"
+                                :key="row.publication_id"
+                                tabindex="-1"
+                                class="catalog-row"
+                            >
+                                <RouterLink
+                                    v-if="materialStatusLabels[row.status]"
+                                    class="catalog-name"
+                                    :to="{
+                                        name: 'editor-draft',
+                                        params: { uid: row.publication_id },
+                                        query: materialQuery
+                                    }"
+                                >
+                                    {{ row.title || 'Без названия' }}
+                                </RouterLink>
+                                <RouterLink
+                                    v-if="row.status === 'published'"
+                                    class="button button--outline"
+                                    :to="{
+                                        name: 'publication',
+                                        params: {
+                                            catName: row.category_slug || 'materials',
+                                            slug: row.slug
+                                        }
+                                    }"
+                                >
+                                    Открыть на сайте
+                                </RouterLink>
+                                <span class="catalog-badge" :data-status="row.status">{{
+                                    materialStatusLabels[row.status]
+                                }}</span>
+                                <time :datetime="row.updated_at">{{
+                                    formatDate(row.updated_at)
+                                }}</time>
+                            </li>
+                        </ul>
+                        <button
+                            v-if="draftBefore !== null"
+                            class="button button--outline"
+                            type="button"
+                            :aria-disabled="busy ? 'true' : null"
+                            @click="loadMoreDrafts"
+                        >
+                            {{
+                                materialPageLoading
+                                    ? 'Загружаем…'
+                                    : materialPageFailed
+                                    ? 'Повторить загрузку'
+                                    : 'Показать ещё'
+                            }}
+                        </button>
+                        <p class="muted" role="status">{{ materialPageNotice }}</p>
+                    </div>
+                </div>
+            </section>
+
+            <EditorTabs
+                v-if="(draft || createMode) && authorized"
+                v-model="activeTab"
+                :tabs="editorTabs"
+            />
+            <section
+                v-if="draft || createMode"
+                class="draft-panel editor-save-bar"
+                aria-label="Действия с материалом"
+            >
+                <p ref="draftStatus" role="status" aria-live="polite" tabindex="-1">
+                    {{ status }}
+                </p>
+                <p v-if="createMode" class="muted">Первое сохранение не публикует статью.</p>
+                <p v-else-if="!editorLocked" class="muted">Автосохранение не публикует статью.</p>
+                <button
+                    class="button button--primary"
+                    v-if="!editorLocked"
+                    type="submit"
+                    form="editor-draft-form"
+                    :disabled="busy || (createMode ? !canCreate : !canSave)"
+                >
+                    {{
+                        creating || saving
+                            ? 'Сохраняем…'
+                            : confirmedCreation
+                            ? 'Открыть сохранённый черновик'
+                            : creationVerification
+                            ? 'Проверить сохранение'
+                            : creationUnknown
+                            ? 'Повторить сохранение'
+                            : 'Сохранить черновик'
+                    }}
+                </button>
+                <button
+                    v-if="draft && !editorLocked"
+                    ref="previewToggle"
+                    class="button button--outline"
+                    type="button"
+                    :disabled="!canUseSavedVersion"
+                    :aria-expanded="previewOpen"
+                    aria-controls="editor-panel-preview"
+                    @click="togglePreview"
+                >
+                    {{ previewOpen ? 'Скрыть предпросмотр' : 'Предпросмотр статьи' }}
+                </button>
                 <p
-                    v-else-if="!categoriesError && !categoryOptions.length"
+                    v-if="
+                        createMode &&
+                        (categoryOutcomeUnknown || categoryTitle.trim() || categorySlug)
+                    "
                     class="muted"
-                    role="status"
                 >
-                    Категорий пока нет.
+                    Завершите создание рубрики или очистите её форму во вкладке «Публикация».
                 </p>
-                <AsyncState
-                    v-if="categoriesError"
-                    type="error"
-                    title="Категории недоступны"
-                    :message="categoriesError"
-                    action-label="Повторить загрузку категорий"
-                    @action="loadCategories"
-                />
+                <p v-if="createMode && creationUnknown" role="alert">
+                    <template v-if="creationVerification">
+                        {{ creationVerification }}
+                    </template>
+                    <template v-else>
+                        Сохранение не подтверждено. Повторите сохранение: будет использован тот же
+                        черновик и исходные данные.
+                    </template>
+                </p>
+                <p
+                    v-if="
+                        createMode &&
+                        !creationLocked &&
+                        title.trim() &&
+                        !slugPattern.test(createSlug)
+                    "
+                    class="muted"
+                >
+                    Проверьте короткий адрес на вкладке «Публикация».
+                </p>
                 <button
-                    v-else-if="categoryRejected"
-                    type="button"
+                    v-if="(publicationUnknown || restoreUnknown) && authorized"
                     class="button button--outline"
+                    type="button"
                     :disabled="busy"
-                    @click="loadCategories"
+                    @click="refresh"
                 >
-                    Обновить категории
+                    {{
+                        publicationUnknown
+                            ? 'Проверить публикацию'
+                            : 'Проверить состояние черновика'
+                    }}
                 </button>
-                <button
-                    v-if="hasPermission('category')"
-                    ref="categoryOpen"
-                    type="button"
-                    class="button button--outline"
-                    :aria-expanded="categoryFormOpen"
-                    aria-controls="editor-category-form"
-                    :disabled="busy || categoriesLoading || !!categoriesError"
-                    @click="toggleCategoryForm"
-                >
-                    {{ categoryFormOpen ? 'Скрыть форму рубрики' : 'Новая рубрика' }}
-                </button>
-                <p v-if="categoryNotice && !categoryFormOpen" class="muted" role="status">
-                    {{ categoryNotice }}
-                </p>
-                <button type="submit" class="button button--primary" :disabled="busy || !canCreate">
-                    {{ creating ? 'Создаём…' : 'Создать черновик' }}
-                </button>
-                <div v-if="creationUnknown">
-                    <p role="status">
-                        Не удалось подтвердить создание. Обновите список и найдите черновик по
-                        заголовку, прежде чем отправлять форму снова.
+                <template v-if="conflict !== null">
+                    <p role="alert">
+                        На сервере версия {{ conflict }}.
+                        <span v-if="dirty || conflictHasLocalChanges"
+                            >Ваши правки остались в форме.</span
+                        >
                     </p>
                     <button
-                        type="button"
                         class="button button--outline"
-                        :disabled="busy"
-                        @click="checkCreation"
+                        type="button"
+                        :disabled="busy || !authorized"
+                        @click="compare"
                     >
-                        Обновить список
+                        Посмотреть версию сервера
                     </button>
-                </div>
-            </form>
+                    <details v-if="serverDraft" open>
+                        <summary>Версия {{ serverDraft.version }} на сервере</summary>
+                        <strong>{{ serverDraft.title }}</strong>
+                        <pre>{{ serverDraft.content }}</pre>
+                        <button
+                            class="button button--outline"
+                            type="button"
+                            :disabled="busy"
+                            @click="useServer"
+                        >
+                            {{
+                                dirty || conflictHasLocalChanges
+                                    ? 'Отбросить мои правки'
+                                    : 'Принять версию сервера'
+                            }}
+                        </button>
+                    </details>
+                </template>
+            </section>
+            <section
+                v-if="draft && authorized && hasPermission('media_write')"
+                v-show="activeTab === 'media'"
+                id="editor-panel-media"
+                role="tabpanel"
+                aria-labelledby="editor-tab-media"
+            >
+                <EditorMediaPanel
+                    v-if="draft && authorized && hasPermission('media_write')"
+                    :request="request"
+                    :draft-content="content"
+                    :edit-disabled="!canEditImage"
+                    :has-paragraph-position="imageParagraphEnd !== null"
+                    :cover-enabled="hasPermission('publish')"
+                    :cover-id="
+                        pendingCover !== null && !rejectedCover
+                            ? pendingCover.id
+                            : draft.cover_asset_id || null
+                    "
+                    :can-change-cover="canChangeCover"
+                    @select-cover="changeCover"
+                    @insert-image="insertImage"
+                    @update-image-alt="updateImageAlt"
+                    @update-image-caption="updateImageCaption"
+                    @remove-image="removeImage"
+                    @toggle-image-pair="changeImagePair"
+                    class="draft-panel"
+                    @session-expired="askForKey"
+                />
+            </section>
 
+            <section
+                v-if="createMode && hasPermission('media_write')"
+                v-show="activeTab === 'media'"
+                id="editor-panel-media"
+                role="tabpanel"
+                aria-labelledby="editor-tab-media"
+                class="draft-panel"
+            >
+                <h2>Медиа</h2>
+                <p>
+                    Сначала сохраните черновик. Затем здесь можно добавить изображения и обложку в
+                    той же статье.
+                </p>
+            </section>
+            <div v-if="rejectedCover" class="draft-panel">
+                <p role="alert">
+                    Сервер отклонил сохранение с выбранной обложкой. Возможно, файл удалён или
+                    недоступен. Проверьте текст, отмените изменение обложки или выберите другое
+                    изображение в медиатеке. Введённые правки остались в форме.
+                </p>
+                <button
+                    type="button"
+                    class="button button--outline"
+                    :disabled="!canResolveRejectedCover"
+                    @click="cancelRejectedCover"
+                >
+                    Отменить изменение обложки
+                </button>
+            </div>
+            <p v-else-if="pendingCover !== null" class="muted" role="status">
+                {{ pendingCover.id === null ? 'Обложка будет удалена' : 'Выбрана новая обложка' }}.
+                Изменение ещё не сохранено. Повторите сохранение черновика.
+            </p>
+
+            <section
+                v-if="(draft && draft.metadata !== undefined) || (creationRoute && creationOwner)"
+                v-show="authorized && (draft || createMode) && activeTab === 'metadata'"
+                id="editor-panel-metadata"
+                role="tabpanel"
+                aria-labelledby="editor-tab-metadata"
+            >
+                <EditorMetadataPanel
+                    ref="metadataPanel"
+                    :initial-mode="!draft"
+                    :metadata="draft?.metadata ?? null"
+                    :category-options="categoryOptions"
+                    :primary-category="draft ? draft.category_id : createCategory || null"
+                    :publication-id="draft ? props.uid : creationUid"
+                    :can-manage-registry="!!draft && hasPermission('category')"
+                    :can-attach="!!draft && hasPermission('media_write')"
+                    :reset-token="metadataReset"
+                    :request="request"
+                    :disabled="
+                        !authorized ||
+                        (!draft && !createMode) ||
+                        busy ||
+                        creationLocked ||
+                        editorLocked ||
+                        publicationUnknown ||
+                        restoreUnknown
+                    "
+                    :can-save="metadataCanSave"
+                    :draft-version="draft?.version ?? 0"
+                    :state-version="stateVersion"
+                    @dirty="metadataDirty = $event"
+                    @save="saveMetadata"
+                    @session-expired="askForKey"
+                />
+            </section>
             <form
-                v-if="
-                    listMode &&
-                    authorized &&
-                    draftListLoaded &&
-                    adminSection === 'materials' &&
-                    hasPermission('category')
-                "
-                v-show="categoryFormOpen"
+                v-if="draft || createMode"
+                id="editor-draft-form"
+                :novalidate="createMode"
+                @submit.prevent="createMode ? createDraft() : save()"
+                @invalid.capture="activeTab = 'content'"
+            >
+                <section
+                    v-show="activeTab === 'content'"
+                    id="editor-panel-content"
+                    role="tabpanel"
+                    aria-labelledby="editor-tab-content"
+                    class="draft-panel draft-fields"
+                >
+                    <label for="editor-title">Заголовок</label>
+                    <input
+                        id="editor-title"
+                        ref="titleInput"
+                        v-model="title"
+                        type="text"
+                        required
+                        maxlength="255"
+                        :readonly="
+                            (createMode && (busy || creationLocked)) ||
+                            publishing ||
+                            publicationUnknown ||
+                            restoring ||
+                            restoreUnknown ||
+                            editorLocked
+                        "
+                    />
+                    <label for="editor-body">Текст</label>
+                    <textarea
+                        id="editor-body"
+                        ref="editorBody"
+                        v-model="content"
+                        rows="14"
+                        @blur="rememberImageParagraph"
+                        :readonly="
+                            (createMode && (busy || creationLocked)) ||
+                            publishing ||
+                            publicationUnknown ||
+                            restoring ||
+                            restoreUnknown ||
+                            editorLocked
+                        "
+                    ></textarea>
+                    <details class="draft-blocks">
+                        <summary>Сноски</summary>
+                        <template v-if="footnotes.length">
+                            <label for="editor-footnote-select">Выбрать сноску</label>
+                            <select
+                                id="editor-footnote-select"
+                                :value="selectedFootnote"
+                                @change="selectFootnote($event.target.value)"
+                                :disabled="!canEditImage"
+                            >
+                                <option value="">Новая сноска</option>
+                                <option v-for="note in footnotes" :key="note.id" :value="note.id">
+                                    {{ note.number }}. {{ note.detail.slice(0, 80) }}
+                                </option>
+                            </select>
+                        </template>
+                        <p v-if="!selectedFootnote" class="muted">
+                            Поставьте курсор в тексте, где нужна цифра сноски.
+                        </p>
+                        <label for="editor-footnote">Текст сноски</label>
+                        <textarea
+                            id="editor-footnote"
+                            v-model="footnoteText"
+                            rows="3"
+                            maxlength="1000"
+                            :disabled="!canEditImage"
+                        ></textarea>
+                        <label for="editor-footnote-source"
+                            >HTTPS-ссылка на источник (необязательно)</label
+                        >
+                        <input
+                            id="editor-footnote-source"
+                            v-model="footnoteSource"
+                            type="text"
+                            inputmode="url"
+                            maxlength="500"
+                            :disabled="!canEditImage"
+                        />
+                        <button
+                            type="button"
+                            class="button button--outline"
+                            :disabled="!canEditImage || !footnoteText.trim()"
+                            @click="commitFootnote()"
+                        >
+                            {{
+                                selectedFootnote ? 'Применить изменения сноски' : 'Вставить сноску'
+                            }}
+                        </button>
+                        <button
+                            v-if="selectedFootnote"
+                            type="button"
+                            class="button button--outline"
+                            :disabled="!canEditImage"
+                            @click="commitFootnote(true)"
+                        >
+                            Удалить сноску
+                        </button>
+                        <p v-if="footnoteError" role="status">{{ footnoteError }}</p>
+                    </details>
+                    <details open class="draft-blocks">
+                        <summary>Вставить блок</summary>
+                        <FlowBlockEditor
+                            v-model="content"
+                            @editing-change="flowEditing = $event"
+                            v-if="!articleBlockEditing"
+                            :disabled="
+                                busy ||
+                                (createMode && (busy || creationLocked)) ||
+                                publishing ||
+                                publicationUnknown ||
+                                restoring ||
+                                restoreUnknown ||
+                                editorLocked
+                            "
+                        />
+                        <ArticleBlockEditor
+                            v-model="content"
+                            @editing-change="articleBlockEditing = $event"
+                            @navigation-insert="editorBody?.focus({ preventScroll: true })"
+                            v-if="!flowEditing"
+                            :disabled="
+                                busy ||
+                                (createMode && (busy || creationLocked)) ||
+                                publishing ||
+                                publicationUnknown ||
+                                restoring ||
+                                restoreUnknown ||
+                                editorLocked
+                            "
+                        />
+                    </details>
+                </section>
+                <section
+                    v-show="activeTab === 'publication'"
+                    id="editor-panel-publication"
+                    role="tabpanel"
+                    aria-labelledby="editor-tab-publication"
+                    class="draft-panel draft-actions"
+                >
+                    <template v-if="createMode">
+                        <h2>Параметры публикации</h2>
+                        <label for="create-slug">Короткий адрес материала</label>
+                        <input
+                            id="create-slug"
+                            v-model="createSlug"
+                            @input="createSlugEdited = true"
+                            required
+                            maxlength="255"
+                            :pattern="slugPattern.source"
+                            autocapitalize="none"
+                            spellcheck="false"
+                            aria-describedby="create-slug-help"
+                            :readonly="busy || creationLocked"
+                        />
+                        <p id="create-slug-help" class="muted">
+                            Предложен из заголовка; можно изменить вручную. Уникальность проверит
+                            сервер.
+                        </p>
+                        <label for="create-category">Категория (необязательно)</label>
+                        <select
+                            id="create-category"
+                            ref="categorySelect"
+                            v-model="createCategory"
+                            :disabled="busy || creationLocked || categoriesLoading"
+                        >
+                            <option value="">Без категории</option>
+                            <option
+                                v-if="
+                                    createCategory &&
+                                    !categoryOptions.some(row => row.id === createCategory)
+                                "
+                                :value="createCategory"
+                            >
+                                Выбранная рубрика пока не подтверждена
+                            </option>
+                            <option
+                                v-for="category in categoryOptions"
+                                :key="category.id"
+                                :value="category.id"
+                            >
+                                {{ category.label }}
+                            </option>
+                        </select>
+                        <p v-if="categoriesLoading" class="muted" role="status">
+                            Загружаем категории…
+                        </p>
+                        <p
+                            v-else-if="!categoriesError && !categoryOptions.length"
+                            class="muted"
+                            role="status"
+                        >
+                            Категорий пока нет.
+                        </p>
+                        <AsyncState
+                            v-if="categoriesError"
+                            type="error"
+                            title="Категории недоступны"
+                            :message="categoriesError"
+                            action-label="Повторить загрузку категорий"
+                            @action="loadCategories"
+                        />
+                        <button
+                            v-else-if="categoryRejected"
+                            type="button"
+                            class="button button--outline"
+                            :disabled="busy"
+                            @click="loadCategories"
+                        >
+                            Обновить категории
+                        </button>
+                        <button
+                            v-if="hasPermission('category')"
+                            ref="categoryOpen"
+                            type="button"
+                            class="button button--outline"
+                            :aria-expanded="categoryFormOpen"
+                            aria-controls="editor-category-form"
+                            :disabled="
+                                busy || creationLocked || categoriesLoading || !!categoriesError
+                            "
+                            @click="toggleCategoryForm"
+                        >
+                            {{ categoryFormOpen ? 'Скрыть форму рубрики' : 'Новая рубрика' }}
+                        </button>
+                        <p v-if="categoryNotice && !categoryFormOpen" class="muted" role="status">
+                            {{ categoryNotice }}
+                        </p>
+                        <p class="muted">
+                            Публикация станет доступной после первого сохранения черновика.
+                        </p>
+                    </template>
+                    <template v-else>
+                        <div
+                            v-if="
+                                publicationImageCount && !editorLocked && hasPermission('publish')
+                            "
+                            class="publication-images"
+                        >
+                            <p id="publication-images-note" class="muted">
+                                Изображений в сохранённой версии: {{ publicationImageCount }}.
+                                Читателям будут доступны только их копии в этой статье. Оригиналы
+                                останутся в закрытой медиатеке.
+                            </p>
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    :checked="imagesApproved"
+                                    :disabled="!canUseSavedVersion"
+                                    aria-describedby="publication-images-note"
+                                    @change="approvePublicationImages"
+                                />
+                                Опубликовать копии изображений
+                            </label>
+                        </div>
+                        <EditorWorkflowPanel
+                            v-if="lifecycleAvailable && draft && authorized && !editorLocked"
+                            :path="draftPath"
+                            :publication-id="props.uid"
+                            :version="draft.version"
+                            :state-version="stateVersion"
+                            :publication-state="publicationState"
+                            :published-version="publishedVersion"
+                            :permissions="capability?.permissions || []"
+                            :actor-uid="capability?.uid"
+                            :ready="canUseSavedVersion"
+                            :image-count="publicationImageCount"
+                            :request="request"
+                            @state="editorialWorkflow = $event"
+                            @expired="askForKey"
+                        />
+                        <button
+                            v-if="!editorLocked && hasPermission('publish')"
+                            class="button button--outline"
+                            type="button"
+                            :disabled="!canPublish"
+                            @click="publish"
+                        >
+                            {{ publishing ? 'Публикуем…' : 'Опубликовать' }}
+                        </button>
+                        <div
+                            v-if="lifecycleAvailable && hasPermission('publish')"
+                            class="draft-actions"
+                        >
+                            <label for="draft-category-change">Рубрика рабочей версии</label>
+                            <select
+                                id="draft-category-change"
+                                :value="draft.category_id ?? ''"
+                                :disabled="
+                                    !canChangeLifecycle ||
+                                    editorLocked ||
+                                    categoriesLoading ||
+                                    !!categoriesError
+                                "
+                                @change="
+                                    changeLifecycle(
+                                        'category',
+                                        null,
+                                        $event.target.value || null,
+                                        $event.target
+                                    )
+                                "
+                            >
+                                <option value="">Без рубрики (Все материалы)</option>
+                                <option
+                                    v-for="category in categoryOptions"
+                                    :key="category.id"
+                                    :value="category.id"
+                                >
+                                    {{ category.label }}
+                                </option>
+                            </select>
+                            <p v-if="categoriesError" class="muted">
+                                {{ categoriesError }}
+                                <button
+                                    type="button"
+                                    class="button button--outline"
+                                    @click="loadCategories"
+                                >
+                                    Повторить
+                                </button>
+                            </p>
+                            <p class="muted">
+                                Рубрика на сайте изменится при следующей публикации. Материалы без
+                                рубрики доступны в общем каталоге.
+                            </p>
+                            <button
+                                v-if="
+                                    publicationState === 'published' ||
+                                    publicationState === 'pending'
+                                "
+                                type="button"
+                                class="button button--outline"
+                                :disabled="!canChangeLifecycle"
+                                @click="changeLifecycle('withdraw')"
+                            >
+                                Снять с публикации
+                            </button>
+                            <button
+                                v-if="publicationState !== 'archived'"
+                                type="button"
+                                class="button button--outline"
+                                :disabled="!canChangeLifecycle"
+                                @click="changeLifecycle('archive')"
+                            >
+                                В архив
+                            </button>
+                            <button
+                                v-else
+                                type="button"
+                                class="button button--outline"
+                                :disabled="!canChangeLifecycle"
+                                @click="changeLifecycle('unarchive')"
+                            >
+                                Вернуть из архива
+                            </button>
+                            <button
+                                type="button"
+                                class="button button--outline"
+                                :disabled="busy"
+                                @click="loadPublishedHistory()"
+                            >
+                                История публикаций
+                            </button>
+                            <ul v-if="publicationHistory" class="history-list">
+                                <li v-for="entry in publicationHistory" :key="entry.version">
+                                    <strong>Версия {{ entry.version }} · {{ entry.title }}</strong>
+                                    <button
+                                        type="button"
+                                        class="button button--outline"
+                                        :disabled="!canChangeLifecycle || editorLocked"
+                                        @click="changeLifecycle('restore_version', entry.version)"
+                                    >
+                                        Восстановить в черновик
+                                    </button>
+                                </li>
+                            </ul>
+                            <p
+                                v-if="publicationHistory && !publicationHistory.length"
+                                class="muted"
+                            >
+                                Опубликованных версий пока нет.
+                            </p>
+                            <button
+                                v-if="publicationHistoryBefore !== null && publicationHistory"
+                                type="button"
+                                class="button button--outline"
+                                :disabled="busy"
+                                @click="loadPublishedHistory(true)"
+                            >
+                                Ещё версии
+                            </button>
+                        </div>
+                    </template>
+                </section>
+            </form>
+            <form
+                v-if="createMode && authorized && draftListLoaded && hasPermission('category')"
+                v-show="activeTab === 'publication' && categoryFormOpen && !creationLocked"
                 id="editor-category-form"
                 class="draft-panel draft-create"
                 aria-labelledby="category-create-heading"
@@ -402,550 +1160,12 @@
             </form>
 
             <section
-                v-if="listMode && authorized && draftListLoaded && adminSection === 'materials'"
-                class="draft-panel"
-                aria-labelledby="materials-heading"
-            >
-                <h2 id="materials-heading">Материалы</h2>
-                <div class="materials-workspace">
-                    <nav aria-label="Рубрики материалов" class="material-rubrics">
-                        <h3>Рубрики</h3>
-                        <ul>
-                            <li>
-                                <button
-                                    class="button button--outline"
-                                    type="button"
-                                    :aria-disabled="busy ? 'true' : null"
-                                    :aria-pressed="materialCategory === ''"
-                                    @click="filterMaterialCategory('')"
-                                >
-                                    Все рубрики
-                                </button>
-                            </li>
-                            <li v-for="category in categoryOptions" :key="category.id">
-                                <button
-                                    class="button button--outline"
-                                    type="button"
-                                    :aria-label="category.label"
-                                    :data-depth="Math.min(category.depth, 3)"
-                                    :aria-disabled="busy ? 'true' : null"
-                                    :aria-pressed="materialCategory === category.id"
-                                    @click="filterMaterialCategory(category.id)"
-                                >
-                                    {{ category.title }}
-                                </button>
-                            </li>
-                        </ul>
-                        <p v-if="categoriesLoading" class="muted" role="status">
-                            Загружаем рубрики…
-                        </p>
-                        <button
-                            v-else-if="categoriesError"
-                            class="button button--outline"
-                            type="button"
-                            @click="loadCategories"
-                        >
-                            Повторить загрузку рубрик
-                        </button>
-                    </nav>
-                    <div class="material-results">
-                        <div class="draft-actions" role="group" aria-label="Статус материалов">
-                            <button
-                                v-for="filter in materialFilters"
-                                :key="filter.value"
-                                class="button button--outline"
-                                type="button"
-                                :aria-disabled="busy ? 'true' : null"
-                                :aria-pressed="materialStatus === filter.value"
-                                @click="filterMaterials(filter.value)"
-                            >
-                                {{ filter.label }}
-                            </button>
-                        </div>
-                        <AsyncState v-if="!draftRows.length" :title="emptyMaterials" />
-                        <ul
-                            v-else
-                            ref="materialList"
-                            class="history-list draft-list"
-                            aria-label="Материалы"
-                        >
-                            <li v-for="row in draftRows" :key="row.publication_id" tabindex="-1">
-                                <RouterLink
-                                    v-if="materialStatusLabels[row.status]"
-                                    class="button button--outline"
-                                    :to="{
-                                        name: 'editor-draft',
-                                        params: { uid: row.publication_id },
-                                        query: materialQuery
-                                    }"
-                                >
-                                    {{ row.title || 'Без названия' }}
-                                </RouterLink>
-                                <RouterLink
-                                    v-if="row.status === 'published'"
-                                    class="button button--outline"
-                                    :to="{
-                                        name: 'publication',
-                                        params: {
-                                            catName: row.category_slug || 'materials',
-                                            slug: row.slug
-                                        }
-                                    }"
-                                >
-                                    Открыть на сайте
-                                </RouterLink>
-                                <span class="muted">{{ materialStatusLabels[row.status] }}</span>
-                                <time :datetime="row.updated_at">{{
-                                    formatDate(row.updated_at)
-                                }}</time>
-                            </li>
-                        </ul>
-                        <button
-                            v-if="draftBefore !== null"
-                            class="button button--outline"
-                            type="button"
-                            :aria-disabled="busy ? 'true' : null"
-                            @click="loadMoreDrafts"
-                        >
-                            {{
-                                materialPageLoading
-                                    ? 'Загружаем…'
-                                    : materialPageFailed
-                                    ? 'Повторить загрузку'
-                                    : 'Показать ещё'
-                            }}
-                        </button>
-                        <p class="muted" role="status">{{ materialPageNotice }}</p>
-                    </div>
-                </div>
-            </section>
-
-            <EditorMediaPanel
-                v-if="draft && authorized && hasPermission('media_write')"
-                :request="request"
-                :draft-content="content"
-                :edit-disabled="!canEditImage"
-                :has-paragraph-position="imageParagraphEnd !== null"
-                :cover-enabled="hasPermission('publish')"
-                :cover-id="
-                    pendingCover !== null && !rejectedCover
-                        ? pendingCover.id
-                        : draft.cover_asset_id || null
-                "
-                :can-change-cover="canChangeCover"
-                @select-cover="changeCover"
-                @insert-image="insertImage"
-                @update-image-alt="updateImageAlt"
-                @update-image-caption="updateImageCaption"
-                @remove-image="removeImage"
-                @toggle-image-pair="changeImagePair"
-                class="draft-panel"
-                @session-expired="askForKey"
-            />
-
-            <div v-if="rejectedCover" class="draft-panel">
-                <p role="alert">
-                    Сервер отклонил сохранение с выбранной обложкой. Возможно, файл удалён или
-                    недоступен. Проверьте текст, отмените изменение обложки или выберите другое
-                    изображение в медиатеке. Введённые правки остались в форме.
-                </p>
-                <button
-                    type="button"
-                    class="button button--outline"
-                    :disabled="!canResolveRejectedCover"
-                    @click="cancelRejectedCover"
-                >
-                    Отменить изменение обложки
-                </button>
-            </div>
-            <p v-else-if="pendingCover !== null" class="muted" role="status">
-                {{ pendingCover.id === null ? 'Обложка будет удалена' : 'Выбрана новая обложка' }}.
-                Изменение ещё не сохранено. Повторите сохранение черновика.
-            </p>
-
-            <EditorMetadataPanel
-                v-if="draft && draft.metadata !== undefined"
-                v-show="authorized"
-                :metadata="draft.metadata"
-                :category-options="categoryOptions"
-                :primary-category="draft.category_id"
-                :publication-id="props.uid"
-                :can-manage-registry="hasPermission('category')"
-                :can-attach="hasPermission('media_write')"
-                :reset-token="metadataReset"
-                :request="request"
-                :disabled="
-                    !authorized || busy || editorLocked || publicationUnknown || restoreUnknown
-                "
-                :can-save="metadataCanSave"
-                :draft-version="draft.version"
-                :state-version="stateVersion"
-                @dirty="metadataDirty = $event"
-                @save="saveMetadata"
-                @session-expired="askForKey"
-            />
-            <form v-if="draft" class="draft-grid" @submit.prevent="save">
-                <section class="draft-panel draft-fields" aria-label="Содержимое черновика">
-                    <label for="editor-title">Заголовок</label>
-                    <input
-                        id="editor-title"
-                        v-model="title"
-                        type="text"
-                        required
-                        maxlength="255"
-                        :readonly="
-                            publishing ||
-                            publicationUnknown ||
-                            restoring ||
-                            restoreUnknown ||
-                            editorLocked
-                        "
-                    />
-                    <label for="editor-body">Текст</label>
-                    <textarea
-                        id="editor-body"
-                        ref="editorBody"
-                        v-model="content"
-                        rows="14"
-                        @blur="rememberImageParagraph"
-                        :readonly="
-                            publishing ||
-                            publicationUnknown ||
-                            restoring ||
-                            restoreUnknown ||
-                            editorLocked
-                        "
-                    ></textarea>
-                    <details class="draft-blocks">
-                        <summary>Сноски</summary>
-                        <template v-if="footnotes.length">
-                            <label for="editor-footnote-select">Выбрать сноску</label>
-                            <select
-                                id="editor-footnote-select"
-                                :value="selectedFootnote"
-                                @change="selectFootnote($event.target.value)"
-                                :disabled="!canEditImage"
-                            >
-                                <option value="">Новая сноска</option>
-                                <option v-for="note in footnotes" :key="note.id" :value="note.id">
-                                    {{ note.number }}. {{ note.detail.slice(0, 80) }}
-                                </option>
-                            </select>
-                        </template>
-                        <p v-if="!selectedFootnote" class="muted">
-                            Поставьте курсор в тексте, где нужна цифра сноски.
-                        </p>
-                        <label for="editor-footnote">Текст сноски</label>
-                        <textarea
-                            id="editor-footnote"
-                            v-model="footnoteText"
-                            rows="3"
-                            maxlength="1000"
-                            :disabled="!canEditImage"
-                        ></textarea>
-                        <label for="editor-footnote-source"
-                            >HTTPS-ссылка на источник (необязательно)</label
-                        >
-                        <input
-                            id="editor-footnote-source"
-                            v-model="footnoteSource"
-                            type="text"
-                            inputmode="url"
-                            maxlength="500"
-                            :disabled="!canEditImage"
-                        />
-                        <button
-                            type="button"
-                            class="button button--outline"
-                            :disabled="!canEditImage || !footnoteText.trim()"
-                            @click="commitFootnote()"
-                        >
-                            {{
-                                selectedFootnote ? 'Применить изменения сноски' : 'Вставить сноску'
-                            }}
-                        </button>
-                        <button
-                            v-if="selectedFootnote"
-                            type="button"
-                            class="button button--outline"
-                            :disabled="!canEditImage"
-                            @click="commitFootnote(true)"
-                        >
-                            Удалить сноску
-                        </button>
-                        <p v-if="footnoteError" role="status">{{ footnoteError }}</p>
-                    </details>
-                    <details open class="draft-blocks">
-                        <summary>Вставить блок</summary>
-                        <FlowBlockEditor
-                            v-model="content"
-                            @editing-change="flowEditing = $event"
-                            v-if="!articleBlockEditing"
-                            :disabled="
-                                busy ||
-                                publishing ||
-                                publicationUnknown ||
-                                restoring ||
-                                restoreUnknown ||
-                                editorLocked
-                            "
-                        />
-                        <ArticleBlockEditor
-                            v-model="content"
-                            @editing-change="articleBlockEditing = $event"
-                            @navigation-insert="editorBody?.focus({ preventScroll: true })"
-                            v-if="!flowEditing"
-                            :disabled="
-                                busy ||
-                                publishing ||
-                                publicationUnknown ||
-                                restoring ||
-                                restoreUnknown ||
-                                editorLocked
-                            "
-                        />
-                    </details>
-                </section>
-                <aside
-                    class="draft-panel draft-actions"
-                    :class="{ 'draft-actions--sticky': conflict === null }"
-                    aria-label="Действия с материалом"
-                >
-                    <p class="draft-label">Статус</p>
-                    <p ref="draftStatus" role="status" aria-live="polite" tabindex="-1">
-                        {{ status }}
-                    </p>
-                    <p v-if="!editorLocked" class="muted">
-                        Черновик сохраняется после паузы в наборе. Сохранение не публикует материал.
-                    </p>
-                    <button
-                        class="button button--primary"
-                        v-if="!editorLocked"
-                        type="submit"
-                        :disabled="busy || !canSave"
-                    >
-                        {{ saving ? 'Сохраняем…' : 'Сохранить черновик' }}
-                    </button>
-                    <button
-                        v-if="!editorLocked"
-                        ref="previewToggle"
-                        class="button button--outline"
-                        type="button"
-                        :disabled="!canUseSavedVersion"
-                        :aria-expanded="previewOpen"
-                        aria-controls="editor-preview"
-                        @click="togglePreview"
-                    >
-                        {{ previewOpen ? 'Скрыть предпросмотр' : 'Предпросмотр статьи' }}
-                    </button>
-                    <div
-                        v-if="publicationImageCount && !editorLocked && hasPermission('publish')"
-                        class="publication-images"
-                    >
-                        <p id="publication-images-note" class="muted">
-                            Изображений в сохранённой версии: {{ publicationImageCount }}. Читателям
-                            будут доступны только их копии в этой статье. Оригиналы останутся в
-                            закрытой медиатеке.
-                        </p>
-                        <label>
-                            <input
-                                type="checkbox"
-                                :checked="imagesApproved"
-                                :disabled="!canUseSavedVersion"
-                                aria-describedby="publication-images-note"
-                                @change="approvePublicationImages"
-                            />
-                            Опубликовать копии изображений
-                        </label>
-                    </div>
-                    <EditorWorkflowPanel
-                        v-if="lifecycleAvailable && draft && authorized && !editorLocked"
-                        :path="draftPath"
-                        :publication-id="props.uid"
-                        :version="draft.version"
-                        :state-version="stateVersion"
-                        :publication-state="publicationState"
-                        :published-version="publishedVersion"
-                        :permissions="capability?.permissions || []"
-                        :actor-uid="capability?.uid"
-                        :ready="canUseSavedVersion"
-                        :image-count="publicationImageCount"
-                        :request="request"
-                        @state="editorialWorkflow = $event"
-                        @expired="askForKey"
-                    />
-                    <button
-                        v-if="!editorLocked && hasPermission('publish')"
-                        class="button button--outline"
-                        type="button"
-                        :disabled="!canPublish"
-                        @click="publish"
-                    >
-                        {{ publishing ? 'Публикуем…' : 'Опубликовать' }}
-                    </button>
-                    <div
-                        v-if="lifecycleAvailable && hasPermission('publish')"
-                        class="draft-actions"
-                    >
-                        <label for="draft-category-change">Рубрика рабочей версии</label>
-                        <select
-                            id="draft-category-change"
-                            :value="draft.category_id ?? ''"
-                            :disabled="
-                                !canChangeLifecycle ||
-                                editorLocked ||
-                                categoriesLoading ||
-                                !!categoriesError
-                            "
-                            @change="
-                                changeLifecycle(
-                                    'category',
-                                    null,
-                                    $event.target.value || null,
-                                    $event.target
-                                )
-                            "
-                        >
-                            <option value="">Без рубрики (Все материалы)</option>
-                            <option
-                                v-for="category in categoryOptions"
-                                :key="category.id"
-                                :value="category.id"
-                            >
-                                {{ category.label }}
-                            </option>
-                        </select>
-                        <p v-if="categoriesError" class="muted">
-                            {{ categoriesError }}
-                            <button
-                                type="button"
-                                class="button button--outline"
-                                @click="loadCategories"
-                            >
-                                Повторить
-                            </button>
-                        </p>
-                        <p class="muted">
-                            Рубрика на сайте изменится при следующей публикации. Материалы без
-                            рубрики доступны в общем каталоге.
-                        </p>
-                        <button
-                            v-if="
-                                publicationState === 'published' || publicationState === 'pending'
-                            "
-                            type="button"
-                            class="button button--outline"
-                            :disabled="!canChangeLifecycle"
-                            @click="changeLifecycle('withdraw')"
-                        >
-                            Снять с публикации
-                        </button>
-                        <button
-                            v-if="publicationState !== 'archived'"
-                            type="button"
-                            class="button button--outline"
-                            :disabled="!canChangeLifecycle"
-                            @click="changeLifecycle('archive')"
-                        >
-                            В архив
-                        </button>
-                        <button
-                            v-else
-                            type="button"
-                            class="button button--outline"
-                            :disabled="!canChangeLifecycle"
-                            @click="changeLifecycle('unarchive')"
-                        >
-                            Вернуть из архива
-                        </button>
-                        <button
-                            type="button"
-                            class="button button--outline"
-                            :disabled="busy"
-                            @click="loadPublishedHistory()"
-                        >
-                            История публикаций
-                        </button>
-                        <ul v-if="publicationHistory" class="history-list">
-                            <li v-for="entry in publicationHistory" :key="entry.version">
-                                <strong>Версия {{ entry.version }} · {{ entry.title }}</strong>
-                                <button
-                                    type="button"
-                                    class="button button--outline"
-                                    :disabled="!canChangeLifecycle || editorLocked"
-                                    @click="changeLifecycle('restore_version', entry.version)"
-                                >
-                                    Восстановить в черновик
-                                </button>
-                            </li>
-                        </ul>
-                        <p v-if="publicationHistory && !publicationHistory.length" class="muted">
-                            Опубликованных версий пока нет.
-                        </p>
-                        <button
-                            v-if="publicationHistoryBefore !== null && publicationHistory"
-                            type="button"
-                            class="button button--outline"
-                            :disabled="busy"
-                            @click="loadPublishedHistory(true)"
-                        >
-                            Ещё версии
-                        </button>
-                    </div>
-                    <button
-                        v-if="(publicationUnknown || restoreUnknown) && authorized"
-                        class="button button--outline"
-                        type="button"
-                        :disabled="busy"
-                        @click="refresh"
-                    >
-                        {{
-                            publicationUnknown
-                                ? 'Проверить публикацию'
-                                : 'Проверить состояние черновика'
-                        }}
-                    </button>
-                    <template v-if="conflict !== null">
-                        <p role="alert">
-                            На сервере версия {{ conflict }}.
-                            <span v-if="dirty || conflictHasLocalChanges"
-                                >Ваши правки остались в форме.</span
-                            >
-                        </p>
-                        <button
-                            class="button button--outline"
-                            type="button"
-                            :disabled="busy || !authorized"
-                            @click="compare"
-                        >
-                            Посмотреть версию сервера
-                        </button>
-                        <details v-if="serverDraft" open>
-                            <summary>Версия {{ serverDraft.version }} на сервере</summary>
-                            <strong>{{ serverDraft.title }}</strong>
-                            <pre>{{ serverDraft.content }}</pre>
-                            <button
-                                class="button button--outline"
-                                type="button"
-                                :disabled="busy"
-                                @click="useServer"
-                            >
-                                {{
-                                    dirty || conflictHasLocalChanges
-                                        ? 'Отбросить мои правки'
-                                        : 'Принять версию сервера'
-                                }}
-                            </button>
-                        </details>
-                    </template>
-                </aside>
-            </form>
-
-            <section
                 v-if="previewOpen && canUseSavedVersion"
-                id="editor-preview"
+                v-show="activeTab === 'preview'"
+                id="editor-panel-preview"
+                role="tabpanel"
+                aria-labelledby="editor-tab-preview"
                 class="draft-panel draft-preview"
-                aria-labelledby="preview-heading"
             >
                 <h2 id="preview-heading" ref="previewHeading" tabindex="-1">Предпросмотр статьи</h2>
                 <p class="muted">
@@ -1007,9 +1227,23 @@
             </section>
 
             <section
+                v-if="createMode && hasPermission('read')"
+                v-show="activeTab === 'history'"
+                id="editor-panel-history"
+                role="tabpanel"
+                aria-labelledby="editor-tab-history"
+                class="draft-panel"
+            >
+                <h2>История версий</h2>
+                <p>История появится после первого сохранения черновика.</p>
+            </section>
+            <section
                 v-if="canReadHistory"
+                v-show="activeTab === 'history'"
+                id="editor-panel-history"
+                role="tabpanel"
+                aria-labelledby="editor-tab-history"
                 class="draft-panel draft-history"
-                aria-labelledby="history-heading"
             >
                 <h2 id="history-heading">История версий</h2>
                 <p class="muted">Просмотр версии не изменяет и не публикует черновик.</p>
@@ -1124,6 +1358,13 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import EditorShell from '@/components/editor/EditorShell.vue';
+import EditorTabs from '@/components/editor/EditorTabs.vue';
+import { initialDraftPayload, confirmedInitialDraft } from '@/domain/editor-initial-draft.mjs';
+import {
+    suggestedEditorSlug,
+    catalogCategoryOptions,
+    catalogChildren
+} from '@/domain/editor-catalog.mjs';
 import { editorSection } from '@/domain/editor-navigation.mjs';
 import EditorAdministration from '@/components/editor/EditorAdministration.vue';
 import EditorWorkflowPanel from '@/components/editor/EditorWorkflowPanel.vue';
@@ -1221,11 +1462,16 @@ const materialPageLoading = ref(false);
 const materialPageFailed = ref(false);
 const draftBefore = ref(null);
 const draftListLoaded = ref(false);
-const createTitle = ref('');
+const titleInput = ref(null);
+const metadataPanel = ref(null);
+const createEntry = ref(null);
+const createSlugEdited = ref(false);
+const activeTab = ref('content');
 const createSlug = ref('');
 const createCategory = ref('');
 const categoryOptions = ref([]);
 const categoriesLoading = ref(false);
+let categoryRequestGeneration = 0;
 const categoriesError = ref('');
 const categoryRejected = ref(false);
 const categoryFormOpen = ref(false);
@@ -1254,14 +1500,38 @@ const canCreateCategory = computed(
 
 const creating = ref(false);
 const creationUnknown = ref(false);
+// A verified absence only permits correction on this same prospective UUID.
+// Remember earlier uncertainty: a delayed commit can still claim that UUID.
+const creationPreviouslyUnknown = ref(false);
+const creationVerification = ref('');
+const creationVerifyNotice =
+    'Не удалось подтвердить результат первого сохранения. Проверьте сохранение ещё раз; правки сохранены в форме.';
+const creationUid = ref(null);
+const creationOwner = ref(null);
+const creationAttempt = ref(null);
+const confirmedCreation = ref(null);
+const creationLocked = computed(
+    () => !!creationAttempt.value && (creationUnknown.value || !!confirmedCreation.value)
+);
 const canCreate = computed(
     () =>
-        hasPermission('create') &&
-        !creationUnknown.value &&
-        !!createTitle.value.trim() &&
-        createTitle.value.length <= 255 &&
-        createSlug.value.length <= 255 &&
-        slugPattern.test(createSlug.value)
+        createMode.value &&
+        creationOwner.value === capability.value?.uid &&
+        !!creationUid.value &&
+        (creationLocked.value ||
+            (!!title.value.trim() &&
+                title.value.length <= 255 &&
+                !flowEditing.value &&
+                !articleBlockEditing.value &&
+                metadataPanel.value?.initialReady &&
+                !categoryOutcomeUnknown.value &&
+                !categoryTitle.value.trim() &&
+                !categorySlug.value &&
+                !categoriesLoading.value &&
+                createSlug.value.length <= 255 &&
+                slugPattern.test(createSlug.value) &&
+                (!createCategory.value ||
+                    categoryOptions.value.some(option => option.id === createCategory.value))))
 );
 const sessionPath = '/api/editor/session';
 const key = ref('');
@@ -1286,6 +1556,15 @@ let qrPoll = null;
 let qrTimer = null;
 const title = ref('');
 const content = ref('');
+watch(title, value => {
+    if (
+        listMode &&
+        route.query.mode === 'create' &&
+        !createSlugEdited.value &&
+        !creationLocked.value
+    )
+        createSlug.value = suggestedEditorSlug(value);
+});
 const metadataDirty = ref(false);
 const metadataReset = ref(0);
 const flowEditing = ref(false);
@@ -1337,11 +1616,101 @@ const adminSection = computed(() =>
         ? editorSection(route.query.section, capability.value?.permissions || [])
         : 'materials'
 );
+const creationRoute = computed(() => listMode && route.query.mode === 'create');
+const createMode = computed(
+    () =>
+        creationRoute.value &&
+        authorized.value &&
+        hasPermission('create') &&
+        hasPermission('write') &&
+        !!capability.value?.uid &&
+        (!creationOwner.value || creationOwner.value === capability.value.uid) &&
+        adminSection.value === 'materials'
+);
+const catalogMode = computed(() => listMode && !creationRoute.value);
+const activeCategory = computed(() =>
+    categoryOptions.value.find(row => row.id === materialCategory.value)
+);
+const childCategories = computed(() =>
+    catalogChildren(categoryOptions.value, materialCategory.value)
+);
+const pageHeading = computed(() =>
+    !listMode
+        ? 'Черновик материала'
+        : createMode.value
+        ? 'Новая статья'
+        : { media: 'Медиатека', users: 'Пользователи', audit: 'Журнал' }[adminSection.value] ||
+          'Статьи и разделы'
+);
+const creationDirty = computed(
+    () =>
+        creationRoute.value &&
+        (!!title.value.trim() ||
+            !!content.value ||
+            !!createSlug.value ||
+            metadataDirty.value ||
+            createCategory.value !== materialCategory.value ||
+            !!categoryTitle.value.trim() ||
+            !!categorySlug.value ||
+            !!creationAttempt.value)
+);
+const editorTabs = computed(() => [
+    { id: 'content', label: 'Текст' },
+    { id: 'publication', label: 'Публикация' },
+    ...(createMode.value || draft.value?.metadata !== undefined
+        ? [{ id: 'metadata', label: 'Сведения и источники' }]
+        : []),
+    ...(hasPermission('media_write') ? [{ id: 'media', label: 'Медиа' }] : []),
+    ...(canReadHistory.value || (createMode.value && hasPermission('read'))
+        ? [{ id: 'history', label: 'История' }]
+        : []),
+    ...(previewOpen.value ? [{ id: 'preview', label: 'Предпросмотр' }] : [])
+]);
+function startCreation() {
+    if (!catalogMode.value || !hasPermission('create') || !hasPermission('write') || busy.value)
+        return;
+    void router.push({ name: 'editor-drafts', query: { ...materialQuery.value, mode: 'create' } });
+}
+watch(createMode, async value => {
+    if (!value) return;
+    if (!creationOwner.value) {
+        creationOwner.value = capability.value.uid;
+        creationUid.value = crypto.randomUUID();
+        createCategory.value = materialCategory.value;
+        activeTab.value = 'content';
+    }
+    await nextTick();
+    titleInput.value?.focus();
+});
+function resetCreation() {
+    title.value = content.value = createSlug.value = createCategory.value = '';
+    createSlugEdited.value = false;
+    creationOwner.value =
+        creationUid.value =
+        creationAttempt.value =
+        confirmedCreation.value =
+            null;
+    creationUnknown.value = false;
+    creationPreviouslyUnknown.value = false;
+    creationVerification.value = '';
+    metadataDirty.value = false;
+    metadataReset.value++;
+    categoryFormOpen.value = false;
+    categoryTitle.value = categorySlug.value = categoryParent.value = '';
+    categoryError.value = categoryNotice.value = '';
+    categoryOutcomeUnknown.value = null;
+}
+watch(
+    () => route.query.mode,
+    (next, previous) => {
+        if (previous === 'create' && next !== 'create') resetCreation();
+    }
+);
 function selectAdminSection(section) {
     if (!listMode || !authorized.value || busy.value || creating.value || publicationUnknown.value)
         return;
     const next = editorSection(section, capability.value?.permissions || []);
-    if (next === adminSection.value) return;
+    if (next === adminSection.value && !createMode.value) return;
     void router.push({
         query: { ...materialQuery.value, ...(next === 'materials' ? {} : { section: next }) }
     });
@@ -1447,7 +1816,8 @@ const canChangeCover = computed(
 const canEditImage = computed(
     () =>
         authorized.value &&
-        !!draft.value &&
+        (!!draft.value || createMode.value) &&
+        !creationLocked.value &&
         !flowEditing.value &&
         !articleBlockEditing.value &&
         !busy.value &&
@@ -1610,6 +1980,14 @@ function removeImage(id) {
 }
 
 const status = computed(() => {
+    if (createMode.value)
+        return confirmedCreation.value
+            ? 'Черновик сохранён'
+            : creating.value
+            ? 'Сохраняем черновик…'
+            : creationUnknown.value
+            ? 'Сохранение не подтверждено'
+            : 'Черновик не сохранён';
     if (publicationUnknown.value) return 'Результат публикации пока не подтверждён';
     if (restoring.value) return 'Восстанавливаем версию…';
     if (restoreUnknown.value) return 'Результат восстановления пока не подтверждён';
@@ -1655,7 +2033,12 @@ async function request(
     let body;
     try {
         if (read && response.status === 200) body = await read(response);
-        else if (!read && [200, 201, 409].includes(response.status)) body = await response.json();
+        else if (
+            !read &&
+            ([200, 201, 409].includes(response.status) ||
+                (response.status === 404 && path.endsWith('/initial-status')))
+        )
+            body = await response.json();
     } catch (failure) {
         // A draft write may have committed even if its response body is unreadable.
         // Preserve the known HTTP status; don't reclassify a known rejection as success.
@@ -1854,13 +2237,28 @@ async function openDraftList(
 }
 
 async function loadCategories() {
-    if (!authorized.value || categoriesLoading.value) return;
+    if (!authorized.value || !capability.value || categoriesLoading.value) return;
+    const generation = ++categoryRequestGeneration;
+    const snapshot = capability.value;
     categoriesLoading.value = true;
     categoriesError.value = '';
     try {
-        const response = await PublicContentService.getCategories();
-        if (requests.signal.aborted || !authorized.value) return;
-        const items = response.data?.items;
+        const response = hasPermission('category')
+            ? await request('/api/editor/categories')
+            : await PublicContentService.getCategories();
+        if (
+            requests.signal.aborted ||
+            !authorized.value ||
+            snapshot !== capability.value ||
+            generation !== categoryRequestGeneration
+        )
+            return;
+        if (hasPermission('category') && response.status === 401) return askForKey();
+        const items = hasPermission('category')
+            ? response.status === 200
+                ? response.body?.items
+                : null
+            : response.data?.items;
         if (
             !Array.isArray(items) ||
             items.some(
@@ -1874,41 +2272,33 @@ async function loadCategories() {
         )
             throw new Error('Invalid category list');
 
-        const byId = new Map(items.map(row => [row.id, row]));
-        if (byId.size !== items.length) throw new Error('Duplicate category');
-        categoryOptions.value = items
-            .map(row => {
-                const seen = new Set([row.id]);
-                const parts = [row.title];
-                let parent = byId.get(row.parent_id);
-                while (parent && !seen.has(parent.id)) {
-                    seen.add(parent.id);
-                    parts.push(parent.title);
-                    parent = byId.get(parent.parent_id);
-                }
-                return {
-                    id: row.id,
-                    title: row.title,
-                    depth: parts.length - 1,
-                    label: parts.reverse().join(' › ')
-                };
-            })
-            .sort((a, b) => a.label.localeCompare(b.label, 'ru'));
-        if (!byId.has(createCategory.value)) createCategory.value = '';
+        categoryOptions.value = catalogCategoryOptions(items);
+        // Keep a selected category if the server has not confirmed it. The form
+        // blocks submission rather than silently moving a draft to another rubric.
         categoryRejected.value = false;
         return items;
     } catch {
-        if (requests.signal.aborted || !authorized.value) return;
+        if (
+            requests.signal.aborted ||
+            !authorized.value ||
+            snapshot !== capability.value ||
+            generation !== categoryRequestGeneration
+        )
+            return;
         categoryOptions.value = [];
-        createCategory.value = '';
-        categoriesError.value = 'Можно создать черновик без категории или повторить загрузку.';
+        categoriesError.value =
+            'Рубрики недоступны. Повторите загрузку или явно выберите «Без категории».';
     } finally {
-        categoriesLoading.value = false;
+        if (generation === categoryRequestGeneration) categoriesLoading.value = false;
     }
 }
 
-watch(authorized, value => {
-    if (value) loadCategories();
+watch([authorized, capability], ([value, verified]) => {
+    categoryRequestGeneration++;
+    categoriesLoading.value = false;
+    categoryOptions.value = [];
+    categoriesError.value = '';
+    if (value && verified) loadCategories();
 });
 
 async function toggleCategoryForm() {
@@ -1925,7 +2315,14 @@ function acceptCategory(row) {
         const depth = parent ? parent.depth + 1 : 0;
         categoryOptions.value = [
             ...categoryOptions.value,
-            { id: row.id, title: row.title, depth, label }
+            {
+                id: row.id,
+                title: row.title,
+                parentId: row.parent_id || null,
+                visible: true,
+                depth,
+                label
+            }
         ].sort((a, b) => a.label.localeCompare(b.label, 'ru'));
     }
     createCategory.value = row.id;
@@ -2101,61 +2498,185 @@ const applyMaterialFilters = (status, category) => {
 };
 const filterMaterials = status => applyMaterialFilters(status, materialCategory.value);
 const filterMaterialCategory = category => applyMaterialFilters(materialStatus.value, category);
-const checkCreation = () =>
-    execute(async () => {
-        await openDraftList(null, 'draft', '');
-        if (!authorized.value) return;
-        await router.replace({ query: materialQuery.value });
-        creationUnknown.value = false;
+async function openConfirmedCreation() {
+    if (!confirmedCreation.value) return;
+    await router.replace({
+        name: 'editor-draft',
+        params: { uid: confirmedCreation.value },
+        query: materialQuery.value
     });
+}
+function currentCreation(actor, submitted) {
+    return (
+        !requests.signal.aborted &&
+        createMode.value &&
+        authorized.value &&
+        actor === creationOwner.value &&
+        capability.value?.uid === actor &&
+        creationAttempt.value === submitted &&
+        creationUid.value === submitted.uid
+    );
+}
+
+function uncertainCreation() {
+    creationUnknown.value = true;
+    creationPreviouslyUnknown.value = true;
+}
+
+// The browser session or its grants can change while a response is pending.
+async function verifyCreationActor(actor, submitted) {
+    const result = await request('/api/editor/me').catch(() => null);
+    if (!currentCreation(actor, submitted) || !result) return false;
+    if (result.status === 401) {
+        await askForKey();
+        return false;
+    }
+    if (result.status === 403) {
+        await loadCapability();
+        return false;
+    }
+    if (result.status !== 200 || !Array.isArray(result.body?.permissions)) return false;
+    // Do not reload registries unnecessarily if the identity/grants are unchanged.
+    if (
+        capability.value.uid !== result.body.uid ||
+        capability.value.role !== result.body.role ||
+        JSON.stringify(capability.value.permissions) !== JSON.stringify(result.body.permissions)
+    )
+        capability.value = result.body;
+    return currentCreation(actor, submitted);
+}
+
+// The authenticated status endpoint compares the original request identity and
+// owner server-side. The normal draft GET contains neither ownership proof nor
+// the original request metadata; never infer identity/absence from a generic 409.
+async function reconcileCreation(actor, submitted) {
+    uncertainCreation();
+    creationVerification.value = creationVerifyNotice;
+    const result = await request(
+        draftListPath + '/' + encodeURIComponent(submitted.uid) + '/initial-status',
+        'POST',
+        submitted
+    ).catch(() => null);
+    if (!currentCreation(actor, submitted) || !result) return;
+    if (result.status === 401) {
+        await askForKey();
+        return;
+    }
+    if (result.status === 403) {
+        await loadCapability();
+        return;
+    }
+    if (result.status === 409) {
+        creationVerification.value =
+            'Черновик отличается от первого сохранения или недоступен. Правки остались в форме. Проверьте сохранение ещё раз; новый материал не будет создан.';
+        return;
+    }
+    const absent = result.status === 404 && result.body?.code === 'draft_creation_absent';
+    if (!absent && !confirmedInitialDraft(result.status, result.body, submitted)) return;
+
+    if (!(await verifyCreationActor(actor, submitted))) return;
+
+    if (absent) {
+        // This is an absence at the time of the check, not a reservation. The
+        // next write must use the SAME UUID; a late commit cannot be overwritten.
+        creationAttempt.value = null;
+        creationUnknown.value = false;
+        creationVerification.value = '';
+        await loadCategories();
+        if (createMode.value && capability.value?.uid === actor) {
+            throw new Error(
+                'Черновик не найден. Исправьте адрес, рубрику или другие сведения и сохраните снова. Введённые правки остались в форме.'
+            );
+        }
+        return;
+    }
+    confirmedCreation.value = submitted.uid;
+    creationUnknown.value = false;
+    creationVerification.value = '';
+    await openConfirmedCreation();
+}
 
 const createDraft = () =>
     execute(async () => {
-        if (!listMode || !authorized.value || !canCreate.value) return;
-        creating.value = true;
-        let result;
-        try {
-            result = await request(draftListPath, 'POST', {
-                title: createTitle.value.trim(),
+        if (!createMode.value || !canCreate.value) return;
+        if (confirmedCreation.value) return openConfirmedCreation();
+        const actor = capability.value.uid;
+        if (actor !== creationOwner.value) return;
+        if (!creationAttempt.value) {
+            const metadata = metadataPanel.value?.initialMetadata();
+            creationAttempt.value = initialDraftPayload({
+                uid: creationUid.value,
+                title: title.value,
                 slug: createSlug.value,
-                ...(createCategory.value ? { category_id: createCategory.value } : {})
+                content: content.value,
+                categoryId: createCategory.value,
+                metadata
             });
-        } catch {
-            if (!requests.signal.aborted) creationUnknown.value = true;
-            return;
+        }
+        const submitted = creationAttempt.value;
+        const previousUnknown = creationPreviouslyUnknown.value;
+        creating.value = true;
+        try {
+            if (creationVerification.value) return await reconcileCreation(actor, submitted);
+            let result;
+            try {
+                result = await request(draftListPath, 'POST', submitted);
+            } catch {
+                if (!requests.signal.aborted) uncertainCreation();
+                return;
+            }
+            if (requests.signal.aborted) return;
+            if (!currentCreation(actor, submitted)) {
+                uncertainCreation();
+                return;
+            }
+            if (result.status === 401) {
+                if (!previousUnknown) creationAttempt.value = null;
+                else {
+                    uncertainCreation();
+                    creationVerification.value = creationVerifyNotice;
+                }
+                await askForKey();
+                throw new Error(
+                    'Сессия истекла. Войдите в исходную учётную запись: правки остались в форме.'
+                );
+            }
+            if ([403, 409, 413, 422].includes(result.status)) {
+                if (previousUnknown) {
+                    if (result.status === 403) {
+                        uncertainCreation();
+                        creationVerification.value = creationVerifyNotice;
+                        await loadCapability();
+                        return;
+                    }
+                    return await reconcileCreation(actor, submitted);
+                }
+                creationAttempt.value = null;
+                if (result.status === 403) await loadCapability();
+                if (result.status === 409)
+                    throw new Error(
+                        'Не удалось подтвердить создание черновика. Проверьте короткий адрес и повторите.'
+                    );
+                if (result.status === 422)
+                    throw new Error(
+                        'Проверьте заголовок, адрес, текст и сведения. Правки остались в форме.'
+                    );
+                throw new Error('Сервер отклонил сохранение. Правки остались в форме.');
+            }
+            if (!confirmedInitialDraft(result.status, result.body, submitted)) {
+                uncertainCreation();
+                return;
+            }
+            uncertainCreation();
+            creationVerification.value = creationVerifyNotice;
+            if (!(await verifyCreationActor(actor, submitted))) return;
+            confirmedCreation.value = submitted.uid;
+            creationUnknown.value = false;
+            creationVerification.value = '';
+            await openConfirmedCreation();
         } finally {
             creating.value = false;
         }
-        if (result.status === 401) {
-            await askForKey();
-            throw new Error('Сессия истекла. Войдите снова перед созданием черновика.');
-        }
-        if (result.status === 409)
-            throw new Error('Этот короткий адрес уже занят. Выберите другой.');
-        if (result.status === 422) {
-            if (createCategory.value) {
-                categoryRejected.value = true;
-                throw new Error(
-                    'Проверьте заголовок, адрес и категорию. Если категория удалена, обновите список.'
-                );
-            }
-            throw new Error('Проверьте заголовок и короткий адрес черновика.');
-        }
-        if (result.status === 403 || result.status === 413)
-            throw new Error('Сервер отклонил запрос создания черновика.');
-
-        const uid = result.body?.publication_id;
-        if (
-            result.status !== 201 ||
-            typeof uid !== 'string' ||
-            !uidPattern.test(uid) ||
-            result.body.version !== 0
-        ) {
-            creationUnknown.value = true;
-            return;
-        }
-        createTitle.value = createSlug.value = createCategory.value = '';
-        await router.push({ name: 'editor-draft', params: { uid }, query: materialQuery.value });
     });
 
 async function toggleLoginMode() {
@@ -2665,7 +3186,13 @@ function useServer() {
 
 const logout = () =>
     execute(async () => {
-        if (mayLoseDraft.value) return;
+        if (
+            mayLoseDraft.value ||
+            creationDirty.value ||
+            creationUnknown.value ||
+            categoryOutcomeUnknown.value
+        )
+            return;
         const result = await request(sessionPath, 'DELETE');
         if (result.status !== 204) throw new Error('Не удалось завершить сеанс.');
         uncertainSave.value = null;
@@ -2684,14 +3211,14 @@ const logout = () =>
         content.value = '';
         metadataReset.value++;
         metadataDirty.value = false;
-        createTitle.value = createSlug.value = createCategory.value = '';
-        creationUnknown.value = false;
+        resetCreation();
         serverDraft.value = null;
         conflict.value = null;
         await askForKey();
     });
 
 const previewOpen = ref(false);
+const beforePreviewTab = ref('content');
 const previewToggle = ref(null);
 const previewHeading = ref(null);
 const preview = ref(null);
@@ -2722,14 +3249,21 @@ function closePreview() {
 }
 
 function dismissPreview() {
+    activeTab.value = beforePreviewTab.value;
     closePreview();
     previewToggle.value?.focus();
 }
 
 async function togglePreview() {
-    if (previewOpen.value) return dismissPreview();
+    if (previewOpen.value && activeTab.value === 'preview') return dismissPreview();
+    if (previewOpen.value) {
+        activeTab.value = 'preview';
+        return;
+    }
     if (!canUseSavedVersion.value) return;
+    beforePreviewTab.value = activeTab.value;
     previewOpen.value = true;
+    activeTab.value = 'preview';
     const pending = loadPreview();
     await nextTick();
     previewHeading.value?.focus();
@@ -2983,7 +3517,15 @@ watch(
 );
 
 function beforeUnload(event) {
-    if (mayLoseDraft.value || publishing.value || publicationUnknown.value || creating.value) {
+    if (
+        mayLoseDraft.value ||
+        publishing.value ||
+        publicationUnknown.value ||
+        creating.value ||
+        creationDirty.value ||
+        creationUnknown.value ||
+        categoryOutcomeUnknown.value
+    ) {
         event.preventDefault();
         event.returnValue = '';
     }
@@ -3019,15 +3561,33 @@ function leaveDraft() {
     if (
         creating.value ||
         publishing.value ||
-        ((mayLoseDraft.value || publicationUnknown.value) && !window.confirm(exitWarning))
+        ((mayLoseDraft.value ||
+            publicationUnknown.value ||
+            creationDirty.value ||
+            creationUnknown.value ||
+            categoryOutcomeUnknown.value) &&
+            !window.confirm(exitWarning))
     )
         return false;
     closePreview();
     return true;
 }
 
-onBeforeRouteLeave(leaveDraft);
-onBeforeRouteUpdate((to, from) => to.path === from.path || leaveDraft());
+watch(editorTabs, tabs => {
+    if (!tabs.some(tab => tab.id === activeTab.value)) activeTab.value = 'content';
+});
+onBeforeRouteLeave(
+    to =>
+        (confirmedCreation.value &&
+            to.name === 'editor-draft' &&
+            to.params.uid === confirmedCreation.value) ||
+        leaveDraft()
+);
+onBeforeRouteUpdate(
+    (to, from) =>
+        (to.path === from.path && !(from.query.mode === 'create' && to.query.mode !== 'create')) ||
+        leaveDraft()
+);
 onBeforeUnmount(() => {
     cancelDesktopQr();
     closePreview();
@@ -3040,7 +3600,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .draft-workspace {
-    padding-block: clamp(24px, 5vw, 66px);
+    padding-block: 14px 28px;
 }
 @media (min-width: 1280px) {
     .draft-workspace {
@@ -3051,20 +3611,28 @@ onBeforeUnmount(() => {
     .draft-actions--sticky {
         align-self: start;
         position: sticky;
-        top: 115px;
+        top: 76px;
     }
 }
 .draft-heading {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 12px;
-    margin-bottom: 20px;
+    margin-bottom: 12px;
+}
+.draft-heading__title {
+    display: flex;
+    align-items: center;
+    gap: 6px 12px;
+    flex-wrap: wrap;
+    min-width: 0;
 }
 .draft-heading h1 {
     margin: 0;
-    font-size: clamp(27px, 5vw, 42px);
+    font-size: 26px;
+    line-height: 1.2;
 }
 .draft-label {
     color: var(--color-accent-dark);
@@ -3076,7 +3644,7 @@ onBeforeUnmount(() => {
 .draft-grid {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
-    gap: 18px;
+    gap: 12px;
 }
 .draft-panel {
     display: grid;
@@ -3084,9 +3652,9 @@ onBeforeUnmount(() => {
     align-content: start;
     gap: 10px;
     border: 1px solid var(--color-border);
-    border-radius: 20px;
+    border-radius: 10px;
     background: var(--color-surface);
-    padding: clamp(14px, 3vw, 24px);
+    padding: 12px 14px;
 }
 .draft-preview,
 .draft-history {
@@ -3155,7 +3723,7 @@ onBeforeUnmount(() => {
 }
 .materials-workspace {
     display: grid;
-    gap: 18px;
+    gap: 12px;
 }
 .material-rubrics,
 .material-results {
@@ -3191,7 +3759,7 @@ onBeforeUnmount(() => {
 }
 @media (min-width: 760px) {
     .materials-workspace {
-        grid-template-columns: minmax(160px, 1fr) minmax(0, 3fr);
+        grid-template-columns: minmax(150px, 220px) minmax(0, 1fr);
     }
 }
 .history-list button,
@@ -3293,6 +3861,184 @@ onBeforeUnmount(() => {
 @media (max-width: 750px) {
     .draft-grid {
         grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.catalog-header-actions,
+.catalog-filters,
+.catalog-location {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.catalog-panel {
+    padding: 10px;
+}
+.catalog-location {
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+.catalog-location strong {
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+.catalog-filters {
+    margin-bottom: 10px;
+}
+.catalog-filters [aria-pressed='true'],
+.material-rubrics [aria-pressed='true'] {
+    background: var(--color-accent-soft);
+    color: var(--color-accent-dark);
+    border-color: var(--color-accent-dark);
+    font-weight: 750;
+}
+.material-rubrics {
+    padding: 8px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: #ecebe6;
+}
+.material-rubrics h2 {
+    margin: 0 0 6px;
+}
+.material-rubrics ul {
+    gap: 3px;
+    max-height: calc(100vh - 220px);
+    overflow-y: auto;
+}
+.material-rubrics button {
+    justify-content: flex-start;
+    border-color: transparent;
+    background: transparent;
+    padding-block: 6px;
+    min-height: 34px;
+}
+.catalog-rows {
+    display: grid;
+    gap: 4px;
+    padding: 0;
+    margin: 0 0 6px;
+    list-style: none;
+}
+.catalog-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px 10px;
+    align-items: center;
+    min-width: 0;
+    border-bottom: 1px solid var(--color-border);
+    padding: 6px 4px;
+}
+.catalog-row .catalog-name {
+    font: inherit;
+    font-weight: 650;
+    text-align: start;
+    color: var(--color-accent-dark);
+    background: none;
+    border: 0;
+    text-decoration: none;
+    padding: 5px 0;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    min-width: 0;
+}
+.catalog-name:hover {
+    text-decoration: underline;
+}
+.catalog-row time {
+    font-size: 12px;
+    color: var(--color-text-muted);
+    grid-column: 1;
+}
+.catalog-badge {
+    font-size: 12px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    background: #e6e5e0;
+    color: #4b5563;
+    white-space: nowrap;
+}
+.catalog-badge[data-status='published'] {
+    background: #dcece0;
+    color: #1d6149;
+}
+.catalog-badge[data-status='draft'] {
+    background: #f1e7ce;
+    color: #695a2e;
+}
+.catalog-row .button {
+    justify-self: end;
+}
+.catalog-empty {
+    padding: 14px;
+    color: var(--color-text-muted);
+}
+.catalog-mobile-category {
+    display: none;
+}
+.editor-save-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.editor-save-bar > p[role='status'] {
+    font-weight: 650;
+    flex: 1 1 200px;
+}
+.editor-save-bar > p.muted {
+    font-size: 12px;
+}
+.editor-save-bar > [role='alert'] {
+    flex: 1 1 100%;
+}
+.editor-save-bar > details {
+    flex: 1 1 100%;
+}
+#editor-panel-media,
+#editor-panel-metadata {
+    margin-bottom: 10px;
+}
+@media (max-width: 980px) {
+    .catalog-mobile-category {
+        display: grid;
+        gap: 4px;
+        margin-bottom: 8px;
+    }
+    .catalog-panel .material-rubrics {
+        display: none;
+    }
+    .catalog-panel .materials-workspace {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .catalog-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .catalog-row .catalog-name {
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+    }
+    .catalog-row .button {
+        grid-column: 2;
+        grid-row: auto;
+    }
+    .catalog-folders .catalog-row .button {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+    }
+    .catalog-folders .catalog-badge {
+        grid-column: 1;
+        grid-row: 2;
+        justify-self: start;
+    }
+    .catalog-row time {
+        grid-column: 1;
+    }
+    .draft-heading h1 {
+        font-size: 24px;
     }
 }
 </style>

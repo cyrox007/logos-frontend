@@ -33,6 +33,7 @@ def check(origin, editor, observed):
                     if not authorized: route.continue_();return
                     def reply(data,status=200): route.fulfill(status=status,json=data,headers={'Cache-Control':'no-store'})
                     if path=='/api/editor/materials':reply({'items':[{'publication_id':UID,'title':'Учебная глава','version':1,'updated_at':public_smoke.STAMP,'status':'draft'}],'next_before':None})
+                    elif path=='/api/editor/categories':reply({'items':[public_smoke.CATEGORY]})
                     elif path=='/api/editor/me':reply({'uid':UID,'role':'admin','permissions':['read','write','publish','category','users']})
                     elif path=='/api/editor/drafts/'+UID:reply(draft)
                     elif path=='/api/editor/drafts/'+UID+'/workflow':reply({'publication_id':UID,'draft_version':1,'state_version':0,'workflow_version':0,'required':False,'status':'none','history':[]})
@@ -62,11 +63,13 @@ def check(origin, editor, observed):
                         assert ('GET','/api/editor/materials') in editor_requests and ('GET','/api/editor/drafts/'+UID) in editor_requests
                         authorized=True
                         page.goto(origin+ENTRY,wait_until='domcontentloaded')
+                        expect(page.get_by_role('link',name='Спецпроекты и курсы',exact=True)).to_have_count(0)
+                        page.get_by_role('link',name='Новый раздел',exact=True).click();page.get_by_role('tab',name='Настройки',exact=True).click()
                         link=page.get_by_role('link',name='Спецпроекты и курсы',exact=True);expect(link).to_have_attribute('href',ENTRY+'/collections');link.click()
                         expect(page.get_by_role('heading',name='Спецпроекты и курсы',exact=True)).to_be_visible()
                         assert urlsplit(page.url).path==ENTRY+'/collections'
                         page.reload(wait_until='domcontentloaded');expect(page.get_by_role('heading',name='Спецпроекты и курсы',exact=True)).to_be_visible()
-                        expect(page.get_by_role('link',name='Редакция',exact=True)).to_have_attribute('href',ENTRY)
+                        expect(page.get_by_role('link',name='К каталогу',exact=True)).to_have_attribute('href',ENTRY)
                         page.goto(origin+ENTRY+'#qr='+UID,wait_until='domcontentloaded')
                         expect(page.get_by_text('Подтвердить вход в Логос',exact=True)).to_be_visible();expect(page.get_by_text('123456',exact=True)).to_be_visible()
                         expect(page.get_by_role('link',name='К редакции',exact=True)).to_have_attribute('href',ENTRY)

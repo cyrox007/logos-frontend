@@ -19,17 +19,9 @@ const keys = permission =>
         hasRoute: () => true
     }).map(x => x.key);
 test('Navigation uses actual backend role permissions, never a role name guess', () => {
-    assert.deepEqual(keys(roles.admin), [
-        'materials',
-        'categories',
-        'collections',
-        'media',
-        'users',
-        'settings',
-        'audit'
-    ]);
-    assert.deepEqual(keys(roles.chief), ['materials', 'categories', 'collections', 'media']);
-    assert.deepEqual(keys(roles.editor), ['materials', 'categories', 'collections', 'media']);
+    assert.deepEqual(keys(roles.admin), ['materials', 'media', 'users', 'settings', 'audit']);
+    assert.deepEqual(keys(roles.chief), ['materials', 'media']);
+    assert.deepEqual(keys(roles.editor), ['materials', 'media']);
     assert.deepEqual(keys(roles.author), ['materials']);
     assert.deepEqual(keys(roles.corrector), ['materials', 'media']);
     assert.deepEqual(keys(undefined), []);

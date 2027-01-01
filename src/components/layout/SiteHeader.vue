@@ -147,11 +147,22 @@ export default {
 }
 .site-header__nav {
     display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 28px;
+    align-content: flex-start;
+    min-width: 0;
+    max-height: min(132px, 30vh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 4px;
+    gap: 2px 28px;
+    padding: 2px;
 }
 .site-header__nav a {
     position: relative;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     padding: 10px 0;
     color: var(--color-text-muted);
     font-size: 14px;
@@ -191,6 +202,7 @@ export default {
     font-weight: 700;
     text-decoration: none;
     white-space: nowrap;
+    flex-shrink: 0;
     transition: background 0.2s ease, border-color 0.2s ease;
 }
 .site-header__action:hover {
@@ -215,6 +227,11 @@ export default {
     border-top: 1px solid var(--color-border);
     background: #fff;
     box-shadow: var(--shadow-soft);
+    max-height: calc(100vh - 76px);
+    max-height: calc(100dvh - 76px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 8px;
 }
 .mobile-nav__inner {
     display: grid;
@@ -224,6 +241,8 @@ export default {
 }
 .mobile-nav a {
     padding: 12px 6px;
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--color-text);
     text-decoration: none;
     font-weight: 600;
@@ -237,6 +256,12 @@ export default {
 .mobile-nav a:hover {
     background: var(--color-accent-soft);
 }
+.site-header__nav a:focus-visible,
+.mobile-nav a:focus-visible {
+    outline: 2px solid var(--color-accent-dark);
+    outline-offset: -2px;
+    border-radius: 3px;
+}
 @media (min-width: 651px) {
     .mobile-nav {
         display: none;
@@ -244,7 +269,7 @@ export default {
 }
 @media (max-width: 900px) {
     .site-header__nav {
-        gap: 15px;
+        gap: 2px 15px;
     }
     .site-header__action {
         display: none;

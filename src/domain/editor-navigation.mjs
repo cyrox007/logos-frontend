@@ -19,7 +19,10 @@ export function editorNavigation({ permissions, routeName, section, query, hasRo
     const sectionEntry = (key, label) => ({
         key,
         label,
-        active: list ? section === key : key === 'materials' && routeName === 'editor-draft',
+        active: list
+            ? section === key
+            : key === 'materials' &&
+              ['editor-draft', 'editor-categories', 'editor-collections'].includes(routeName),
         ...(list
             ? {}
             : {
@@ -35,13 +38,7 @@ export function editorNavigation({ permissions, routeName, section, query, hasRo
         active: routeName === name,
         to: { name }
     });
-    const entries = [sectionEntry('materials', 'Материалы')];
-    if (permissions.includes('category')) {
-        if (hasRoute('editor-categories'))
-            entries.push(routeEntry('categories', 'Рубрики', 'editor-categories'));
-        if (hasRoute('editor-collections'))
-            entries.push(routeEntry('collections', 'Спецпроекты и курсы', 'editor-collections'));
-    }
+    const entries = [sectionEntry('materials', 'Статьи и разделы')];
     if (permissions.includes('media_read')) entries.push(sectionEntry('media', 'Медиатека'));
     if (permissions.includes('users')) {
         entries.push(sectionEntry('users', 'Пользователи'));

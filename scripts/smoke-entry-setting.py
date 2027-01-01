@@ -36,7 +36,9 @@ def run(browser,origin,dist,state,width):
         if path=='/api/editor/pages':return reply({'items':[]})
         return reply({'detail':'Нет маршрута'},404)
     ctx.route('**/*',handle);page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
+    def open_tab(name):page.get_by_role('tab',name=name,exact=True).click()
     def settings():
+        open_tab('Адрес входа')
         expect(page.get_by_role('heading',name='Адрес входа редакции')).to_be_visible()
         expect(page.get_by_text('Действующий путь:')).to_be_visible()
     field=lambda:page.get_by_label('Новый адрес',exact=True)
@@ -58,10 +60,10 @@ def run(browser,origin,dist,state,width):
             prepare(invalid);expect(save()).to_be_disabled()
         field().fill(NEW);expect(confirm()).not_to_be_checked();expect(save()).to_be_disabled();confirm().check();expect(save()).to_be_enabled()
         site=page.get_by_label('Название сайта',exact=True)
-        site.fill('Несохранённое изменение');expect(save()).to_be_disabled();expect(page.get_by_text('Сначала сохраните другие изменения на этой странице.')).to_be_visible()
-        site.fill('Логос');expect(save()).to_be_enabled()
+        open_tab('Оформление');site.fill('Несохранённое изменение');open_tab('Адрес входа');expect(save()).to_be_disabled();expect(page.get_by_text('Сначала сохраните другие изменения на этой странице.')).to_be_visible()
+        open_tab('Оформление');site.fill('Логос');open_tab('Адрес входа');expect(save()).to_be_enabled()
         route,payload=submit();assert payload=={'path':NEW,'expected_version':1,'confirm':True}
-        expect(site).to_be_disabled()
+        open_tab('Оформление');expect(site).to_be_visible();expect(site).to_be_disabled();open_tab('Адрес входа')
         # Conflicting update from a second tab: no navigation until explicitly requested.
         state.update(path=OTHER,version=2);route.fulfill(status=409,json={'detail':'Адрес изменился'})
         expect(retry()).to_be_visible();expect(page).to_have_url(origin+OLD+'/settings')
@@ -77,11 +79,17 @@ def run(browser,origin,dist,state,width):
         assert page.request.get(origin+OTHER+'/settings',max_redirects=0).status==404
         assert page.request.get(origin+OLD+'/settings',max_redirects=0).status==404
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+        # Terminal authentication/authorization denial clears stale path and shows actionable feedback without navigation.
+        for status,message in ((401,'Сеанс редакции истёк.'),(403,'Недостаточно прав для изменения адреса.')):
+            prepare(OTHER);route,payload=submit();route.fulfill(status=status,json={'detail':'Стендовый отказ доступа'})
+            expect(page.get_by_role('alert')).to_contain_text(message);expect(field()).to_have_count(0);expect(save()).to_have_count(0);expect(page).to_have_url(origin+NEW+'/settings');assert state['path']==NEW and state['version']==3
+            # A fresh request in the synthetic still-admin session returns only the current authoritative path.
+            page.reload();settings();expect(field()).to_have_value(NEW)
         assert not errors,errors
         state.update(role='editor');before=len(seen);page.reload();expect(page.get_by_text('Нет прав',exact=True)).to_be_visible()
         expect(page.get_by_role('heading',name='Адрес входа редакции')).to_have_count(0)
         assert not any(path==API for _,path in seen[before:])
-        print(f'PASS width={width}: static gate, role, confirm/validation, unsaved edits, in-flight lock, stale/malformed response, full new-entry navigation, old404')
+        print(f'PASS width={width}: static gate, role, confirm/validation, unsaved edits, in-flight lock, stale/malformed response, full new-entry navigation, old404, terminal 401/403 explicit feedback')
     finally:ctx.close()
 
 

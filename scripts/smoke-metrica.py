@@ -53,6 +53,9 @@ def fixture(browser,origin,width,counter,fail=False,hold=False):
                     payload=req.post_data_json;state['writes'].append(payload)
                     assert payload['expected_version']==state['version']
                     state['version']+=1;state['values']=payload['values'];state['counter']=state['values']['metrica_counter_id']
+                    if state.get('hold_write'):
+                        state['held_write']=(route,{'version':state['version'],'values':state['values'],'logo':None})
+                        return
                 reply({'version':state['version'],'values':state['values'],'logo':None})
             elif path=='/api/editor/settings/entry':
                 reply({'enabled':False,'path':ENTRY,'version':None})
@@ -190,24 +193,54 @@ def editor_case(browser,origin):
     try:
         page=ctx.new_page();page.goto(origin+ENTRY+'/settings')
         expect(page.get_by_role('heading',name='Настройки сайта',exact=True)).to_be_visible()
+        page.get_by_role('tab',name='Главная и SEO',exact=True).click()
         field=page.get_by_label('Номер счётчика Яндекс Метрики (необязательно)',exact=True)
         expect(field).to_be_visible();expect(field).to_have_value('')
-        field.fill(COUNTER)
+        # All settings stay in one existing form: hidden-tab validation must
+        # take us back to the invalid SEO/analytics input without a PUT.
+        field.fill('0123')
+        page.get_by_role('tab',name='Оформление',exact=True).click()
         page.get_by_role('button',name='Сохранить настройки',exact=True).click()
-        expect(page.get_by_text('Сохранено.',exact=True)).to_be_visible()
+        expect(page.get_by_role('tab',name='Главная и SEO',exact=True)).to_have_attribute('aria-selected','true')
+        expect(field).to_be_focused()
+        assert not state['writes']
+        field.fill(COUNTER)
+        page.get_by_role('tab',name='Оформление',exact=True).click()
+        expect(page.get_by_text('Есть несохранённые общие настройки.',exact=True)).to_be_visible()
+        page.get_by_role('tab',name='Главная и SEO',exact=True).click()
+        expect(field).to_have_value(COUNTER)
+        state['hold_write']=True
+        page.get_by_role('button',name='Сохранить настройки',exact=True).click()
+        expect(page.get_by_role('button',name='Сохранить настройки',exact=True)).to_be_disabled()
+        for _ in range(50):
+            if state.get('held_write'):break
+            page.wait_for_timeout(20)
+        assert state.get('held_write')
         assert state['writes'][-1]['values']['metrica_counter_id']==COUNTER
+        # Change the number before the earlier request resolves; no stale overwrite.
+        field.fill('123456780')
+        held,response=state.pop('held_write')
+        held.fulfill(status=200,json=response,headers={'Cache-Control':'no-store'})
+        expect(page.get_by_text('Сохранено.',exact=True)).to_be_visible()
+        expect(field).to_have_value('123456780')
+        expect(page.get_by_text('Есть несохранённые общие настройки.',exact=True)).to_be_visible()
+        state['hold_write']=False
+        page.get_by_role('button',name='Сохранить настройки',exact=True).click()
+        expect(page.get_by_text('Есть несохранённые общие настройки.',exact=True)).to_have_count(0)
+        assert state['writes'][-1]['values']['metrica_counter_id']=='123456780'
+        assert state['writes'][-1]['expected_version']==2
         field.fill('')
         page.get_by_role('button',name='Сохранить настройки',exact=True).click()
-        expect(page.get_by_text('Сохранено.',exact=True)).to_be_visible()
+        expect(page.get_by_text('Есть несохранённые общие настройки.',exact=True)).to_have_count(0)
         assert state['writes'][-1]['values']['metrica_counter_id'] is None
-        assert state['writes'][-1]['expected_version']==2
+        assert state['writes'][-1]['expected_version']==3
         expect(banner(page)).to_have_count(0);no_external(tags,outside,errors)
         # Editor build contains no public loader, even if served at a public route.
         state['counter']=COUNTER
         page.goto(origin+'/');expect(page.locator('.site-header')).to_be_visible()
         page.wait_for_timeout(300)
         expect(banner(page)).to_have_count(0);no_external(tags,outside,errors)
-        print('PASS Metrica editor: nullable settings field, shared CAS, no loader even on public route of editor build')
+        print('PASS Metrica editor: verified SEO tab, hidden-field validation, preserved newer edit/CAS, nullable field, no loader even on public route of editor build')
     finally:ctx.close()
 
 
