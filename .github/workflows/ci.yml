@@ -70,6 +70,15 @@ jobs:
         with:
           name: reader-synthetic-screenshots
           path: reader-screenshots
+      - name: Проверить полноэкранный просмотр иллюстраций и жесты
+        run: python scripts/smoke-image-viewer.py --dist dist --port 19473 --screenshots gallery-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.editor == '0' && success()
+        with:
+          name: gallery-synthetic-screenshots
+          path: gallery-screenshots
+
       - name: Проверить длинное публичное меню рубрик на реальном Chromium
         run: python scripts/smoke-public-menu.py --dist dist --port 19473
 
