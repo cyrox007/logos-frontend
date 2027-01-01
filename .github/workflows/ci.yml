@@ -92,3 +92,17 @@ jobs:
         with:
           name: editor-shell-synthetic-screenshots
           path: editor-shell-screenshots
+
+      - name: Проверить компактный каталог, создание и вкладки
+        if: matrix.editor == '1'
+        run: python scripts/smoke-editor-catalog.py --dist dist --port 19473 --screenshots editor-catalog-screenshots
+
+      - name: Проверить восстановление первого сохранения черновика (R03)
+        if: matrix.editor == '1'
+        run: python scripts/smoke-creation-reconciliation.py --dist dist --port 19473
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.editor == '1' && success()
+        with:
+          name: editor-catalog-synthetic-screenshots
+          path: editor-catalog-screenshots

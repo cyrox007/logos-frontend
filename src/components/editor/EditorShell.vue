@@ -256,6 +256,120 @@ defineExpose({ invalidate });
     width: calc(100% - 32px);
     max-width: 1440px;
 }
+.editor-shell__content :deep(h1:not(.article-sheet__content h1)),
+.editor-shell__content :deep(h2:not(.article-sheet__content h2)),
+.editor-shell__content :deep(h3:not(.article-sheet__content h3)),
+.editor-shell__content :deep(h4:not(.article-sheet__content h4)) {
+    font-family: var(--font-body);
+    font-weight: 650;
+    letter-spacing: normal;
+    line-height: 1.25;
+    text-wrap: wrap;
+    overflow-wrap: anywhere;
+}
+.editor-shell__content :deep(h1:not(.article-sheet__content h1)) {
+    font-size: 26px;
+    margin: 0;
+}
+.editor-shell__content :deep(h2:not(.article-sheet__content h2)) {
+    font-size: 19px;
+    margin: 0 0 4px;
+}
+.editor-shell__content :deep(h3:not(.article-sheet__content h3)) {
+    font-size: 16px;
+    margin: 0 0 4px;
+}
+.editor-shell__content :deep(h4:not(.article-sheet__content h4)) {
+    font-size: 14px;
+}
+.editor-shell__content :deep(p:not(.article-sheet__content p)) {
+    line-height: 1.45;
+}
+.editor-shell__content :deep(.publication-list) {
+    padding: 14px 0 28px;
+}
+.editor-shell__content :deep(.publication-list__header) {
+    padding: 8px 0 10px;
+    margin-bottom: 10px;
+}
+.editor-shell__content :deep(.publication-list__header h1) {
+    font-size: 26px;
+    line-height: 1.2;
+    margin: 0;
+}
+.editor-shell__content :deep(.publication-list__header p) {
+    font-size: 14px;
+    margin-top: 5px;
+    line-height: 1.4;
+}
+.editor-shell__content :deep(.publication-list__toolbar) {
+    gap: 8px;
+    padding: 8px 0;
+}
+.editor-shell__content :deep(.breadcrumbs) {
+    gap: 6px;
+    margin-bottom: 6px;
+    font-size: 12px;
+}
+.editor-shell__content :deep(.button) {
+    min-height: 36px;
+    padding: 7px 12px;
+    gap: 6px;
+    font-size: 13px;
+    border-radius: 7px;
+    box-shadow: none;
+}
+.editor-shell__content :deep(.button:hover) {
+    transform: none;
+}
+.editor-shell__content :deep(.settings-form),
+.editor-shell__content :deep(.category-form),
+.editor-shell__content :deep(.collection-form) {
+    gap: 10px;
+    margin: 10px 0 18px;
+    max-width: none;
+}
+.editor-shell__content :deep(.settings-form),
+.editor-shell__content :deep(.category-form) {
+    padding: 12px 14px;
+    background: var(--editor-surface);
+    border: 1px solid var(--editor-border);
+    border-radius: 10px;
+}
+.editor-shell__content :deep(.settings-form label),
+.editor-shell__content :deep(.category-form label) {
+    gap: 4px;
+    font-size: 14px;
+}
+.editor-shell__content :deep(input:not([type='checkbox']):not([type='radio'])),
+.editor-shell__content :deep(select),
+.editor-shell__content :deep(textarea) {
+    border-color: var(--editor-border);
+    border-radius: 7px;
+    background: #eceae4;
+    min-height: 36px;
+    max-width: 100%;
+}
+.editor-shell__content :deep(.settings-row),
+.editor-shell__content :deep(.page-fields),
+.editor-shell__content :deep(.collection-form-fields) {
+    gap: 8px;
+    margin-block: 6px;
+}
+.editor-shell__content :deep(.async-state) {
+    padding: 16px;
+}
+@media (max-width: 980px) {
+    .editor-shell__content :deep(.button),
+    .editor-shell__content :deep(input:not([type='checkbox']):not([type='radio'])),
+    .editor-shell__content :deep(select) {
+        min-height: 44px;
+    }
+    .editor-shell__content :deep(h1:not(.article-sheet__content h1)),
+    .editor-shell__content :deep(.publication-list__header h1) {
+        font-size: 24px;
+    }
+}
 @media (min-width: 981px) {
     .editor-shell__header {
         position: sticky;

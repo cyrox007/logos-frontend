@@ -276,6 +276,7 @@
         <button
             class="button button--primary"
             type="button"
+            v-if="!initialMode"
             :disabled="!canSave || writing || !!editor || requestTooLarge"
             @click="emit('save', submittedMetadata)"
         >
@@ -289,7 +290,10 @@
         >
             Отменить правки метаданных
         </button>
-        <p v-if="!canSave && changed" class="muted">
+        <p v-if="initialMode" class="muted">
+            Сведения будут сохранены вместе с текстом при первом сохранении черновика.
+        </p>
+        <p v-else-if="!canSave && changed" class="muted">
             Сначала сохраните текст и завершите остальные операции редактора.
         </p>
     </section>
@@ -302,6 +306,7 @@ import EditorReadingContext from './EditorReadingContext.vue';
 import { MAX_METADATA_BYTES, metadataRequestBytes } from '@/domain/editor-metadata-budget.mjs';
 const props = defineProps({
     metadata: Object,
+    initialMode: Boolean,
     categoryOptions: Array,
     primaryCategory: String,
     publicationId: String,
@@ -439,6 +444,12 @@ const changed = computed(
         Object.keys(refresh.authors).length > 0 ||
         Object.keys(refresh.sources).length > 0
 );
+const initialReady = computed(() => !writing.value && !editor.value && !requestTooLarge.value);
+defineExpose({
+    initialReady,
+    initialMetadata: () =>
+        changed.value ? JSON.parse(JSON.stringify(submittedMetadata.value)) : null
+});
 watch([changed, editor], () => emit('dirty', changed.value || !!editor.value));
 function reset() {
     relationships.value = relationPayload(props.metadata?.relationships);
