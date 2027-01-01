@@ -115,11 +115,21 @@
 .article-sheet__content a:hover {
     text-decoration-color: var(--color-accent);
 }
-.article-sheet__content blockquote {
-    margin: 30px 0;
-    padding: 13px 25px;
-    border-left: 3px solid var(--color-gold);
+.article-sheet__content :is(q, .article-scripture-quote) {
+    color: #315f4c;
+    font-style: italic;
+}
+.article-sheet__content blockquote:not([data-logos-block='callout']) {
+    margin: 1em 0;
+    padding: 0.5em 0.85em;
+    border-inline-start: 2px solid var(--color-accent);
     background: #f8faf5;
+    color: #315f4c;
+    font-style: italic;
+}
+.article-sheet__content blockquote[data-logos-block='callout'] {
+    margin: 30px 0;
+    border-left: 3px solid var(--color-gold);
     color: #466451;
     font-style: italic;
 }
