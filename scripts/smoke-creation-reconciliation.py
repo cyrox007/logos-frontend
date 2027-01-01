@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
+from editor_test_html import fill_html, expect_html
 
 spec = importlib.util.spec_from_file_location('public_smoke', Path(__file__).with_name('smoke-build.py'))
 smoke = importlib.util.module_from_spec(spec)
@@ -94,7 +95,7 @@ def case(browser, origin, width, rejection, verification, actor_switch=False, ro
         title = page.locator('#editor-title')
         body = page.locator('#editor-body')
         title.fill('Исходный заголовок')
-        body.fill('<p>Исходный текст</p>')
+        fill_html(page,'<p>Исходный текст</p>')
         page.get_by_role('tab', name='Сведения и источники').click()
         page.get_by_label('Аннотация', exact=True).fill('Исходная аннотация')
         page.get_by_role('tab', name='Текст').click()
@@ -112,20 +113,20 @@ def case(browser, origin, width, rejection, verification, actor_switch=False, ro
         elif verification in (404, 'late'):
             expect(body).to_be_editable(timeout=4000)
             expect(title).to_have_value('Исходный заголовок')
-            expect(body).to_have_value('<p>Исходный текст</p>')
+            expect_html(page,'<p>Исходный текст</p>')
             page.get_by_role('tab', name='Сведения и источники').click()
             expect(page.get_by_label('Аннотация', exact=True)).to_have_value('Исходная аннотация')
             page.get_by_label('Аннотация', exact=True).fill('Исправленная аннотация')
             page.get_by_role('tab', name='Текст').click()
             title.fill('Исправленный заголовок')
-            body.fill('<p>Исправленный текст</p>')
+            fill_html(page,'<p>Исправленный текст</p>')
             page.get_by_role('tab', name='Публикация').click()
             page.locator('#create-slug').fill('novyy-adres')
             page.get_by_role('button', name='Сохранить черновик', exact=True).click()
             if verification == 'late':
                 expect(page.get_by_role('button',name='Проверить сохранение',exact=True)).to_be_enabled()
                 page.get_by_role('tab',name='Текст').click()
-                expect(body).to_have_value('<p>Исправленный текст</p>')
+                expect_html(page,'<p>Исправленный текст</p>')
                 expect(body).not_to_be_editable()
                 assert len(checks)==2 and rows[posts[0]['uid']]['content']=='<p>Исходный текст</p>'
             else:
@@ -135,13 +136,13 @@ def case(browser, origin, width, rejection, verification, actor_switch=False, ro
             assert len(posts) == 3 and posts[2]['uid'] == posts[0]['uid'] and len(rows) == 1
         elif verification == 'match':
             expect(page).to_have_url(origin+ENTRY+'/drafts/'+posts[0]['uid'])
-            expect(body).to_have_value('<p>Исходный текст</p>')
+            expect_html(page,'<p>Исходный текст</p>')
             assert len(posts) == 2 and len(rows) == 1
         else:
             verify = page.get_by_role('button', name='Проверить сохранение', exact=True)
             expect(verify).to_be_enabled()
             expect(body).not_to_be_editable()
-            expect(body).to_have_value('<p>Исходный текст</p>')
+            expect_html(page,'<p>Исходный текст</p>')
             state['verify'] = verification
             verify.click()
             expect(verify).to_be_enabled()

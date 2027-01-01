@@ -1,6 +1,6 @@
 <template>
     <div ref="root" class="block-editor">
-        <div v-if="!mode" class="block-tools">
+        <div v-if="!mode && !compact" class="block-tools">
             <button
                 type="button"
                 class="button button--outline"
@@ -62,7 +62,7 @@
                 {{ index + 1 }}
             </button>
         </div>
-        <fieldset v-else class="block-panel" :disabled="disabled">
+        <fieldset v-else-if="mode" class="block-panel" :disabled="disabled">
             <legend>
                 {{
                     mode === 'table'
@@ -262,9 +262,15 @@ import {
 
 const props = defineProps({
     modelValue: { type: String, required: true },
-    disabled: { type: Boolean, default: false }
+    disabled: { type: Boolean, default: false },
+    compact: { type: Boolean, default: false }
 });
-const emit = defineEmits(['update:modelValue', 'editing-change', 'navigation-insert']);
+const emit = defineEmits([
+    'update:modelValue',
+    'editing-change',
+    'navigation-insert',
+    'return-focus'
+]);
 const root = ref(null);
 const mode = ref('');
 const rows = ref([]);
@@ -370,6 +376,10 @@ function close(restoreFocus = true) {
     mode.value = '';
     error.value = '';
     emit('editing-change', false);
+    if (props.compact && restoreFocus) {
+        nextTick(() => emit('return-focus'));
+        return;
+    }
     if (restoreFocus && kind === 'flowGraph') {
         const start = active.value.start;
         nextTick(() => root.value?.querySelector('[data-editable-block="' + start + '"]')?.focus());
@@ -398,6 +408,30 @@ function apply() {
     close(!returnToBody);
     if (returnToBody) emit('navigation-insert');
 }
+const menuItems = computed(() =>
+    existing.value.map((block, index) => ({
+        key: 'block-edit:' + block.start,
+        label:
+            (block.kind === 'table'
+                ? 'Изменить таблицу'
+                : block.kind === 'flowGraph'
+                ? 'Изменить схему с развилками'
+                : 'Изменить выноску') +
+            ' ' +
+            (index + 1)
+    }))
+);
+defineExpose({
+    menuItems,
+    openTool(tool) {
+        if (props.disabled || mode.value) return;
+        if (['table', 'callout', 'markdown', 'heading', 'link'].includes(tool)) open(tool);
+        else if (tool.startsWith('block-edit:')) {
+            const block = existing.value.find(item => 'block-edit:' + item.start === tool);
+            if (block) open(block.kind, block);
+        }
+    }
+});
 </script>
 
 <style scoped>

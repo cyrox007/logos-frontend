@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from http.server import ThreadingHTTPServer
 
 from playwright.sync_api import expect, sync_playwright
+from editor_test_html import fill_html, expect_html
 
 spec = importlib.util.spec_from_file_location('public_smoke', Path(__file__).with_name('smoke-build.py'))
 public_smoke = importlib.util.module_from_spec(spec)
@@ -92,7 +93,7 @@ def check(origin, browser, width):
     body=page.locator('#editor-body')
     save=page.get_by_role('button',name='Сохранить черновик',exact=True)
     preview=page.get_by_role('button',name='Предпросмотр статьи',exact=True)
-    expect(body).to_have_value('<p>Текст A</p>')
+    expect_html(page,'<p>Текст A</p>')
     def tab(name):
         page.get_by_role('tab',name=name,exact=True).click()
     tab('Медиа')
@@ -116,7 +117,7 @@ def check(origin, browser, width):
         mode['put']='normal';save.click();version(5)
         assert draft['cover_asset_id']==NEW and writes[-1]['cover_asset_id']==NEW
         mode['put']='drop';tab('Медиа');page.get_by_role('button',name='Убрать обложку',exact=True).click();uncertain()
-        tab('Текст');body.fill('<p>Новый местный текст</p>')
+        tab('Текст');fill_html(page,'<p>Новый местный текст</p>')
         mode['put']='normal';save.click();version(6)
         assert draft['cover_asset_id'] is None and draft['content']=='<p>Новый местный текст</p>'
         mode['put']='commit_drop';choose(NEW);uncertain()
@@ -124,7 +125,7 @@ def check(origin, browser, width):
         mode['put']='normal';save.click();version(7)
         assert len(writes)==count
         mode['put']='commit_drop';tab('Медиа');page.get_by_role('button',name='Убрать обложку',exact=True).click();uncertain()
-        tab('Текст');body.fill('<p>Правка после ответа</p>');mode['put']='normal';save.click();version(9)
+        tab('Текст');fill_html(page,'<p>Правка после ответа</p>');mode['put']='normal';save.click();version(9)
         assert draft['cover_asset_id'] is None and draft['content']=='<p>Правка после ответа</p>'
         mode['put']='drop';choose(NEW);uncertain()
         draft.update(version=10,cover_asset_id=COMPETING);mode['put']='normal'
@@ -153,11 +154,11 @@ def check(origin, browser, width):
         expect(cancel).to_be_enabled()
         expect(save).to_be_disabled()
         expect(preview).to_be_disabled()
-        tab('Текст');body.fill('<p>Текст после отказа</p>')
+        tab('Текст');fill_html(page,'<p>Текст после отказа</p>')
         assert page.evaluate("() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
         count=len(writes)
         cancel.click()
-        expect(body).to_have_value('<p>Текст после отказа</p>')
+        expect_html(page,'<p>Текст после отказа</p>')
         expect(save).to_be_enabled()
         mode['put']='normal';save.click();version(12)
         assert len(writes)==count+1 and 'cover_asset_id' not in writes[-1]
@@ -167,7 +168,7 @@ def check(origin, browser, width):
         # a request until Save. The old rejected ID is never sent again.
         mode['put']='reject';choose(NEW)
         expect(cancel).to_be_enabled()
-        tab('Текст');body.fill('<p>Текст перед заменой</p>')
+        tab('Текст');fill_html(page,'<p>Текст перед заменой</p>')
         count=len(writes)
         mode['put']='normal';choose(OLD)
         expect(cancel).to_have_count(0);expect(save).to_be_enabled()
@@ -179,14 +180,14 @@ def check(origin, browser, width):
         # stale optimistic version still receives 409 and leaves text intact.
         mode['put']='reject';choose(NEW)
         expect(cancel).to_be_enabled()
-        tab('Текст');body.fill('<p>Правка перед снятием</p>')
+        tab('Текст');fill_html(page,'<p>Правка перед снятием</p>')
         tab('Медиа');page.get_by_role('button',name='Убрать обложку',exact=True).click()
         expect(cancel).to_have_count(0);expect(save).to_be_enabled()
         draft.update(version=14,cover_asset_id=COMPETING)
         mode['put']='normal';save.click()
         expect(page.get_by_text('Сохранение не согласовано с сервером',exact=True)).to_be_visible()
         expect(cancel).to_have_count(0);expect(preview).to_be_disabled()
-        expect(body).to_have_value('<p>Правка перед снятием</p>')
+        expect_html(page,'<p>Правка перед снятием</p>')
         assert writes[-1]['cover_asset_id'] is None and writes[-1]['expected_version']==13
         assert draft['version']==14 and draft['cover_asset_id']==COMPETING
         print(f'PASS R04 width={width}: known 422 cancel+text, replacement+text, removal+409 preserves edits')
@@ -240,7 +241,7 @@ def check_archive_editor(origin,browser,width):
         else:reply({'detail':'Unexpected synthetic endpoint'},404)
     context.route('**/*',handle);page=context.new_page();page.on('pageerror',lambda exc:errors.append(str(exc)));page.on('dialog',lambda dialog:dialog.accept())
     try:
-        page.goto(origin+'/editor/drafts/'+UID);expect(page.locator('#editor-body')).to_have_value('<p>Текст стенда</p>')
+        page.goto(origin+'/editor/drafts/'+UID);expect_html(page,'<p>Текст стенда</p>')
         page.get_by_role('tab',name='Сведения и источники',exact=True).click()
         page.get_by_text('Рубрики, тип и происхождение материала',exact=True).click()
         page.locator('#secondary-categories').select_option([public_smoke.SECONDARY['id']]);page.locator('#publication-type').select_option(typ['id']);page.locator('#publication-origin').select_option('author');page.locator('#checked-on').fill('2026-12-20')

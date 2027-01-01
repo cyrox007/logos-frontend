@@ -8,6 +8,10 @@ import PublicationPage from '@/pages/PublicationPage.vue';
 import AuthorPage from '@/pages/AuthorPage.vue';
 import NotFoundPage from '@/pages/NotFoundPage.vue';
 
+// Cookie access is scoped to the URL of the loaded document, not reliably
+// updated by history.pushState across path boundaries.
+const initialCatalogDocument = /^\/catalog(?:\/|$)/.test(window.location.pathname);
+
 const routes = [
     {
         path: '/dictionary',
@@ -132,6 +136,17 @@ const router = createRouter({
             return { el: to.hash, top: 110, behavior: reducedMotion ? 'auto' : 'smooth' };
         }
         return { top: 0 };
+    }
+});
+
+// Preserve the privacy-scoped reader cookie when entering from a document
+// outside /catalog. A single normal document navigation establishes scope;
+// subsequent article/TOC navigation inside this document remains SPA-based.
+router.beforeEach((to, from) => {
+    if (!initialCatalogDocument && to.name === 'publication' && to.path.startsWith('/catalog/')) {
+        if (from.name) window.location.assign(to.fullPath);
+        else window.location.replace(to.fullPath);
+        return false;
     }
 });
 

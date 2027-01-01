@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import sync_playwright, expect
+from editor_test_html import fill_html, expect_html
 
 
 def main():
@@ -79,14 +80,14 @@ def main():
                     expect(page.get_by_role("button", name="Пользователи", exact=True)).to_have_count(0)
                     expect(page.get_by_role("button", name="Новая рубрика", exact=True)).to_have_count(0)
                     page.locator("#editor-title").fill("Мой материал " + str(width))
-                    page.locator("#editor-body").fill("<p>Синтетический текст</p>")
+                    fill_html(page,"<p>Синтетический текст</p>")
                     page.get_by_role("tab", name="Публикация", exact=True).click()
                     page.locator("#create-slug").fill(prefix + "-own-" + str(width))
                     page.get_by_role("tab", name="Сведения и источники", exact=True).click()
                     page.get_by_label("Аннотация", exact=True).fill("Синтетическая аннотация")
                     page.get_by_role("button", name="Сохранить черновик", exact=True).click()
                     expect(page.get_by_role("heading", name="Черновик материала")).to_be_visible()
-                    expect(page.locator("#editor-body")).to_have_value("<p>Синтетический текст</p>")
+                    expect_html(page,"<p>Синтетический текст</p>")
                     page.get_by_role("tab", name="Сведения и источники", exact=True).click()
                     expect(page.get_by_label("Аннотация", exact=True)).to_have_value("Синтетическая аннотация")
                     assert len(draft_posts) == 1 and draft_posts[0]["metadata"]["abstract"] == "Синтетическая аннотация"
