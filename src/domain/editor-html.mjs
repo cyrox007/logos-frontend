@@ -21,10 +21,71 @@ export const safeEditorHref = value =>
     ((value.startsWith('#') && value.length <= 65 && anchor.test(value.slice(1))) ||
         (value.length <= 250 && path.test(value)));
 
-function allowedAttribute(tag, name, value) {
+// Mirrors backend _ReadingHtml._citation_href; a citation is an explicit,
+// passive source link, not a general external-link or embed permission.
+export function safeCitationHref(value) {
+    if (
+        typeof value !== 'string' ||
+        !value.startsWith('https://') ||
+        [...value].length > 2048 ||
+        /[\p{White_Space}\p{Cc}\p{Cf}\\]/u.test(value) ||
+        /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(value)
+    )
+        return false;
+    const authority = value.slice(8).split(/[/?#]/, 1)[0];
+    if (!authority || /[%@]/.test(authority)) return false;
+    try {
+        const url = new URL(value);
+        return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password;
+    } catch {
+        return false;
+    }
+}
+
+const isCitation = (node, allowCitations = true) =>
+    allowCitations &&
+    node.localName === 'a' &&
+    node.getAttribute('data-logos-citation') === 'true' &&
+    safeCitationHref(node.getAttribute('href'));
+
+// The HTML parser silently collapses duplicate attributes. Do not convert an
+// ambiguous imported citation into a sanctioned single-marker link. A raw
+// source is invalid, and paste conservatively strips citation attrs if any
+// marked anchor in that paste is syntactically ambiguous.
+function ambiguousCitationAttributes(source) {
+    for (const [markup] of tokens(source)) {
+        if (!/^<a(?=[\s/>])/i.test(markup) || !/data-logos-citation/i.test(markup)) continue;
+        const body = markup.slice(2, -1),
+            attribute =
+                /[\t\n\f\r ]*([^\t\n\f\r />="'<>]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/gy;
+        let position = 0;
+        const counts = new Map();
+        while (position < body.length) {
+            if (/^[\t\n\f\r ]*\/?$/.test(body.slice(position))) break;
+            attribute.lastIndex = position;
+            const match = attribute.exec(body);
+            if (!match) return true;
+            const name = match[1].toLowerCase();
+            counts.set(name, (counts.get(name) || 0) + 1);
+            position = attribute.lastIndex;
+        }
+        if (
+            counts.has('data-logos-citation') &&
+            (counts.get('data-logos-citation') !== 1 || counts.get('href') !== 1)
+        )
+            return true;
+    }
+    return false;
+}
+
+function allowedAttribute(node, name, value, allowCitations = true) {
+    const tag = node.localName;
     if (name === 'id')
         return /^(p|h[2-6]|li)$/.test(tag) && value.length <= 64 && anchor.test(value);
-    if (name === 'href') return tag === 'a' && safeEditorHref(value);
+    if (name === 'href')
+        return tag === 'a' && (safeEditorHref(value) || isCitation(node, allowCitations));
+    if (name === 'data-logos-citation') return isCitation(node, allowCitations);
+    if (name === 'rel') return isCitation(node, allowCitations) && value === 'noopener noreferrer';
     if (name === 'data-logos-editor-image') return tag === 'img' && uuid.test(value);
     if (name === 'alt') return tag === 'img' && [...value].length <= 300 && !value.includes('\0');
     if (name === 'data-logos-block')
@@ -37,16 +98,18 @@ function allowedAttribute(tag, name, value) {
     return false;
 }
 
-function allowedAttrs(node) {
-    const tag = node.localName;
-    return [...node.attributes].filter(({ name, value }) => allowedAttribute(tag, name, value));
+function allowedAttrs(node, allowCitations = true) {
+    return [...node.attributes].filter(({ name, value }) =>
+        allowedAttribute(node, name, value, allowCitations)
+    );
 }
 
 export function prepareEditorHtml(source, { paste = false } = {}) {
     const template = document.createElement('template');
     template.innerHTML = source;
     const fragment = document.createDocumentFragment();
-    let changed = false;
+    const allowCitations = !ambiguousCitationAttributes(source);
+    let changed = !allowCitations;
     function copy(node, parent) {
         if (node.nodeType === Node.TEXT_NODE) {
             parent.append(document.createTextNode(node.data));
@@ -79,7 +142,7 @@ export function prepareEditorHtml(source, { paste = false } = {}) {
             return;
         }
         const element = document.createElement(tag);
-        const attrs = allowedAttrs(node);
+        const attrs = allowedAttrs(node, allowCitations);
         if (attrs.length !== node.attributes.length) changed = true;
         for (const { name, value } of attrs) element.setAttribute(name, value);
         if (
@@ -129,7 +192,7 @@ export function editorNeedsNormalization(root) {
                     '/api/editor/media/' + node.getAttribute('data-logos-editor-image') + '/preview'
             )
                 continue;
-            if (!allowedAttribute(node.localName, name, value)) return true;
+            if (!allowedAttribute(node, name, value)) return true;
         }
     }
     return false;
