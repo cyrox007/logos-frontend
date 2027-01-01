@@ -28,7 +28,10 @@ PLAIN = '<p>Отдельный абзац для инструментов.</p>'
 TABLE = '<table data-logos-block="table">\n<thead><tr><th>Источник</th><th>Год</th></tr></thead>\n<tbody>\n<tr><td>Сборник</td><td>1899</td></tr>\n</tbody>\n</table>'
 FLOW = '<ol data-logos-block="flow-graph" data-logos-edges="1:2">\n<li><strong>Начало</strong></li>\n<li><strong>Продолжение</strong></li>\n</ol>'
 FOOTNOTE = '<p id="' + NOTE + '">Исторический источник<br>https://example.test/source</p>'
-RICH = '<h2 id="chapter">Церковная традиция</h2>\n<p>Исследование <strong>исторических материалов</strong> и <em>научных источников</em>. <a href="#chapter">К разделу</a><sup><a href="#'+NOTE+'">[*]</a></sup></p>\n<blockquote data-logos-block="callout"><strong>Комментарий</strong><p>Краткое пояснение.</p></blockquote>\n'+PLAIN+'\n'+TABLE+'\n'+FLOW+'\n'+FIGURE+'\n'+FOOTNOTE
+BODY_CITATION = '<a data-logos-citation="true" href="https://example.test/article?x=1&amp;y=2">Источник</a>'
+CITED_NOTES = '<ol><li id="note-citation">Примечание <a href="https://example.test/first" data-logos-citation="true">Первый источник</a> <a data-logos-citation="true" href="https://example.test/second" rel="noopener noreferrer">Второй источник</a> <a href="#call-citation">Назад</a></li></ol>'
+CAPTIONED_FIGURES = '<figure><figcaption><strong>Схема</strong></figcaption><ol data-logos-block="flow"><li><strong>Узел 1</strong></li><li><b>↓</b><strong> Узел 2</strong></li></ol></figure><figure><figcaption>Сводка</figcaption><table data-logos-block="table"><tbody><tr><td>Учёт</td><td>1899</td></tr></tbody></table></figure>'
+RICH = '<h2 id="chapter">Церковная традиция</h2>\n<p id="call-citation">Исследование <strong>исторических материалов</strong> и <em>научных источников</em>. <a href="#chapter">К разделу</a> '+BODY_CITATION+'<sup><a href="#'+NOTE+'">[*]</a></sup></p>\n<blockquote data-logos-block="callout"><strong>Комментарий</strong><p>Краткое пояснение.</p></blockquote>\n'+PLAIN+'\n'+TABLE+'\n'+FLOW+'\n'+FIGURE+'\n'+FOOTNOTE+'\n'+CITED_NOTES
 
 def source(page):
     page.get_by_role('button',name='HTML-исходник',exact=True).click()
@@ -81,6 +84,12 @@ def check(browser,origin,width,shots):
         body=page.locator('#editor-body')
         expect(body).to_be_visible();expect(body).to_have_attribute('contenteditable','true')
         expect(body.locator('h2')).to_have_text('Церковная традиция')
+        expect(body.locator('a[data-logos-citation=true]')).to_have_count(3)
+        expect(body.locator('a[data-logos-citation=true]').first).to_have_attribute('href','https://example.test/article?x=1&y=2')
+        expect(body.locator('#note-citation a[data-logos-citation=true]')).to_have_count(2)
+        assert source(page)==RICH
+        body.locator('a[data-logos-citation=true]').first.click()
+        assert page.url==origin+ENTRY+'/drafts/'+UID and not external
         expect(body.locator('table')).to_be_visible();expect(body.locator('ol[data-logos-edges]')).to_have_attribute('data-logos-edges','1:2')
         expect(body.locator('strong').first).to_have_text('исторических материалов')
         expect(body.locator('figure img')).to_have_attribute('src','/api/editor/media/'+IMAGE+'/preview')
@@ -146,6 +155,7 @@ def check(browser,origin,width,shots):
         format_button('Вставить ссылку')
         link=page.locator('#visual-link-target')
         link.fill('javascript:alert(1)');expect(page.get_by_role('button',name='Вставить',exact=True).last).to_be_disabled()
+        link.fill('https://example.test/unmarked');expect(page.get_by_role('button',name='Вставить',exact=True).last).to_be_disabled()
         link.fill('#chapter');page.locator('.visual-link-panel').get_by_role('button',name='Вставить',exact=True).click()
         expect(body.locator('p:nth-of-type(2) a')).to_have_attribute('href','#chapter')
         format_button('Отменить')
@@ -168,6 +178,7 @@ def check(browser,origin,width,shots):
         assert 'javascript:' not in value and 'onerror' not in value and '<script' not in value and '<svg' not in value
         assert TABLE in value and FLOW in value and FOOTNOTE in value and FIGURE in value
         assert not page.evaluate('Boolean(window.pwned)') and not external
+        assert BODY_CITATION in value and CITED_NOTES in value
         page.get_by_role('button',name='Сохранить черновик',exact=True).click()
         for _ in range(50):
             if writes:break
@@ -329,7 +340,74 @@ def check(browser,origin,width,shots):
         expect(page.get_by_role('button',name='Отменить',exact=True)).to_be_disabled()
         expect(page.get_by_role('button',name='Повторить',exact=True)).to_be_disabled()
         if width<=600:page.keyboard.press('Escape')
+        # Marked citations survive actual typing, footnote/body edits, undo and save.
+        assert BODY_CITATION in own_saved and CITED_NOTES in own_saved
+        note_selector='#editor-body #note-citation'
+        select_text(page,note_selector,0,0)
+        page.keyboard.insert_text('Добавлено. ')
+        note_edited=source(page)
+        assert 'Добавлено. Примечание' in note_edited and BODY_CITATION in note_edited
+        assert all(x in note_edited for x in ('https://example.test/first','https://example.test/second','href="#call-citation"'))
+        format_button('Отменить');assert source(page)==own_saved
+        format_button('Повторить');assert source(page)==note_edited
+        # Explicit validated pasted citation: passive, only allowed attributes survive.
+        select_text(page,selector,1,1)
+        paste(page,'<a data-logos-citation="true" href="https://example.test/pasted" target="_blank" onclick="window.pwned=1" rel="noopener noreferrer">Цитата</a>')
+        expect(body.locator('a[href="https://example.test/pasted"]')).to_have_attribute('data-logos-citation','true')
+        assert body.locator('a[href="https://example.test/pasted"]').get_attribute('target') is None
+        assert body.locator('a[href="https://example.test/pasted"]').get_attribute('onclick') is None
+        # Hostile links may keep inert text, never an externally clickable URL/marker.
+        bad_citations = [
+            '<a href="https://example.test/unmarked">Без отметки</a>',
+            '<a data-logos-citation="false" href="https://example.test/false">Отметка false</a>',
+            '<a data-logos-citation="true" href="http://example.test/">HTTP</a>',
+            '<a data-logos-citation="true" href="//example.test/">Относительная</a>',
+            '<a data-logos-citation="true" href="javascript:window.pwned=1">Скрипт</a>',
+            '<a data-logos-citation="true" href="https://user:pass@example.test/">Реквизиты</a>',
+            '<a data-logos-citation="true" href="https://example.test:wrong/">Порт</a>',
+            '<a data-logos-citation="true" href="https://example.test/a%0d%0a">Управляющие</a>',
+            '<a data-logos-citation="true" href="https://exa%6dple.test/">Кодированный хост</a>',
+            '<a data-logos-citation="true" href="https://example.test/\\b">Обратный слеш</a>',
+            '<a data-logos-citation="true" href="https://example.test/\u200bghost">Невидимый символ</a>',
+            '<a data-logos-citation="true" href="https://example.test/a b">Пробел</a>',
+            '<a data-logos-citation="true" href="https://">Нет хоста</a>',
+            '<a data-logos-citation="true" href="https://example.test/'+('a'*2048)+'">Длина</a>',
+            '<a data-logos-citation="true" data-logos-citation="true" href="https://example.test/duplicate">Дубль отметки</a>',
+            '<a data-logos-citation="true" href="https://example.test/first-duplicate" href="https://example.test/second-duplicate">Дубль ссылки</a>',
+            '<img data-logos-citation="true" src="https://example.test/image.png" alt="Внешняя картинка">',
+            '<iframe data-logos-citation="true" src="https://example.test/frame">Внешний объект</iframe>'
+        ]
+        for malformed in bad_citations:
+            # Select an actual text boundary before each paste, not a protected link.
+            select_text(page,selector,0,0)
+            paste(page,malformed)
+            expect(body.locator('a[data-logos-citation=true]')).to_have_count(4)
+        all_marked=body.locator('a[data-logos-citation=true]').evaluate_all('(nodes)=>nodes.map(n=>n.getAttribute("href"))')
+        assert sorted(all_marked)==sorted(['https://example.test/article?x=1&y=2','https://example.test/first','https://example.test/second','https://example.test/pasted']),all_marked
+        assert not page.evaluate('Boolean(window.pwned)') and not external
+        safe=source(page)
+        # Raw unsafe source cannot save until corrected, including duplicate attrs lost by DOM parsing.
+        page.get_by_role('button',name='HTML-исходник',exact=True).click()
+        raw=page.locator('#editor-body-source')
+        for malformed in bad_citations:
+            raw.fill(safe+'<p>'+malformed+'</p>')
+            expect(page.get_by_role('button',name='Сохранить черновик',exact=True)).to_be_disabled()
+            expect(page.get_by_role('alert').filter(has_text='HTML содержит')).to_be_visible()
+        raw.fill(safe+'\n'+CAPTIONED_FIGURES)
+        page.get_by_role('button',name='HTML-исходник',exact=True).click()
+        expect(body).to_have_attribute('contenteditable','true')
+        expect(body.locator('figure').filter(has_text='Схема')).to_be_visible()
+        select_text(page,selector,0,0);page.keyboard.insert_text('Финал ')
+        citation_final=source(page)
+        assert CAPTIONED_FIGURES in citation_final and BODY_CITATION in citation_final
+        format_button('Отменить');assert source(page)==safe+'\n'+CAPTIONED_FIGURES
+        format_button('Повторить');assert source(page)==citation_final
+        page.get_by_role('button',name='Сохранить черновик',exact=True).click()
+        expect(page.get_by_role('button',name='Предпросмотр статьи',exact=True)).to_be_enabled()
+        assert draft['content']==citation_final and writes[-1]['content']==citation_final
+        page.reload();expect(body).to_have_attribute('contenteditable','true');assert source(page)==citation_final
         assert not external and not errors,(external,errors)
+        print(f'PASS citations width={width}: marked body+note URLs, note edit/undo, passive paste, 18 malformed links and embeddings, raw barrier, captioned figures, save/reload; no external request')
         print(f'PASS visual editor width={width}: exact untouched HTML, rich blocks stable, toolbar, undo/redo, malicious paste, save/reload; no pageerrors/external requests')
         print(f'PASS R01 history width={width}: footnote + two native edits, caret, image insert/alt/remove, table insert/edit, divergent redo, own-save retention, same-HTML authoritative reset, 401/account switch, invalid source barrier')
     finally:ctx.close()
