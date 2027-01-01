@@ -6,6 +6,7 @@ import '@/styles/home.css';
 import '@/styles/catalog.css';
 import '@/styles/category.css';
 import '@/styles/article.css';
+import '@/styles/public-prerender.css';
 
 import { createApp } from 'vue';
 import App from './App.vue';
