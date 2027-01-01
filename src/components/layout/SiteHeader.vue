@@ -278,14 +278,30 @@ export default {
 @media (max-width: 650px) {
     .site-header__inner {
         min-height: 72px;
+        gap: 12px;
+    }
+    .site-header__brand {
+        flex: 1 1 auto;
+        min-width: 0;
+        gap: 8px;
+    }
+    .site-header__brand-mark {
+        flex: 0 0 42px;
     }
     .site-header__nav {
         display: none;
     }
     .site-header__menu {
         display: flex;
+        flex-shrink: 0;
+        min-height: 44px;
+        gap: 6px;
+        padding: 0 2px;
+        white-space: nowrap;
     }
     .site-header__brand-name {
+        min-width: 0;
+        overflow-wrap: anywhere;
         font-size: 27px;
     }
 }
