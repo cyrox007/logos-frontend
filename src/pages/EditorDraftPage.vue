@@ -14,6 +14,7 @@
                 type="button"
                 :disabled="
                     busy ||
+                    importDialog?.working ||
                     mayLoseDraft ||
                     creationDirty ||
                     creationUnknown ||
@@ -70,6 +71,15 @@
                     >
                         Новая статья
                     </button>
+                    <button
+                        v-if="canImportArticle"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="busy"
+                        @click="openImport"
+                    >
+                        Импорт материала
+                    </button>
                 </div>
                 <div
                     v-if="draft || createMode"
@@ -119,6 +129,7 @@
                     </button>
                 </div>
             </header>
+            <p v-if="importAccountNotice" role="status" class="muted">{{ importAccountNotice }}</p>
             <p v-if="authorized && !capability" role="status">
                 {{ capabilityError || 'Проверяем полномочия…' }}
             </p>
@@ -1398,6 +1409,19 @@
                     </section>
                 </div>
             </section>
+            <ArticleImportDialog
+                ref="importDialog"
+                :open="importOpen"
+                :actor="authorized ? capability?.uid : null"
+                :allowed="canImportArticle"
+                :categories="categoryOptions"
+                :initial-category="materialCategory"
+                @close="importOpen = false"
+                @complete="openImportedArticle"
+                @session-expired="askForKey"
+                @permission-changed="loadCapability"
+                @actor-changed="importAccountChanged"
+            />
         </main>
     </EditorShell>
 </template>
@@ -1405,6 +1429,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import EditorShell from '@/components/editor/EditorShell.vue';
+import ArticleImportDialog from '@/components/editor/ArticleImportDialog.vue';
 import EditorTabs from '@/components/editor/EditorTabs.vue';
 import { initialDraftPayload, confirmedInitialDraft } from '@/domain/editor-initial-draft.mjs';
 import {
@@ -1513,6 +1538,17 @@ const draftListLoaded = ref(false);
 const titleInput = ref(null);
 const metadataPanel = ref(null);
 const createEntry = ref(null);
+const importDialog = ref(null);
+const importOpen = ref(false);
+const importAccountNotice = ref('');
+function openImport() {
+    importAccountNotice.value = '';
+    importOpen.value = true;
+}
+function importAccountChanged() {
+    importAccountNotice.value =
+        'Не удалось подтвердить исходную учётную запись. Импорт остановлен; войдите в прежнюю запись для продолжения.';
+}
 const createSlugEdited = ref(false);
 const activeTab = ref('content');
 const createSlug = ref('');
@@ -1697,6 +1733,18 @@ const createMode = computed(
         adminSection.value === 'materials'
 );
 const catalogMode = computed(() => listMode && !creationRoute.value);
+const canImportArticle = computed(
+    () =>
+        authorized.value &&
+        catalogMode.value &&
+        adminSection.value === 'materials' &&
+        capability.value?.role === 'admin' &&
+        ['create', 'write', 'media_write'].every(hasPermission)
+);
+function openImportedArticle(uid) {
+    importOpen.value = false;
+    void router.push({ name: 'editor-draft', params: { uid }, query: materialQuery.value });
+}
 const activeCategory = computed(() =>
     categoryOptions.value.find(row => row.id === materialCategory.value)
 );
@@ -3677,6 +3725,8 @@ watch(
 
 function beforeUnload(event) {
     if (
+        importDialog.value?.working ||
+        importDialog.value?.dirty ||
         mayLoseDraft.value ||
         publishing.value ||
         publicationUnknown.value ||
@@ -3718,6 +3768,11 @@ watch([() => route.hash, busy], () => openScannedQr());
 
 function leaveDraft() {
     if (
+        importDialog.value?.working ||
+        (importDialog.value?.dirty &&
+            !window.confirm(
+                'Есть незавершённый импорт. Покинуть редактор? Для восстановления могут потребоваться прежние файлы.'
+            )) ||
         creating.value ||
         publishing.value ||
         ((mayLoseDraft.value ||
@@ -3744,7 +3799,9 @@ onBeforeRouteLeave(
 );
 onBeforeRouteUpdate(
     (to, from) =>
-        (to.path === from.path && !(from.query.mode === 'create' && to.query.mode !== 'create')) ||
+        (to.path === from.path &&
+            !(from.query.mode === 'create' && to.query.mode !== 'create') &&
+            !importOpen.value) ||
         leaveDraft()
 );
 onBeforeUnmount(() => {

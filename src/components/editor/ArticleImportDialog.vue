@@ -1,0 +1,1142 @@
+<template>
+    <dialog
+        ref="dialog"
+        class="article-import"
+        aria-labelledby="article-import-title"
+        @cancel.prevent="close"
+    >
+        <form @submit.prevent="save" class="article-import__form">
+            <header class="article-import__header">
+                <div>
+                    <h2 id="article-import-title">Импорт материала</h2>
+                    <p>Одна статья, все изображения. Создаётся только закрытый черновик.</p>
+                </div>
+                <button
+                    type="button"
+                    class="button button--outline article-import__close"
+                    aria-label="Закрыть"
+                    :disabled="working"
+                    @click="close"
+                >
+                    <span aria-hidden="true">×</span>
+                </button>
+            </header>
+            <div class="article-import__body">
+                <p v-if="resumeRecord && !attempt" role="status" class="article-import__notice">
+                    Есть незавершённый импорт. Выберите тот же текст, заголовок, адрес, рубрику и
+                    файлы, чтобы продолжить, либо проверьте статус или отмените импорт.
+                </p>
+                <p v-if="!discoveryReady && !working" role="status" class="article-import__notice">
+                    Не удалось проверить незавершённые импорты аккаунта.
+                    <button type="button" class="button button--outline" @click="discover">
+                        Проверить снова
+                    </button>
+                </p>
+                <div class="article-import__grid">
+                    <label class="article-import__field"
+                        >Название статьи
+                        <input
+                            ref="titleInput"
+                            v-model="title"
+                            maxlength="255"
+                            required
+                            :disabled="locked || working || !!completedUid"
+                        />
+                    </label>
+                    <label class="article-import__field"
+                        >Адрес (slug)
+                        <input
+                            v-model="slug"
+                            maxlength="255"
+                            required
+                            pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                            :disabled="locked || working || !!completedUid"
+                            @input="slugEdited = true"
+                        />
+                    </label>
+                    <label class="article-import__field article-import__wide"
+                        >Рубрика
+                        <select
+                            v-model="categoryId"
+                            required
+                            :disabled="locked || working || !!completedUid"
+                        >
+                            <option value="" disabled>Выберите рубрику</option>
+                            <option v-for="item in categories" :key="item.id" :value="item.id">
+                                {{ item.label }}{{ item.visible ? '' : ' (скрыта)' }}
+                            </option>
+                        </select>
+                        <span v-if="!categoryId" class="article-import__hint"
+                            >Выберите существующую рубрику для сохранения статьи.</span
+                        >
+                    </label>
+                </div>
+                <fieldset
+                    :disabled="locked || working || !!completedUid"
+                    class="article-import__fieldset"
+                >
+                    <legend>Содержимое статьи</legend>
+                    <div class="article-import__source-actions">
+                        <label class="article-import__radio"
+                            ><input v-model="mode" type="radio" value="html" /> HTML</label
+                        >
+                        <label class="article-import__radio"
+                            ><input v-model="mode" type="radio" value="text" /> Обычный текст</label
+                        >
+                        <label class="article-import__file">
+                            <span>Выбрать HTML/TXT файл</span>
+                            <input
+                                ref="sourcePicker"
+                                type="file"
+                                aria-label="Выбрать HTML или текстовый файл"
+                                accept=".html,.htm,.txt,text/html,text/plain"
+                                @change="readSource"
+                            />
+                        </label>
+                    </div>
+                    <label class="article-import__field"
+                        >{{ mode === 'html' ? 'HTML статьи' : 'Текст статьи' }}
+                        <textarea
+                            v-model="source"
+                            rows="8"
+                            :placeholder="
+                                mode === 'html'
+                                    ? '<h2>Заголовок</h2><p>Текст…</p>'
+                                    : 'Вставьте текст статьи…'
+                            "
+                        />
+                    </label>
+                    <p class="article-import__hint">
+                        Вставьте только статью, без авторских записей и внешней оболочки страницы.
+                        HTML до 512 КиБ. В режиме текста строки становятся абзацами.
+                    </p>
+                </fieldset>
+                <fieldset
+                    :disabled="locked || working || !!completedUid"
+                    class="article-import__fieldset"
+                >
+                    <legend>Иллюстрации</legend>
+                    <label class="article-import__file article-import__image-picker">
+                        <span>Выбрать все изображения</span>
+                        <input
+                            ref="imagePicker"
+                            type="file"
+                            multiple
+                            accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                            aria-label="Выбрать все изображения"
+                            @change="selectFiles"
+                        />
+                    </label>
+                    <p class="article-import__hint">
+                        {{ files.length }} выбрано. JPEG, PNG или WebP, до 48 изображений, 4 МиБ
+                        каждое и 64 МиБ исходных файлов всего. Имена в HTML должны точно
+                        соответствовать именам файлов (<code>src="image.jpg"</code> или
+                        <code>src="media/image.jpg"</code>).
+                    </p>
+                    <button
+                        v-if="files.length"
+                        type="button"
+                        class="button button--outline"
+                        @click="clearFiles"
+                    >
+                        Очистить изображения
+                    </button>
+                    <ul
+                        v-if="files.length"
+                        class="article-import__files"
+                        aria-label="Выбранные изображения"
+                    >
+                        <li v-for="(file, index) in files" :key="index">
+                            {{ file.name }} · {{ formatSize(file.size) }}
+                        </li>
+                    </ul>
+                </fieldset>
+                <section
+                    v-if="source || files.length"
+                    class="article-import__preview"
+                    aria-label="Проверка материала"
+                >
+                    <h3>Проверка и сопоставление</h3>
+                    <ul v-if="plan.errors.length" class="article-import__errors" role="alert">
+                        <li v-for="(message, index) in plan.errors" :key="index">{{ message }}</li>
+                    </ul>
+                    <template v-if="plan.summary">
+                        <p>
+                            {{ plan.summary.headings }} заголовков ·
+                            {{ plan.summary.tables }} таблиц · {{ plan.summary.figures }} фигур ·
+                            {{ plan.summary.citations }} источников ·
+                            {{ plan.summary.anchors }} якорей ·
+                            {{ formatSize(plan.summary.bytes) }} HTML
+                        </p>
+                        <p
+                            v-if="plan.summary.privateLinks"
+                            role="status"
+                            class="article-import__notice"
+                        >
+                            В статье {{ plan.summary.privateLinks }} ссылок Google Docs/Drive. Они
+                            сохраняются в закрытом черновике; доступ не проверялся. Перед
+                            публикацией проверьте, что ссылки предназначены для читателей.
+                        </p>
+                        <p v-if="plan.summary.excerpt" class="article-import__excerpt">
+                            {{ plan.summary.excerpt }}
+                        </p>
+                        <ul
+                            v-if="plan.matches.length"
+                            class="article-import__matches"
+                            aria-label="Сопоставление изображений"
+                        >
+                            <li v-for="item in plan.matches" :key="item.key">
+                                <span>{{ item.name }}</span
+                                ><strong>{{ item.file ? 'Файл выбран' : 'Нет файла' }}</strong>
+                            </li>
+                        </ul>
+                    </template>
+                </section>
+                <div
+                    v-if="status || working || phase"
+                    role="status"
+                    aria-live="polite"
+                    class="article-import__progress"
+                >
+                    <p>{{ progressText }}</p>
+                    <progress
+                        v-if="status && status.images.length"
+                        :value="uploadedCount"
+                        :max="status.images.length"
+                        aria-label="Загруженные изображения"
+                    />
+                    <ul
+                        v-if="status?.images.length"
+                        class="article-import__matches"
+                        aria-label="Состояние загрузки изображений"
+                    >
+                        <li v-for="item in status.images" :key="item.key">
+                            <span>{{ nameForKey(item.key) }}</span
+                            ><strong>{{
+                                item.status === 'uploaded' ? 'Загружено' : 'Ожидает'
+                            }}</strong>
+                        </li>
+                    </ul>
+                </div>
+                <p v-if="storageWarning" class="article-import__notice" role="status">
+                    Браузер не сохраняет указатель на импорт. Не закрывайте вкладку до подтверждения
+                    результата.
+                </p>
+                <p v-if="error" class="article-import__errors" role="alert">{{ error }}</p>
+            </div>
+            <footer class="article-import__footer">
+                <button
+                    v-if="(attempt || resumeRecord) && !completedUid"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="working"
+                    @click="discard"
+                >
+                    Отменить импорт
+                </button>
+                <button
+                    v-if="(attempt || resumeRecord) && !completedUid"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="working"
+                    @click="correct"
+                >
+                    Исправить данные
+                </button>
+                <button
+                    v-if="resumeRecord && !attempt && !completedUid"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="working"
+                    @click="checkResume"
+                >
+                    Проверить состояние
+                </button>
+                <button
+                    v-if="completedUid"
+                    type="button"
+                    class="button button--primary"
+                    :disabled="working"
+                    @click="openCompleted"
+                >
+                    Открыть черновик
+                </button>
+                <button
+                    v-else
+                    type="submit"
+                    class="button button--primary"
+                    :disabled="working || !canSave"
+                >
+                    {{
+                        working
+                            ? 'Обрабатываем…'
+                            : attempt || resumeRecord
+                            ? 'Проверить и продолжить'
+                            : 'Создать черновик'
+                    }}
+                </button>
+            </footer>
+        </form>
+    </dialog>
+</template>
+<script setup>
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { suggestedEditorSlug } from '@/domain/editor-catalog.mjs';
+import {
+    buildImportPayload,
+    importFingerprint,
+    IMPORT_BODY_LIMIT,
+    IMPORT_SLUG,
+    prepareArticleImport,
+    verifyImportStatus
+} from '@/domain/editor-article-import.mjs';
+
+const props = defineProps({
+    open: Boolean,
+    actor: String,
+    allowed: Boolean,
+    categories: { type: Array, default: () => [] },
+    initialCategory: { type: String, default: '' }
+});
+const emit = defineEmits([
+    'close',
+    'complete',
+    'session-expired',
+    'permission-changed',
+    'actor-changed'
+]);
+const dialog = ref(null),
+    titleInput = ref(null),
+    sourcePicker = ref(null),
+    imagePicker = ref(null);
+const title = ref(''),
+    slug = ref(''),
+    categoryId = ref(''),
+    source = ref(''),
+    mode = ref('html'),
+    slugEdited = ref(false);
+const files = shallowRef([]),
+    attempt = shallowRef(null),
+    resumeRecord = ref(null),
+    status = ref(null),
+    completedUid = ref(null);
+const working = ref(false),
+    phase = ref(''),
+    error = ref(''),
+    storageWarning = ref(false),
+    discoveryReady = ref(false);
+let owner = null,
+    controller = null,
+    operationActor = null,
+    generation = 0,
+    sourceGeneration = 0;
+const STORAGE = 'logos.article-import.pending.v1';
+const pointerKey = actor => `${STORAGE}.${actor}`;
+const base = '/api/editor/article-imports';
+const plan = computed(() => prepareArticleImport(source.value, mode.value, files.value));
+const locked = computed(() => !!attempt.value);
+const dirty = computed(
+    () =>
+        !!(
+            title.value.trim() ||
+            source.value ||
+            files.value.length ||
+            attempt.value ||
+            resumeRecord.value ||
+            completedUid.value
+        )
+);
+const canSave = computed(
+    () =>
+        props.allowed &&
+        props.actor === owner &&
+        discoveryReady.value &&
+        (attempt.value ||
+            (title.value.trim() &&
+                [...title.value.trim()].length <= 255 &&
+                slug.value.length <= 255 &&
+                IMPORT_SLUG.test(slug.value) &&
+                props.categories.some(c => c.id === categoryId.value) &&
+                plan.value.content &&
+                !plan.value.errors.length))
+);
+const uploadedCount = computed(
+    () => status.value?.images.filter(i => i.status === 'uploaded').length || 0
+);
+const progressText = computed(
+    () =>
+        phase.value ||
+        (status.value?.status === 'completed'
+            ? 'Черновик сохранён.'
+            : `Загружено ${uploadedCount.value} из ${status.value?.images.length || 0}`)
+);
+const formatSize = value => (value < 1024 ? `${value} Б` : `${(value / 1024).toFixed(1)} КиБ`);
+const nameForKey = key => attempt.value?.payload.images.find(i => i.key === key)?.name || key;
+watch(title, value => {
+    if (!slugEdited.value && !locked.value) slug.value = suggestedEditorSlug(value);
+});
+
+function readPointer(actor) {
+    try {
+        const value = JSON.parse(sessionStorage.getItem(pointerKey(actor)) || 'null');
+        if (
+            value?.owner === actor &&
+            /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value.uid) &&
+            /^[a-f0-9]{64}$/.test(value.fingerprint)
+        )
+            return value;
+    } catch {
+        storageWarning.value = true;
+    }
+    return null;
+}
+function writePointer(record) {
+    resumeRecord.value = record;
+    try {
+        sessionStorage.setItem(pointerKey(record.owner), JSON.stringify(record));
+    } catch {
+        storageWarning.value = true;
+    }
+}
+function clearPointer() {
+    try {
+        const saved = readPointer(owner);
+        if (saved && saved.uid === resumeRecord.value?.uid)
+            sessionStorage.removeItem(pointerKey(owner));
+    } catch {
+        /* No private content is stored. */
+    }
+    resumeRecord.value = null;
+}
+function clearForm(clearStored = true) {
+    if (clearStored) clearPointer();
+    ++sourceGeneration;
+    title.value = slug.value = source.value = '';
+    categoryId.value = props.initialCategory || '';
+    mode.value = 'html';
+    slugEdited.value = false;
+    files.value = [];
+    if (sourcePicker.value) sourcePicker.value.value = '';
+    if (imagePicker.value) imagePicker.value.value = '';
+    attempt.value = status.value = completedUid.value = null;
+    resumeRecord.value = null;
+    phase.value = error.value = '';
+}
+function stop() {
+    generation++;
+    controller?.abort();
+    controller = null;
+    operationActor = null;
+    working.value = false;
+}
+function changeActor(actor) {
+    if (!actor) {
+        stop();
+        ++sourceGeneration;
+        return;
+    }
+    if (owner !== actor) {
+        stop();
+        clearForm(false);
+        discoveryReady.value = false;
+        owner = actor;
+        resumeRecord.value = readPointer(actor);
+    }
+}
+watch(
+    () => props.actor,
+    actor => {
+        changeActor(actor);
+        if (!actor || !props.allowed) {
+            discoveryReady.value = false;
+            emit('close');
+        }
+    },
+    { immediate: true, flush: 'sync' }
+);
+watch(
+    () => props.allowed,
+    allowed => {
+        if (!allowed) {
+            discoveryReady.value = false;
+            stop();
+            emit('close');
+        }
+    }
+);
+watch(
+    () => props.open,
+    async open => {
+        await nextTick();
+        if (!dialog.value) return;
+        if (open && props.allowed && props.actor === owner) {
+            if (!dirty.value) categoryId.value = props.initialCategory || '';
+            if (!dialog.value.open) dialog.value.showModal();
+            await discover();
+            await nextTick();
+            if (props.open && !locked.value && !working.value) titleInput.value?.focus();
+        } else if (dialog.value.open) dialog.value.close();
+    }
+);
+onBeforeUnmount(stop);
+function close() {
+    if (!working.value) emit('close');
+}
+function selectFiles(event) {
+    files.value = [...(event.target.files || [])];
+    error.value = '';
+}
+function clearFiles() {
+    files.value = [];
+    if (imagePicker.value) imagePicker.value.value = '';
+    error.value = '';
+}
+async function readSource(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const own = ++sourceGeneration,
+        actor = owner;
+    if (file.size > IMPORT_BODY_LIMIT) {
+        error.value = 'Файл текста больше 512 КиБ.';
+        return;
+    }
+    try {
+        const value = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+        if (
+            own !== sourceGeneration ||
+            actor !== owner ||
+            props.actor !== actor ||
+            locked.value ||
+            working.value
+        )
+            return;
+        mode.value = /\.txt$/i.test(file.name) || file.type === 'text/plain' ? 'text' : 'html';
+        source.value = value;
+        error.value = '';
+    } catch {
+        if (own === sourceGeneration) error.value = 'Не удалось прочитать файл UTF-8.';
+    }
+}
+function current(token) {
+    return (
+        token === generation &&
+        operationActor !== null &&
+        operationActor === owner &&
+        props.actor === operationActor &&
+        props.allowed &&
+        !controller?.signal.aborted
+    );
+}
+async function request(path, token, method = 'GET', payload = null, raw = false) {
+    if (!current(token)) throw new Error('Import operation retired');
+    const importRequest = path === base || path.startsWith(`${base}/`);
+    // Capture the initiator before any asynchronous check. The server requires
+    // this frozen identity even if the cookie changes after the last /me.
+    const expectedActor = operationActor;
+    if (importRequest && method !== 'GET' && !(await confirmActor(token)))
+        throw new Error('Import actor changed');
+    if (!current(token) || operationActor !== expectedActor)
+        throw new Error('Import operation retired');
+    const headers = {};
+    if (importRequest) headers['X-Logos-Import-Actor'] = expectedActor;
+    if (raw) headers['Content-Type'] = payload.type;
+    else if (payload !== null) headers['Content-Type'] = 'application/json';
+    const response = await fetch(path, {
+        method,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: controller?.signal,
+        headers,
+        body: raw ? payload : payload !== null ? JSON.stringify(payload) : undefined
+    });
+    let body = null,
+        jsonValid = false;
+    if (response.status !== 204) {
+        try {
+            body = await response.json();
+            jsonValid = true;
+        } catch {
+            /* A write may have committed; reconcile by UID. */
+        }
+    }
+    return { status: response.status, body, jsonValid };
+}
+function retireActor(token) {
+    if (!current(token)) return;
+    // A concurrent login cannot inherit this form or cancel its server import.
+    // Keep only the original owner's pointer, never delete it as a side effect.
+    discoveryReady.value = false;
+    stop();
+    emit('close');
+    emit('actor-changed');
+    emit('permission-changed');
+}
+function denied(response, token) {
+    if (!current(token)) return true;
+    if (response.status === 409 && response.body?.code === 'import_actor_mismatch') {
+        retireActor(token);
+        return true;
+    }
+    if (response.status === 401) {
+        error.value = 'Сеанс истёк. Войдите снова в тот же аккаунт, чтобы продолжить.';
+        emit('close');
+        emit('session-expired');
+        return true;
+    }
+    if (response.status === 403) {
+        error.value = 'Недостаточно прав для импорта.';
+        emit('close');
+        emit('permission-changed');
+        return true;
+    }
+    return false;
+}
+const failureText = result =>
+    ({
+        import_conflict:
+            'Импорт или адрес уже занят. Проверьте состояние; новый черновик не создаётся автоматически.',
+        import_incomplete: 'Не все изображения загружены. Повторите проверку.',
+        import_quota: 'Недостаточно места в медиатеке. Освободите место или отмените импорт.',
+        import_invalid: 'Сервер отклонил данные. Проверьте разметку, имена и файлы.',
+        import_not_found:
+            'Состояние импорта недоступно. Повторите тот же запрос либо выберите «Исправить данные» или «Отменить импорт» для безопасной проверки результата.',
+        import_cancelled:
+            'Импорт уже отменён. Выберите «Исправить данные», чтобы безопасно начать заново.'
+    }[result.body?.code] ||
+    (result.status === 429
+        ? 'Слишком много загрузок. Попробуйте продолжить позже.'
+        : 'Не удалось подтвердить результат. Проверьте состояние и продолжите тот же импорт.'));
+function acceptStatus(result, uid, keys, token) {
+    if (denied(result, token)) return false;
+    if (![200, 201].includes(result.status) || !verifyImportStatus(result.body, uid, keys)) {
+        error.value = failureText(result);
+        return false;
+    }
+    status.value = result.body;
+    return true;
+}
+function absent(result) {
+    return result.status === 404 && result.body?.code === 'import_not_found';
+}
+function routeFor(uid) {
+    return `${base}/${encodeURIComponent(uid)}`;
+}
+async function confirmActor(token) {
+    const response = await request('/api/editor/me', token);
+    if (denied(response, token) || !current(token)) return false;
+    const p = response.body;
+    if (
+        response.status !== 200 ||
+        p?.uid !== operationActor ||
+        p.role !== 'admin' ||
+        !['create', 'write', 'media_write'].every(v => p.permissions?.includes(v))
+    ) {
+        error.value = 'Учётная запись или полномочия изменились. Проверьте состояние импорта.';
+        retireActor(token);
+        return false;
+    }
+    return true;
+}
+async function completed(token, uid) {
+    if (status.value?.status !== 'completed' || !current(token)) return false;
+    if (!(await confirmActor(token))) return false;
+    completedUid.value = uid;
+    phase.value = 'Черновик сохранён. Публикация не выполнялась.';
+    error.value = '';
+    return true;
+}
+async function run(action) {
+    if (working.value || !props.allowed || props.actor !== owner) return;
+    working.value = true;
+    phase.value = '';
+    error.value = '';
+    controller = new AbortController();
+    operationActor = owner;
+    const token = ++generation;
+    try {
+        await action(token);
+    } catch {
+        if (current(token))
+            error.value = 'Связь прервалась. Проверьте состояние и продолжите этот же импорт.';
+    } finally {
+        if (token === generation) {
+            working.value = false;
+            if (error.value) phase.value = '';
+            controller = null;
+            operationActor = null;
+        }
+    }
+}
+async function discover() {
+    if (!props.open) return;
+    discoveryReady.value = false;
+    await run(async token => {
+        const result = await request(`${base}/current`, token);
+        if (denied(result, token) || !current(token)) return;
+        if (
+            result.status !== 200 ||
+            !result.jsonValid ||
+            (result.body !== null &&
+                (result.body.status !== 'uploading' ||
+                    !verifyImportStatus(result.body, result.body.uid) ||
+                    !/^[a-f0-9]{64}$/.test(result.body.fingerprint || '')))
+        ) {
+            error.value = 'Не удалось проверить незавершённые импорты. Повторите проверку.';
+            return;
+        }
+        if (!(await confirmActor(token)) || !current(token)) return;
+        const found = result.body;
+        if (found && !resumeRecord.value && !attempt.value) {
+            writePointer({ owner: operationActor, uid: found.uid, fingerprint: found.fingerprint });
+            status.value = found;
+            phase.value = 'Найден незавершённый импорт. Выберите прежний текст и файлы.';
+        } else if (
+            found &&
+            (resumeRecord.value?.uid !== found.uid ||
+                resumeRecord.value?.fingerprint !== found.fingerprint)
+        ) {
+            // Preserve a possibly completed previous attempt until explicit
+            // resolution; never silently replace its UID with another import.
+            error.value =
+                'В аккаунте есть другой незавершённый импорт. Сначала проверьте или отмените прежний импорт.';
+            return;
+        }
+        discoveryReady.value = true;
+    });
+}
+async function save() {
+    if (!canSave.value) return;
+    await run(async token => {
+        if (!(await confirmActor(token)) || !current(token)) return;
+        if (!attempt.value) {
+            phase.value = 'Проверяем файлы…';
+            const uid = resumeRecord.value?.uid || crypto.randomUUID();
+            const nextPlan = plan.value;
+            const payload = await buildImportPayload({
+                uid,
+                title: title.value,
+                slug: slug.value,
+                categoryId: categoryId.value,
+                plan: nextPlan
+            });
+            const fingerprint = await importFingerprint(payload);
+            if (!current(token)) return;
+            if (resumeRecord.value && resumeRecord.value.fingerprint !== fingerprint) {
+                error.value =
+                    'Выбранные данные отличаются от незавершённого импорта. Выберите прежний текст и файлы или явно отмените импорт.';
+                phase.value = '';
+                return;
+            }
+            attempt.value = {
+                owner: operationActor,
+                payload,
+                matches: nextPlan.matches,
+                dispatched: !!resumeRecord.value,
+                needsReplay: !!resumeRecord.value
+            };
+            writePointer({ owner: operationActor, uid, fingerprint });
+        }
+        const a = attempt.value;
+        if (a.owner !== operationActor) {
+            retireActor(token);
+            return;
+        }
+        const uid = a.payload.uid,
+            keys = a.payload.images.map(i => i.key),
+            path = routeFor(uid);
+        phase.value = 'Проверяем состояние импорта…';
+        let response = null;
+        if (a.dispatched) {
+            response = await request(path, token);
+            if (denied(response, token) || !current(token)) return;
+            if (!absent(response) && !acceptStatus(response, uid, keys, token)) return;
+        }
+        if (
+            !response ||
+            absent(response) ||
+            (a.needsReplay && status.value?.status === 'uploading')
+        ) {
+            const alreadyDispatched = a.dispatched;
+            a.dispatched = true;
+            response = await request(base, token, 'POST', a.payload);
+            if (!acceptStatus(response, uid, keys, token)) {
+                // A definite first validation rejection may release the form
+                // only after a terminal server cancellation. Unknown results
+                // require explicit user cancellation and can never clear on 404.
+                if (
+                    current(token) &&
+                    !alreadyDispatched &&
+                    [409, 422, 413].includes(response.status)
+                ) {
+                    const checked = await request(path, token);
+                    if (current(token) && absent(checked)) {
+                        await terminateImport(token, uid, true);
+                    }
+                }
+                return;
+            }
+            a.needsReplay = false;
+        }
+        if (await completed(token, uid)) {
+            finishCompleted();
+            return;
+        }
+        if (!current(token) || status.value?.status !== 'uploading') return;
+        for (const match of a.matches) {
+            if (!current(token)) return;
+            if (status.value.images.find(i => i.key === match.key)?.status === 'uploaded') continue;
+            phase.value = `Загружаем ${match.name}…`;
+            response = await request(`${path}/images/${match.key}`, token, 'PUT', match.file, true);
+            if (!acceptStatus(response, uid, keys, token)) return;
+            if (status.value.images.find(i => i.key === match.key)?.status !== 'uploaded') {
+                error.value = 'Не удалось подтвердить загрузку файла. Проверьте состояние.';
+                return;
+            }
+        }
+        if (!current(token) || status.value.images.some(i => i.status !== 'uploaded')) return;
+        phase.value = 'Создаём черновик…';
+        response = await request(`${path}/complete`, token, 'POST');
+        if (!acceptStatus(response, uid, keys, token)) return;
+        if (await completed(token, uid)) finishCompleted();
+        else if (current(token) && !error.value)
+            error.value = 'Черновик ещё не подтверждён. Проверьте состояние.';
+    });
+}
+async function checkResume() {
+    if (!resumeRecord.value) return;
+    await run(async token => {
+        const uid = resumeRecord.value.uid;
+        phase.value = 'Проверяем состояние импорта…';
+        const result = await request(routeFor(uid), token);
+        if (acceptStatus(result, uid, null, token)) {
+            if (!(await completed(token, uid)))
+                phase.value = 'Выберите прежний текст и файлы, чтобы продолжить.';
+        }
+    });
+}
+async function terminateImport(token, uid, keepFields) {
+    const result = await request(`${routeFor(uid)}/cancel`, token, 'POST');
+    if (denied(result, token) || !current(token)) return;
+    if (
+        result.status !== 200 ||
+        result.body?.uid !== uid ||
+        !['cancelled', 'draft_exists'].includes(result.body?.status) ||
+        (result.body.status === 'draft_exists' && result.body.publication_id !== uid)
+    ) {
+        error.value =
+            'Не удалось подтвердить отмену. Данные и прежний идентификатор сохранены. Повторите проверку.';
+        return;
+    }
+    if (!(await confirmActor(token)) || !current(token)) return;
+    if (result.body.status === 'draft_exists') {
+        completedUid.value = uid;
+        phase.value = 'Черновик уже сохранён. Откройте его, чтобы не создавать дубликат.';
+        error.value = '';
+        return;
+    }
+    if (keepFields) {
+        clearPointer();
+        attempt.value = status.value = completedUid.value = null;
+        phase.value = 'Импорт отменён. Исправьте данные и сохраните заново.';
+    } else {
+        clearForm();
+        phase.value = 'Импорт отменён. Можно выбрать другой материал.';
+    }
+    // The server tombstone permanently retires this UID for this client.
+    discoveryReady.value = false;
+    // A different pending import may have appeared while resolving this UID.
+    // Re-check before allowing any new manifest, preserving typed fields.
+    const next = await request(`${base}/current`, token);
+    if (denied(next, token) || !current(token)) return;
+    if (next.status === 200 && next.jsonValid && next.body === null) discoveryReady.value = true;
+    else if (
+        next.status === 200 &&
+        next.jsonValid &&
+        next.body?.status === 'uploading' &&
+        verifyImportStatus(next.body, next.body.uid) &&
+        /^[a-f0-9]{64}$/.test(next.body.fingerprint || '')
+    ) {
+        writePointer({
+            owner: operationActor,
+            uid: next.body.uid,
+            fingerprint: next.body.fingerprint
+        });
+        status.value = next.body;
+        discoveryReady.value = true;
+        phase.value =
+            'Найден другой незавершённый импорт. Выберите именно его данные или отмените его.';
+    } else error.value = 'Отмена подтверждена, но список импортов недоступен. Повторите проверку.';
+}
+async function cancel(keepFields) {
+    const uid = attempt.value?.payload.uid || resumeRecord.value?.uid;
+    if (
+        !uid ||
+        !window.confirm(
+            keepFields
+                ? 'Безопасно отменить прежнюю попытку и сохранить введённые данные для исправления? Если черновик уже создан, будет предложено открыть его.'
+                : 'Отменить незавершённый импорт и удалить его временные файлы? Если черновик уже создан, он сохранится.'
+        )
+    )
+        return;
+    await run(token => terminateImport(token, uid, keepFields));
+}
+function discard() {
+    return cancel(false);
+}
+function correct() {
+    return cancel(true);
+}
+function finishCompleted() {
+    const uid = completedUid.value;
+    if (!uid) return;
+    clearForm();
+    working.value = false;
+    emit('complete', uid);
+    emit('close');
+}
+async function openCompleted() {
+    if (!completedUid.value) return;
+    await run(async token => {
+        if (!(await confirmActor(token)) || !current(token)) return;
+        finishCompleted();
+    });
+}
+defineExpose({ dirty, working });
+</script>
+<style scoped>
+.article-import {
+    width: min(94vw, 760px);
+    max-width: 760px;
+    max-height: min(92dvh, 880px);
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    padding: 0;
+    background: var(--color-surface);
+    color: var(--color-text);
+    overflow: hidden;
+}
+.article-import::backdrop {
+    background: rgba(15, 35, 27, 0.56);
+}
+.article-import__form {
+    display: flex;
+    flex-direction: column;
+    max-height: min(92dvh, 880px);
+    min-width: 0;
+}
+.article-import__header,
+.article-import__footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--color-border);
+}
+.article-import__close {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px;
+    font-size: 24px;
+    line-height: 1;
+}
+.article-import__header h2 {
+    font: 750 22px/1.3 var(--font-body);
+    margin: 0;
+}
+.article-import__header p {
+    margin: 4px 0 0;
+    font-size: 13px;
+}
+.article-import__footer {
+    justify-content: flex-end;
+    border: 0;
+    border-top: 1px solid var(--color-border);
+}
+.article-import__body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 14px 16px;
+    min-height: 0;
+    display: grid;
+    gap: 12px;
+}
+.article-import__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+}
+.article-import__wide {
+    grid-column: 1/-1;
+}
+.article-import__field {
+    display: grid;
+    gap: 5px;
+    font-size: 13px;
+    font-weight: 650;
+    min-width: 0;
+}
+.article-import__field input,
+.article-import__field select,
+.article-import__field textarea {
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    min-width: 0;
+    width: 100%;
+    padding: 8px;
+    font: 400 14px/1.5 var(--font-body);
+    min-height: 44px;
+    background: var(--color-surface);
+    color: inherit;
+}
+.article-import__field textarea {
+    resize: vertical;
+    font-family: monospace;
+}
+.article-import__fieldset {
+    min-width: 0;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    margin: 0;
+    padding: 10px;
+}
+.article-import__fieldset legend {
+    padding: 0 5px;
+    font-weight: 750;
+    font-size: 15px;
+}
+.article-import__source-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 8px;
+}
+.article-import__radio {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    font-size: 13px;
+}
+.article-import__file {
+    width: 100%;
+    display: grid;
+    gap: 4px;
+    font-size: 13px;
+    font-weight: 650;
+    min-width: 0;
+}
+.article-import__source-actions .article-import__file {
+    flex: 1 1 220px;
+}
+.article-import__file input {
+    max-width: 100%;
+    width: 100%;
+    font-size: 13px;
+    min-height: 44px;
+}
+.article-import__file input::file-selector-button {
+    font: inherit;
+    min-height: 36px;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background: var(--color-surface);
+    color: var(--color-accent-dark);
+    padding: 6px 9px;
+    cursor: pointer;
+}
+.article-import__hint,
+.article-import__notice {
+    font-size: 12px;
+    color: var(--color-text-muted);
+    margin: 5px 0;
+    overflow-wrap: anywhere;
+}
+.article-import__files,
+.article-import__matches {
+    list-style: none;
+    padding: 0;
+    margin: 6px 0;
+    max-height: 132px;
+    overflow-y: auto;
+    font-size: 13px;
+}
+.article-import__files li,
+.article-import__matches li {
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.article-import__matches li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid var(--color-border);
+    padding: 4px 0;
+}
+.article-import__matches li strong {
+    flex: none;
+}
+.article-import__preview,
+.article-import__progress {
+    border: 1px solid var(--color-border);
+    padding: 10px;
+    border-radius: 8px;
+    min-width: 0;
+}
+.article-import__preview h3 {
+    font: 750 16px/1.3 var(--font-body);
+    margin: 0 0 6px;
+}
+.article-import__preview p,
+.article-import__progress p {
+    margin: 3px 0;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+.article-import__excerpt {
+    white-space: pre-wrap;
+    max-height: 90px;
+    overflow-y: auto;
+    color: var(--color-text-muted);
+}
+.article-import__progress progress {
+    width: 100%;
+}
+.article-import__errors {
+    color: #983b2d;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    margin: 6px 0;
+}
+@media (max-width: 600px) {
+    .article-import__grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .article-import__header,
+    .article-import__footer,
+    .article-import__body {
+        padding-inline: 10px;
+    }
+    .article-import__header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 44px;
+        align-items: start;
+    }
+    .article-import__header h2 {
+        font-size: 18px;
+    }
+    .article-import__field textarea {
+        max-height: 140px;
+        min-height: 84px;
+    }
+    .article-import__footer .button {
+        flex: 1 1 130px;
+        min-height: 44px;
+        white-space: normal;
+    }
+}
+</style>
