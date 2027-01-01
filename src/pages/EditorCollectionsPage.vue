@@ -1,212 +1,219 @@
 <template>
-    <main class="container publication-list">
-        <PageBreadcrumbs
-            :items="[
-                { label: 'Редакция', to: { name: 'editor-drafts' } },
-                { label: 'Спецпроекты и курсы' }
-            ]"
-        />
-        <header class="publication-list__header">
-            <h1>Спецпроекты и курсы</h1>
-            <p>
-                Подборки содержат ссылки на оригинальные материалы. Снятые с публикации главы
-                скрываются автоматически. Новая подборка по умолчанию скрыта.
-            </p>
-        </header>
-        <p v-if="error" role="alert">{{ error }}</p>
-        <p v-if="notice" role="status">{{ notice }}</p>
-        <button
-            class="button button--outline"
-            :disabled="busy || !secure"
-            @click="loadCollections()"
-        >
-            Обновить список
-        </button>
-        <label
-            >Подборка<select
-                id="collection-selector"
-                :value="selected"
-                :disabled="busy"
-                @change="choose($event.target.value)"
+    <EditorShell ref="editorShell">
+        <main class="container publication-list">
+            <PageBreadcrumbs
+                :items="[
+                    { label: 'Редакция', to: { name: 'editor-drafts' } },
+                    { label: 'Спецпроекты и курсы' }
+                ]"
+            />
+            <header class="publication-list__header">
+                <h1>Спецпроекты и курсы</h1>
+                <p>
+                    Подборки содержат ссылки на оригинальные материалы. Снятые с публикации главы
+                    скрываются автоматически. Новая подборка по умолчанию скрыта.
+                </p>
+            </header>
+            <p v-if="error" role="alert">{{ error }}</p>
+            <p v-if="notice" role="status">{{ notice }}</p>
+            <button
+                class="button button--outline"
+                :disabled="busy || !secure"
+                @click="loadCollections()"
             >
-                <option value="">Новая подборка</option>
-                <option
-                    v-if="selected && !collections.some(row => row.id === selected)"
-                    :value="selected"
-                >
-                    {{ draft.title }}
-                </option>
-                <option v-for="row in collections" :key="row.id" :value="row.id">
-                    {{ row.title }}
-                </option>
-            </select></label
-        >
-        <button
-            v-if="nextCollection"
-            type="button"
-            class="button button--outline"
-            :disabled="busy"
-            @click="loadCollections(true)"
-        >
-            Ещё подборки
-        </button>
-        <button
-            v-if="selected"
-            type="button"
-            class="button button--outline"
-            :disabled="busy"
-            @click="reloadSelected"
-        >
-            Загрузить актуальную версию
-        </button>
-        <div v-if="loaded && !selected" class="collection-actions">
-            <button type="button" class="button button--outline" @click="prepare('culture')">
-                Подготовить «Богословие и современная культура»</button
-            ><button type="button" class="button button--outline" @click="prepare('parish')">
-                Подготовить «Приход в информационном пространстве»
+                Обновить список
             </button>
-        </div>
-        <form v-if="loaded" class="collection-form" @submit.prevent="save">
-            <fieldset :disabled="busy" class="collection-form-fields">
-                <label>Название<input v-model="draft.title" required maxlength="200" /></label
-                ><label
-                    >Адрес<input
-                        v-model="draft.slug"
-                        required
-                        maxlength="100"
-                        pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                        :readonly="!!selected"
-                /></label>
-                <label
-                    >Описание<textarea v-model="draft.description" maxlength="4000" rows="4" />
-                </label>
-                <label
-                    >Тип<select v-model="draft.kind">
-                        <option value="project">Спецпроект</option>
-                        <option value="course">Курс / пособие</option>
-                    </select></label
+            <label
+                >Подборка<select
+                    id="collection-selector"
+                    :value="selected"
+                    :disabled="busy"
+                    @change="choose($event.target.value)"
                 >
-                <label
-                    >Порядок<input
-                        v-model.number="draft.sort_order"
-                        type="number"
-                        min="-10000"
-                        max="10000"
-                        required
-                /></label>
-                <label
-                    ><input v-model="draft.is_visible" type="checkbox" /> Публичная страница
-                    подборки</label
-                >
-                <section
-                    v-for="(section, index) in draft.sections"
-                    :key="index"
-                    class="collection-section"
-                >
-                    <label
-                        >Название раздела<input v-model="section.title" maxlength="200" required
+                    <option value="">Новая подборка</option>
+                    <option
+                        v-if="selected && !collections.some(row => row.id === selected)"
+                        :value="selected"
+                    >
+                        {{ draft.title }}
+                    </option>
+                    <option v-for="row in collections" :key="row.id" :value="row.id">
+                        {{ row.title }}
+                    </option>
+                </select></label
+            >
+            <button
+                v-if="nextCollection"
+                type="button"
+                class="button button--outline"
+                :disabled="busy"
+                @click="loadCollections(true)"
+            >
+                Ещё подборки
+            </button>
+            <button
+                v-if="selected"
+                type="button"
+                class="button button--outline"
+                :disabled="busy"
+                @click="reloadSelected"
+            >
+                Загрузить актуальную версию
+            </button>
+            <div v-if="loaded && !selected" class="collection-actions">
+                <button type="button" class="button button--outline" @click="prepare('culture')">
+                    Подготовить «Богословие и современная культура»</button
+                ><button type="button" class="button button--outline" @click="prepare('parish')">
+                    Подготовить «Приход в информационном пространстве»
+                </button>
+            </div>
+            <form v-if="loaded" class="collection-form" @submit.prevent="save">
+                <fieldset :disabled="busy" class="collection-form-fields">
+                    <label>Название<input v-model="draft.title" required maxlength="200" /></label
+                    ><label
+                        >Адрес<input
+                            v-model="draft.slug"
+                            required
+                            maxlength="100"
+                            pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                            :readonly="!!selected"
                     /></label>
+                    <label
+                        >Описание<textarea v-model="draft.description" maxlength="4000" rows="4" />
+                    </label>
+                    <label
+                        >Тип<select v-model="draft.kind">
+                            <option value="project">Спецпроект</option>
+                            <option value="course">Курс / пособие</option>
+                        </select></label
+                    >
+                    <label
+                        >Порядок<input
+                            v-model.number="draft.sort_order"
+                            type="number"
+                            min="-10000"
+                            max="10000"
+                            required
+                    /></label>
+                    <label
+                        ><input v-model="draft.is_visible" type="checkbox" /> Публичная страница
+                        подборки</label
+                    >
+                    <section
+                        v-for="(section, index) in draft.sections"
+                        :key="index"
+                        class="collection-section"
+                    >
+                        <label
+                            >Название раздела<input
+                                v-model="section.title"
+                                maxlength="200"
+                                required
+                        /></label>
+                        <div class="collection-actions">
+                            <button
+                                type="button"
+                                class="button button--outline"
+                                :disabled="!index"
+                                @click="move(draft.sections, index, -1)"
+                            >
+                                Выше</button
+                            ><button
+                                type="button"
+                                class="button button--outline"
+                                :disabled="index === draft.sections.length - 1"
+                                @click="move(draft.sections, index, 1)"
+                            >
+                                Ниже</button
+                            ><button
+                                type="button"
+                                class="button button--outline"
+                                @click="draft.sections.splice(index, 1)"
+                            >
+                                Убрать раздел
+                            </button>
+                        </div>
+                        <ol>
+                            <li v-for="(id, i) in section.publication_ids" :key="id">
+                                <span>{{ labels[id] || 'Сохранённый материал' }}</span>
+                                <div class="collection-actions">
+                                    <button
+                                        type="button"
+                                        class="button button--outline"
+                                        :disabled="i === 0"
+                                        @click="move(section.publication_ids, i, -1)"
+                                    >
+                                        ↑</button
+                                    ><button
+                                        type="button"
+                                        class="button button--outline"
+                                        :disabled="i === section.publication_ids.length - 1"
+                                        @click="move(section.publication_ids, i, 1)"
+                                    >
+                                        ↓</button
+                                    ><button
+                                        type="button"
+                                        class="button button--outline"
+                                        @click="section.publication_ids.splice(i, 1)"
+                                    >
+                                        Убрать
+                                    </button>
+                                </div>
+                            </li>
+                        </ol>
+                        <label :for="'collection-material-' + index">Добавить материал</label
+                        ><select
+                            :id="'collection-material-' + index"
+                            value=""
+                            @change="add(section, $event.target)"
+                        >
+                            <option value="">Выберите материал</option>
+                            <option
+                                v-for="row in materials"
+                                :key="row.publication_id"
+                                :value="row.publication_id"
+                                :disabled="hasMaterial(row.publication_id)"
+                            >
+                                {{ row.title }} ({{ row.status }})
+                            </option>
+                        </select>
+                    </section>
                     <div class="collection-actions">
                         <button
                             type="button"
                             class="button button--outline"
-                            :disabled="!index"
-                            @click="move(draft.sections, index, -1)"
+                            :disabled="draft.sections.length >= 20"
+                            @click="draft.sections.push({ title: '', publication_ids: [] })"
                         >
-                            Выше</button
+                            Добавить раздел</button
                         ><button
                             type="button"
                             class="button button--outline"
-                            :disabled="index === draft.sections.length - 1"
-                            @click="move(draft.sections, index, 1)"
+                            :disabled="busy"
+                            @click="loadMaterials()"
                         >
-                            Ниже</button
+                            Загрузить материалы</button
                         ><button
+                            v-if="nextMaterial"
                             type="button"
                             class="button button--outline"
-                            @click="draft.sections.splice(index, 1)"
+                            :disabled="busy"
+                            @click="loadMaterials(true)"
                         >
-                            Убрать раздел
+                            Ещё материалы
                         </button>
                     </div>
-                    <ol>
-                        <li v-for="(id, i) in section.publication_ids" :key="id">
-                            <span>{{ labels[id] || 'Сохранённый материал' }}</span>
-                            <div class="collection-actions">
-                                <button
-                                    type="button"
-                                    class="button button--outline"
-                                    :disabled="i === 0"
-                                    @click="move(section.publication_ids, i, -1)"
-                                >
-                                    ↑</button
-                                ><button
-                                    type="button"
-                                    class="button button--outline"
-                                    :disabled="i === section.publication_ids.length - 1"
-                                    @click="move(section.publication_ids, i, 1)"
-                                >
-                                    ↓</button
-                                ><button
-                                    type="button"
-                                    class="button button--outline"
-                                    @click="section.publication_ids.splice(i, 1)"
-                                >
-                                    Убрать
-                                </button>
-                            </div>
-                        </li>
-                    </ol>
-                    <label :for="'collection-material-' + index">Добавить материал</label
-                    ><select
-                        :id="'collection-material-' + index"
-                        value=""
-                        @change="add(section, $event.target)"
-                    >
-                        <option value="">Выберите материал</option>
-                        <option
-                            v-for="row in materials"
-                            :key="row.publication_id"
-                            :value="row.publication_id"
-                            :disabled="hasMaterial(row.publication_id)"
-                        >
-                            {{ row.title }} ({{ row.status }})
-                        </option>
-                    </select>
-                </section>
-                <div class="collection-actions">
-                    <button
-                        type="button"
-                        class="button button--outline"
-                        :disabled="draft.sections.length >= 20"
-                        @click="draft.sections.push({ title: '', publication_ids: [] })"
-                    >
-                        Добавить раздел</button
-                    ><button
-                        type="button"
-                        class="button button--outline"
-                        :disabled="busy"
-                        @click="loadMaterials()"
-                    >
-                        Загрузить материалы</button
-                    ><button
-                        v-if="nextMaterial"
-                        type="button"
-                        class="button button--outline"
-                        :disabled="busy"
-                        @click="loadMaterials(true)"
-                    >
-                        Ещё материалы
+                    <button class="button button--primary" type="submit" :disabled="busy">
+                        Сохранить подборку
                     </button>
-                </div>
-                <button class="button button--primary" type="submit" :disabled="busy">
-                    Сохранить подборку
-                </button>
-            </fieldset>
-        </form>
-    </main>
+                </fieldset>
+            </form>
+        </main>
+    </EditorShell>
 </template>
 <script setup>
+import EditorShell from '@/components/editor/EditorShell.vue';
+
 import { ref, reactive, onMounted } from 'vue';
 import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
 import { applyErrorSeo } from '@/seo';
@@ -232,6 +239,7 @@ const collections = ref([]),
     error = ref(''),
     notice = ref(''),
     labels = reactive({});
+const editorShell = ref(null);
 async function request(path, method = 'GET', body) {
     const response = await fetch('/api/editor/' + path, {
         method,
@@ -241,6 +249,7 @@ async function request(path, method = 'GET', body) {
         headers: body ? { 'Content-Type': 'application/json' } : {},
         body: body ? JSON.stringify(body) : undefined
     });
+    if ([401, 403].includes(response.status)) editorShell.value?.invalidate();
     const data = await response.json();
     if (!response.ok) {
         const failure = new Error(data.detail || 'Проверьте доступ к редакции.');
