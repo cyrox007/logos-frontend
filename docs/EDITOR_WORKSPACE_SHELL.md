@@ -64,7 +64,7 @@ API принимает пустой черновик, поэтому текст 
 Образец рабочего процесса сверялся с исходниками Genealogy `8818f891`:
 `templates/admin/articles/list.html` (дерево, строки папок и статей),
 `templates/admin/articles/form.html` (единая форма, вкладки, ручная правка slug),
-`templates/admin/_core/article-tabs.css` (плотные панели и адаптивные вкладки).
+`templates/admin/^core/article-tabs.css` (плотные панели и адаптивные вкладки).
 Адаптированы UI-паттерны, не код Flask, таблицы или данные другого проекта.
 
 `smoke-editor-catalog.py` проверяет фактическую HTTPS-сборку Chromium на
