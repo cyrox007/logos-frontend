@@ -8,6 +8,7 @@ import os
 from urllib.parse import urlsplit
 from uuid import uuid4
 from playwright.sync_api import sync_playwright, expect
+from editor_test_html import expect_html
 
 
 def main():
@@ -54,7 +55,7 @@ def main():
             assert not posts
             page.get_by_role('button',name='Новая статья',exact=True).click()
             page.locator('#editor-title').fill('Синтетическая комбинированная статья')
-            page.locator('#editor-body').fill('<p>Первый текст через реальный PostgreSQL</p>')
+            page.locator('#editor-body').fill('Первый текст через реальный PostgreSQL')
             page.get_by_role('tab',name='Публикация',exact=True).click()
             page.locator('#create-slug').fill(slug)
             page.get_by_role('tab',name='Сведения и источники',exact=True).click()
@@ -67,7 +68,7 @@ def main():
             uid=posts[0]['uid']
             expect(page).to_have_url(origin+entry+'/drafts/'+uid,timeout=15000)
             assert statuses == [201,200] and len(posts)==2 and posts[0]==posts[1]
-            expect(page.locator('#editor-body')).to_have_value('<p>Первый текст через реальный PostgreSQL</p>')
+            expect_html(page,'<p>Первый текст через реальный PostgreSQL</p>')
             page.get_by_role('tab',name='Сведения и источники',exact=True).click()
             expect(page.get_by_label('Аннотация',exact=True)).to_have_value('Синтетическая аннотация первого сохранения')
             response=page.request.get(origin+'/api/editor/drafts/'+uid,headers={'Origin': origin})
