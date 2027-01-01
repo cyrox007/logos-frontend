@@ -298,7 +298,13 @@ const props = defineProps({
     categories: { type: Array, default: () => [] },
     initialCategory: { type: String, default: '' }
 });
-const emit = defineEmits(['close', 'complete', 'session-expired', 'permission-changed']);
+const emit = defineEmits([
+    'close',
+    'complete',
+    'session-expired',
+    'permission-changed',
+    'actor-changed'
+]);
 const dialog = ref(null),
     titleInput = ref(null),
     sourcePicker = ref(null),
@@ -321,9 +327,11 @@ const working = ref(false),
     discoveryReady = ref(false);
 let owner = null,
     controller = null,
+    operationActor = null,
     generation = 0,
     sourceGeneration = 0;
 const STORAGE = 'logos.article-import.pending.v1';
+const pointerKey = actor => `${STORAGE}.${actor}`;
 const base = '/api/editor/article-imports';
 const plan = computed(() => prepareArticleImport(source.value, mode.value, files.value));
 const locked = computed(() => !!attempt.value);
@@ -370,7 +378,7 @@ watch(title, value => {
 
 function readPointer(actor) {
     try {
-        const value = JSON.parse(sessionStorage.getItem(STORAGE) || 'null');
+        const value = JSON.parse(sessionStorage.getItem(pointerKey(actor)) || 'null');
         if (
             value?.owner === actor &&
             /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value.uid) &&
@@ -385,7 +393,7 @@ function readPointer(actor) {
 function writePointer(record) {
     resumeRecord.value = record;
     try {
-        sessionStorage.setItem(STORAGE, JSON.stringify(record));
+        sessionStorage.setItem(pointerKey(record.owner), JSON.stringify(record));
     } catch {
         storageWarning.value = true;
     }
@@ -393,7 +401,8 @@ function writePointer(record) {
 function clearPointer() {
     try {
         const saved = readPointer(owner);
-        if (saved && saved.uid === resumeRecord.value?.uid) sessionStorage.removeItem(STORAGE);
+        if (saved && saved.uid === resumeRecord.value?.uid)
+            sessionStorage.removeItem(pointerKey(owner));
     } catch {
         /* No private content is stored. */
     }
@@ -417,6 +426,7 @@ function stop() {
     generation++;
     controller?.abort();
     controller = null;
+    operationActor = null;
     working.value = false;
 }
 function changeActor(actor) {
@@ -510,23 +520,34 @@ async function readSource(event) {
 function current(token) {
     return (
         token === generation &&
-        props.actor === owner &&
+        operationActor !== null &&
+        operationActor === owner &&
+        props.actor === operationActor &&
         props.allowed &&
         !controller?.signal.aborted
     );
 }
-async function request(path, method = 'GET', payload = null, raw = false) {
+async function request(path, token, method = 'GET', payload = null, raw = false) {
+    if (!current(token)) throw new Error('Import operation retired');
+    const importRequest = path === base || path.startsWith(`${base}/`);
+    // Capture the initiator before any asynchronous check. The server requires
+    // this frozen identity even if the cookie changes after the last /me.
+    const expectedActor = operationActor;
+    if (importRequest && method !== 'GET' && !(await confirmActor(token)))
+        throw new Error('Import actor changed');
+    if (!current(token) || operationActor !== expectedActor)
+        throw new Error('Import operation retired');
+    const headers = {};
+    if (importRequest) headers['X-Logos-Import-Actor'] = expectedActor;
+    if (raw) headers['Content-Type'] = payload.type;
+    else if (payload !== null) headers['Content-Type'] = 'application/json';
     const response = await fetch(path, {
         method,
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',
         signal: controller?.signal,
-        headers: raw
-            ? { 'Content-Type': payload.type }
-            : payload !== null
-            ? { 'Content-Type': 'application/json' }
-            : {},
+        headers,
         body: raw ? payload : payload !== null ? JSON.stringify(payload) : undefined
     });
     let body = null,
@@ -541,8 +562,22 @@ async function request(path, method = 'GET', payload = null, raw = false) {
     }
     return { status: response.status, body, jsonValid };
 }
+function retireActor(token) {
+    if (!current(token)) return;
+    // A concurrent login cannot inherit this form or cancel its server import.
+    // Keep only the original owner's pointer, never delete it as a side effect.
+    discoveryReady.value = false;
+    stop();
+    emit('close');
+    emit('actor-changed');
+    emit('permission-changed');
+}
 function denied(response, token) {
     if (!current(token)) return true;
+    if (response.status === 409 && response.body?.code === 'import_actor_mismatch') {
+        retireActor(token);
+        return true;
+    }
     if (response.status === 401) {
         error.value = 'Сеанс истёк. Войдите снова в тот же аккаунт, чтобы продолжить.';
         emit('close');
@@ -588,17 +623,17 @@ function routeFor(uid) {
     return `${base}/${encodeURIComponent(uid)}`;
 }
 async function confirmActor(token) {
-    const response = await request('/api/editor/me');
+    const response = await request('/api/editor/me', token);
     if (denied(response, token) || !current(token)) return false;
     const p = response.body;
     if (
         response.status !== 200 ||
-        p?.uid !== owner ||
+        p?.uid !== operationActor ||
         p.role !== 'admin' ||
         !['create', 'write', 'media_write'].every(v => p.permissions?.includes(v))
     ) {
         error.value = 'Учётная запись или полномочия изменились. Проверьте состояние импорта.';
-        emit('permission-changed');
+        retireActor(token);
         return false;
     }
     return true;
@@ -617,6 +652,7 @@ async function run(action) {
     phase.value = '';
     error.value = '';
     controller = new AbortController();
+    operationActor = owner;
     const token = ++generation;
     try {
         await action(token);
@@ -628,6 +664,7 @@ async function run(action) {
             working.value = false;
             if (error.value) phase.value = '';
             controller = null;
+            operationActor = null;
         }
     }
 }
@@ -635,7 +672,7 @@ async function discover() {
     if (!props.open) return;
     discoveryReady.value = false;
     await run(async token => {
-        const result = await request(`${base}/current`);
+        const result = await request(`${base}/current`, token);
         if (denied(result, token) || !current(token)) return;
         if (
             result.status !== 200 ||
@@ -651,7 +688,7 @@ async function discover() {
         if (!(await confirmActor(token)) || !current(token)) return;
         const found = result.body;
         if (found && !resumeRecord.value && !attempt.value) {
-            writePointer({ owner, uid: found.uid, fingerprint: found.fingerprint });
+            writePointer({ owner: operationActor, uid: found.uid, fingerprint: found.fingerprint });
             status.value = found;
             phase.value = 'Найден незавершённый импорт. Выберите прежний текст и файлы.';
         } else if (
@@ -671,6 +708,7 @@ async function discover() {
 async function save() {
     if (!canSave.value) return;
     await run(async token => {
+        if (!(await confirmActor(token)) || !current(token)) return;
         if (!attempt.value) {
             phase.value = 'Проверяем файлы…';
             const uid = resumeRecord.value?.uid || crypto.randomUUID();
@@ -691,21 +729,26 @@ async function save() {
                 return;
             }
             attempt.value = {
+                owner: operationActor,
                 payload,
                 matches: nextPlan.matches,
                 dispatched: !!resumeRecord.value,
                 needsReplay: !!resumeRecord.value
             };
-            writePointer({ owner, uid, fingerprint });
+            writePointer({ owner: operationActor, uid, fingerprint });
         }
-        const a = attempt.value,
-            uid = a.payload.uid,
+        const a = attempt.value;
+        if (a.owner !== operationActor) {
+            retireActor(token);
+            return;
+        }
+        const uid = a.payload.uid,
             keys = a.payload.images.map(i => i.key),
             path = routeFor(uid);
         phase.value = 'Проверяем состояние импорта…';
         let response = null;
         if (a.dispatched) {
-            response = await request(path);
+            response = await request(path, token);
             if (denied(response, token) || !current(token)) return;
             if (!absent(response) && !acceptStatus(response, uid, keys, token)) return;
         }
@@ -716,7 +759,7 @@ async function save() {
         ) {
             const alreadyDispatched = a.dispatched;
             a.dispatched = true;
-            response = await request(base, 'POST', a.payload);
+            response = await request(base, token, 'POST', a.payload);
             if (!acceptStatus(response, uid, keys, token)) {
                 // A definite first validation rejection may release the form
                 // only after a terminal server cancellation. Unknown results
@@ -726,7 +769,7 @@ async function save() {
                     !alreadyDispatched &&
                     [409, 422, 413].includes(response.status)
                 ) {
-                    const checked = await request(path);
+                    const checked = await request(path, token);
                     if (current(token) && absent(checked)) {
                         await terminateImport(token, uid, true);
                     }
@@ -744,7 +787,7 @@ async function save() {
             if (!current(token)) return;
             if (status.value.images.find(i => i.key === match.key)?.status === 'uploaded') continue;
             phase.value = `Загружаем ${match.name}…`;
-            response = await request(`${path}/images/${match.key}`, 'PUT', match.file, true);
+            response = await request(`${path}/images/${match.key}`, token, 'PUT', match.file, true);
             if (!acceptStatus(response, uid, keys, token)) return;
             if (status.value.images.find(i => i.key === match.key)?.status !== 'uploaded') {
                 error.value = 'Не удалось подтвердить загрузку файла. Проверьте состояние.';
@@ -753,7 +796,7 @@ async function save() {
         }
         if (!current(token) || status.value.images.some(i => i.status !== 'uploaded')) return;
         phase.value = 'Создаём черновик…';
-        response = await request(`${path}/complete`, 'POST');
+        response = await request(`${path}/complete`, token, 'POST');
         if (!acceptStatus(response, uid, keys, token)) return;
         if (await completed(token, uid)) finishCompleted();
         else if (current(token) && !error.value)
@@ -765,7 +808,7 @@ async function checkResume() {
     await run(async token => {
         const uid = resumeRecord.value.uid;
         phase.value = 'Проверяем состояние импорта…';
-        const result = await request(routeFor(uid));
+        const result = await request(routeFor(uid), token);
         if (acceptStatus(result, uid, null, token)) {
             if (!(await completed(token, uid)))
                 phase.value = 'Выберите прежний текст и файлы, чтобы продолжить.';
@@ -773,7 +816,7 @@ async function checkResume() {
     });
 }
 async function terminateImport(token, uid, keepFields) {
-    const result = await request(`${routeFor(uid)}/cancel`, 'POST');
+    const result = await request(`${routeFor(uid)}/cancel`, token, 'POST');
     if (denied(result, token) || !current(token)) return;
     if (
         result.status !== 200 ||
@@ -804,7 +847,7 @@ async function terminateImport(token, uid, keepFields) {
     discoveryReady.value = false;
     // A different pending import may have appeared while resolving this UID.
     // Re-check before allowing any new manifest, preserving typed fields.
-    const next = await request(`${base}/current`);
+    const next = await request(`${base}/current`, token);
     if (denied(next, token) || !current(token)) return;
     if (next.status === 200 && next.jsonValid && next.body === null) discoveryReady.value = true;
     else if (
@@ -814,7 +857,11 @@ async function terminateImport(token, uid, keepFields) {
         verifyImportStatus(next.body, next.body.uid) &&
         /^[a-f0-9]{64}$/.test(next.body.fingerprint || '')
     ) {
-        writePointer({ owner, uid: next.body.uid, fingerprint: next.body.fingerprint });
+        writePointer({
+            owner: operationActor,
+            uid: next.body.uid,
+            fingerprint: next.body.fingerprint
+        });
         status.value = next.body;
         discoveryReady.value = true;
         phase.value =

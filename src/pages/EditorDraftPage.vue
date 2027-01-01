@@ -76,7 +76,7 @@
                         type="button"
                         class="button button--outline"
                         :disabled="busy"
-                        @click="importOpen = true"
+                        @click="openImport"
                     >
                         Импорт материала
                     </button>
@@ -129,6 +129,7 @@
                     </button>
                 </div>
             </header>
+            <p v-if="importAccountNotice" role="status" class="muted">{{ importAccountNotice }}</p>
             <p v-if="authorized && !capability" role="status">
                 {{ capabilityError || 'Проверяем полномочия…' }}
             </p>
@@ -1419,6 +1420,7 @@
                 @complete="openImportedArticle"
                 @session-expired="askForKey"
                 @permission-changed="loadCapability"
+                @actor-changed="importAccountChanged"
             />
         </main>
     </EditorShell>
@@ -1538,6 +1540,15 @@ const metadataPanel = ref(null);
 const createEntry = ref(null);
 const importDialog = ref(null);
 const importOpen = ref(false);
+const importAccountNotice = ref('');
+function openImport() {
+    importAccountNotice.value = '';
+    importOpen.value = true;
+}
+function importAccountChanged() {
+    importAccountNotice.value =
+        'Не удалось подтвердить исходную учётную запись. Импорт остановлен; войдите в прежнюю запись для продолжения.';
+}
 const createSlugEdited = ref(false);
 const activeTab = ref('content');
 const createSlug = ref('');
