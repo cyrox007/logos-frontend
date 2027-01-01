@@ -3,42 +3,74 @@
         <div class="article-export-actions__buttons">
             <button
                 type="button"
-                class="button button--outline"
+                class="button button--outline article-export-actions__action article-export-actions__action--pdf"
                 :disabled="downloading"
+                :aria-label="downloading ? 'Подготовка PDF…' : 'Скачать PDF'"
+                :title="downloading ? 'Подготовка PDF…' : 'Скачать PDF'"
                 @click="downloadPdf"
             >
-                {{ downloading ? 'Подготовка PDF…' : 'Скачать PDF' }}
-            </button>
-            <button type="button" class="button button--outline" @click="printArticle">
-                Печать
-            </button>
-            <button type="button" class="button button--outline" @click="copyText(citation)">
-                Копировать цитирование
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24">
+                    <path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" />
+                </svg>
+                <span class="article-export-actions__label">{{
+                    downloading ? 'PDF…' : 'PDF'
+                }}</span>
             </button>
             <button
                 type="button"
-                class="button button--outline"
-                :disabled="!fragment"
+                class="button button--outline article-export-actions__action"
+                aria-label="Печать"
+                title="Печать"
+                @click="printArticle"
+            >
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24">
+                    <path d="M6 8V3h12v5M6 17H3V9h18v8h-3M6 14h12v7H6zM17 11h1" />
+                </svg>
+                <span class="article-export-actions__label">Печать</span>
+            </button>
+            <button
+                type="button"
+                class="button button--outline article-export-actions__action"
+                aria-label="Копировать цитирование"
+                title="Копировать цитирование"
+                @click="copyText(citation)"
+            >
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24">
+                    <rect x="8" y="8" width="13" height="13" rx="2" />
+                    <path d="M16 8V3H3v13h5" />
+                </svg>
+                <span class="article-export-actions__label">Цитирование</span>
+            </button>
+            <button
+                type="button"
+                class="button button--outline article-export-actions__action"
+                :class="{ 'article-export-actions__action--selected': fragment }"
+                aria-label="Цитировать выделенный фрагмент"
+                :title="
+                    fragment ? 'Цитировать выделенный фрагмент' : 'Сначала выделите текст статьи'
+                "
                 @pointerdown.prevent
                 @click="copyFragment"
             >
-                Цитировать выделенный фрагмент
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24">
+                    <path d="M3 5h8v8H6l-3 5V5zm10 0h8v8h-5l-3 5V5z" />
+                </svg>
+                <span class="article-export-actions__label">Фрагмент</span>
             </button>
         </div>
         <p v-if="fragment" class="article-export-actions__fragment">
-            Выбранный фрагмент: «{{
-                fragment.length > 120 ? fragment.slice(0, 120) + '…' : fragment
-            }}»
+            <span>«{{ fragment.length > 120 ? fragment.slice(0, 120) + '…' : fragment }}»</span>
             <button
                 type="button"
                 class="button button--outline article-export-actions__reset"
+                aria-label="Сбросить выделенный фрагмент"
+                title="Сбросить выделенный фрагмент"
                 @click="fragment = ''"
             >
-                Сбросить
+                <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24">
+                    <path d="m6 6 12 12M18 6 6 18" />
+                </svg>
             </button>
-        </p>
-        <p v-else class="muted">
-            Выделите фрагмент в тексте статьи, чтобы скопировать его с выходными данными.
         </p>
         <p v-if="notice" role="status" aria-live="polite">{{ notice }}</p>
         <p v-if="error" role="alert">{{ error }}</p>
@@ -104,6 +136,8 @@ async function copyText(value) {
 }
 function copyFragment() {
     if (fragment.value) return copyText('«' + fragment.value + '»\n\n' + props.citation);
+    error.value = '';
+    notice.value = 'Выделите фрагмент в тексте статьи.';
 }
 async function downloadPdf() {
     if (downloading.value) return;
