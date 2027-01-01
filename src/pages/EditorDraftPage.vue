@@ -35,19 +35,19 @@
             <RouterLink
                 v-if="hasPermission('category') && router.hasRoute('editor-categories')"
                 class="button button--outline"
-                to="/editor/categories"
+                :to="{ name: 'editor-categories' }"
             >
                 <RouterLink
                     v-if="hasPermission('users')"
                     class="button button--outline"
-                    to="/editor/settings"
+                    :to="{ name: 'editor-settings' }"
                     >Настройки сайта</RouterLink
                 >Рубрики</RouterLink
             >
             <RouterLink
                 v-if="hasPermission('category') && router.hasRoute('editor-collections')"
                 class="button button--outline"
-                to="/editor/collections"
+                :to="{ name: 'editor-collections' }"
                 >Спецпроекты и курсы</RouterLink
             >
             <button

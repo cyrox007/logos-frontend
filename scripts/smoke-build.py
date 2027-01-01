@@ -75,7 +75,7 @@ def fixture(path, origin):
     return None
 
 
-def make_handler(dist, origin, observed):
+def make_handler(dist, origin, observed, editor_entry=None):
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(dist), **kwargs)
@@ -100,6 +100,20 @@ def make_handler(dist, origin, observed):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            # Optional hosted-shell fixture: only actual configured editor HTML gets its
+            # entry metadata. An old/unknown editor URL renders a disabled marker and 404.
+            if editor_entry is not None and not Path(path).suffix:
+                root = editor_entry.rstrip('/')
+                allowed = path.rstrip('/') in (root, root+'/settings', root+'/categories', root+'/collections') or (
+                    path.startswith(root+'/drafts/') and len(path.rstrip('/').split('/')) == 4)
+                editor_like = path == '/editor' or path.startswith('/editor/') or path.startswith(root+'/') or path == root
+                status = 200 if allowed or not editor_like else 404
+                marker = root if allowed else ''
+                html = (Path(dist)/'index.html').read_text(encoding='utf-8').replace('</head>',
+                    '<meta name="logos-editor-entry-path" content="'+marker+'"></head>', 1)
+                body = html.encode(); self.send_response(status)
+                self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(body)))
+                self.end_headers(); self.wfile.write(body); return
             # SPA fallback only for extensionless frontend URLs, not missing assets.
             target = Path(self.translate_path(path))
             if not target.is_file() and not Path(path).suffix:
