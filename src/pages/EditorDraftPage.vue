@@ -71,6 +71,53 @@
                         Новая статья
                     </button>
                 </div>
+                <div
+                    v-if="draft || createMode"
+                    class="draft-heading__actions"
+                    aria-label="Действия с материалом"
+                >
+                    <p
+                        ref="draftStatus"
+                        role="status"
+                        aria-live="polite"
+                        tabindex="-1"
+                        class="draft-compact-status"
+                        :class="{ 'draft-compact-status--empty': !compactStatus }"
+                    >
+                        {{ compactStatus }}
+                    </p>
+                    <button
+                        class="button button--primary"
+                        v-if="!editorLocked"
+                        type="submit"
+                        form="editor-draft-form"
+                        :disabled="busy || (createMode ? !canCreate : !canSave)"
+                    >
+                        {{
+                            creating || saving
+                                ? 'Сохраняем…'
+                                : confirmedCreation
+                                ? 'Открыть сохранённый черновик'
+                                : creationVerification
+                                ? 'Проверить сохранение'
+                                : creationUnknown
+                                ? 'Повторить сохранение'
+                                : 'Сохранить черновик'
+                        }}
+                    </button>
+                    <button
+                        v-if="draft && !editorLocked"
+                        ref="previewToggle"
+                        class="button button--outline"
+                        type="button"
+                        :disabled="!canUseSavedVersion"
+                        :aria-expanded="previewOpen"
+                        aria-controls="editor-panel-preview"
+                        @click="togglePreview"
+                    >
+                        {{ previewOpen ? 'Скрыть предпросмотр' : 'Предпросмотр статьи' }}
+                    </button>
+                </div>
             </header>
             <p v-if="authorized && !capability" role="status">
                 {{ capabilityError || 'Проверяем полномочия…' }}
@@ -454,47 +501,20 @@
                 v-model="activeTab"
                 :tabs="editorTabs"
             />
-            <section
-                v-if="draft || createMode"
-                class="draft-panel editor-save-bar"
-                aria-label="Действия с материалом"
+            <div
+                class="draft-save-toast"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                :class="{ 'draft-save-toast--empty': !saveToast }"
             >
-                <p ref="draftStatus" role="status" aria-live="polite" tabindex="-1">
-                    {{ status }}
-                </p>
-                <p v-if="createMode" class="muted">Первое сохранение не публикует статью.</p>
-                <p v-else-if="!editorLocked" class="muted">Автосохранение не публикует статью.</p>
-                <button
-                    class="button button--primary"
-                    v-if="!editorLocked"
-                    type="submit"
-                    form="editor-draft-form"
-                    :disabled="busy || (createMode ? !canCreate : !canSave)"
-                >
-                    {{
-                        creating || saving
-                            ? 'Сохраняем…'
-                            : confirmedCreation
-                            ? 'Открыть сохранённый черновик'
-                            : creationVerification
-                            ? 'Проверить сохранение'
-                            : creationUnknown
-                            ? 'Повторить сохранение'
-                            : 'Сохранить черновик'
-                    }}
-                </button>
-                <button
-                    v-if="draft && !editorLocked"
-                    ref="previewToggle"
-                    class="button button--outline"
-                    type="button"
-                    :disabled="!canUseSavedVersion"
-                    :aria-expanded="previewOpen"
-                    aria-controls="editor-panel-preview"
-                    @click="togglePreview"
-                >
-                    {{ previewOpen ? 'Скрыть предпросмотр' : 'Предпросмотр статьи' }}
-                </button>
+                {{ saveToast }}
+            </div>
+            <section
+                v-if="(draft || createMode) && showDraftAlerts"
+                class="draft-panel editor-save-bar"
+                aria-label="Требуется внимание"
+            >
                 <p
                     v-if="
                         createMode &&
@@ -703,12 +723,20 @@
                         "
                     />
                     <label for="editor-body">Текст</label>
-                    <textarea
-                        id="editor-body"
+                    <VisualArticleEditor
+                        :key="uid || 'new'"
                         ref="editorBody"
                         v-model="content"
-                        rows="14"
                         @blur="rememberImageParagraph"
+                        @tool="openVisualTool"
+                        @source-invalid="sourceInvalid = $event"
+                        :invalid-source="sourceInvalid"
+                        :block-enabled="
+                            !busy && !flowEditing && !articleBlockEditing && !sourceInvalid
+                        "
+                        :media-enabled="!!draft && hasPermission('media_write') && canEditImage"
+                        :note-enabled="canEditImage"
+                        :existing-tools="existingBlockTools"
                         :readonly="
                             (createMode && (busy || creationLocked)) ||
                             publishing ||
@@ -717,8 +745,13 @@
                             restoreUnknown ||
                             editorLocked
                         "
-                    ></textarea>
-                    <details class="draft-blocks">
+                    />
+                    <details
+                        v-show="noteOpen"
+                        ref="footnoteDetails"
+                        class="draft-blocks"
+                        @toggle="noteClosed"
+                    >
                         <summary>Сноски</summary>
                         <template v-if="footnotes.length">
                             <label for="editor-footnote-select">Выбрать сноску</label>
@@ -776,10 +809,19 @@
                             Удалить сноску
                         </button>
                         <p v-if="footnoteError" role="status">{{ footnoteError }}</p>
+                        <button type="button" class="button button--outline" @click="closeNote">
+                            Закрыть сноски
+                        </button>
                     </details>
-                    <details open class="draft-blocks">
-                        <summary>Вставить блок</summary>
+                    <section
+                        v-show="flowEditing || articleBlockEditing"
+                        class="draft-blocks"
+                        aria-label="Настройка блока"
+                    >
                         <FlowBlockEditor
+                            ref="flowBlockEditor"
+                            compact
+                            @return-focus="editorBody?.focusInsert()"
                             v-model="content"
                             @editing-change="flowEditing = $event"
                             v-if="!articleBlockEditing"
@@ -794,6 +836,9 @@
                             "
                         />
                         <ArticleBlockEditor
+                            ref="articleBlockEditor"
+                            compact
+                            @return-focus="editorBody?.focusInsert()"
                             v-model="content"
                             @editing-change="articleBlockEditing = $event"
                             @navigation-insert="editorBody?.focus({ preventScroll: true })"
@@ -808,7 +853,7 @@
                                 editorLocked
                             "
                         />
-                    </details>
+                    </section>
                 </section>
                 <section
                     v-show="activeTab === 'publication'"
@@ -1381,6 +1426,7 @@ import ArticleSources from '@/components/article/ArticleSources.vue';
 import ArticleBlockEditor from '@/components/article/ArticleBlockEditor.vue';
 import EditorMediaPanel from '@/components/article/EditorMediaPanel.vue';
 import FlowBlockEditor from '@/components/article/FlowBlockEditor.vue';
+import VisualArticleEditor from '@/components/article/VisualArticleEditor.vue';
 import LoadingSkeleton from '@/components/ui/LoadingSkeleton.vue';
 import PublicContentService from '@/API/PublicContentService';
 import {
@@ -1500,6 +1546,7 @@ const canCreateCategory = computed(
 
 const creating = ref(false);
 const creationUnknown = ref(false);
+const sourceInvalid = ref(false);
 // A verified absence only permits correction on this same prospective UUID.
 // Remember earlier uncertainty: a delayed commit can still claim that UUID.
 const creationPreviouslyUnknown = ref(false);
@@ -1520,6 +1567,7 @@ const canCreate = computed(
         !!creationUid.value &&
         (creationLocked.value ||
             (!!title.value.trim() &&
+                !sourceInvalid.value &&
                 title.value.length <= 255 &&
                 !flowEditing.value &&
                 !articleBlockEditing.value &&
@@ -1573,6 +1621,14 @@ const draft = ref(null);
 const serverDraft = ref(null);
 const conflict = ref(null);
 const editorBody = ref(null);
+const footnoteDetails = ref(null);
+const articleBlockEditor = ref(null);
+const flowBlockEditor = ref(null);
+const noteOpen = ref(false);
+const existingBlockTools = computed(() => [
+    ...(flowBlockEditor.value?.menuItems || []),
+    ...(articleBlockEditor.value?.menuItems || [])
+]);
 const imageSpot = ref(null);
 const footnoteSpot = ref(null);
 const footnoteText = ref('');
@@ -1683,6 +1739,7 @@ watch(createMode, async value => {
     titleInput.value?.focus();
 });
 function resetCreation() {
+    sourceInvalid.value = false;
     title.value = content.value = createSlug.value = createCategory.value = '';
     createSlugEdited.value = false;
     creationOwner.value =
@@ -1772,7 +1829,8 @@ const canSave = computed(
         hasPermission('write') &&
         !flowEditing.value &&
         !articleBlockEditing.value &&
-        (uncertainSave.value !== null || (dirty.value && !!title.value.trim())) &&
+        (uncertainSave.value !== null ||
+            (!sourceInvalid.value && dirty.value && !!title.value.trim())) &&
         !rejectedCover.value &&
         conflict.value === null &&
         !editorLocked.value &&
@@ -1816,6 +1874,7 @@ const canChangeCover = computed(
 const canEditImage = computed(
     () =>
         authorized.value &&
+        !sourceInvalid.value &&
         (!!draft.value || createMode.value) &&
         !creationLocked.value &&
         !flowEditing.value &&
@@ -1863,6 +1922,31 @@ const imageParagraphEnd = computed(() => {
     if (!spot || spot.uid !== props.uid || spot.source !== content.value) return null;
     return spot.end;
 });
+
+async function openVisualTool(tool) {
+    editorBody.value?.captureSelection();
+    if (tool === 'media' && draft.value && hasPermission('media_write') && canEditImage.value) {
+        activeTab.value = 'media';
+        await nextTick();
+        document.getElementById('editor-tab-media')?.focus({ preventScroll: true });
+    } else if (tool === 'note' && canEditImage.value && footnoteDetails.value) {
+        noteOpen.value = true;
+        await nextTick();
+        footnoteDetails.value.open = true;
+        document.getElementById('editor-footnote')?.focus();
+    } else if (!busy.value && !flowEditing.value && !articleBlockEditing.value) {
+        if (tool === 'flow' || tool.startsWith('flow-edit:')) flowBlockEditor.value?.openTool(tool);
+        else articleBlockEditor.value?.openTool(tool);
+    }
+}
+function noteClosed() {
+    if (footnoteDetails.value && !footnoteDetails.value.open) noteOpen.value = false;
+}
+function closeNote() {
+    noteOpen.value = false;
+    if (footnoteDetails.value) footnoteDetails.value.open = false;
+    editorBody.value?.focusInsert();
+}
 
 function rememberImageParagraph({ target }) {
     footnoteSpot.value = {
@@ -1987,6 +2071,8 @@ const status = computed(() => {
             ? 'Сохраняем черновик…'
             : creationUnknown.value
             ? 'Сохранение не подтверждено'
+            : sourceInvalid.value
+            ? 'Исправьте HTML перед сохранением'
             : 'Черновик не сохранён';
     if (publicationUnknown.value) return 'Результат публикации пока не подтверждён';
     if (restoring.value) return 'Восстанавливаем версию…';
@@ -1995,6 +2081,7 @@ const status = computed(() => {
     if (uncertainSave.value) return 'Сохранение не подтверждено';
     if (conflict.value !== null) return 'Сохранение не согласовано с сервером';
     if (rejectedCover.value) return 'Изменение обложки отклонено сервером';
+    if (sourceInvalid.value) return 'Исправьте HTML перед сохранением';
     if (publicationState.value === 'archived') return 'Материал в архиве';
     if (publicationState.value === 'withdrawn' && !dirty.value)
         return 'Материал снят с публикации · рабочая версия ' + draft.value?.version;
@@ -2012,6 +2099,46 @@ const status = computed(() => {
         ? 'Есть несохранённые изменения'
         : publicationNotice.value || 'Черновик сохранён · версия ' + draft.value?.version;
 });
+
+// Success is a brief notification, not a permanent working-area panel.
+const ordinarySaved = text => /^Черновик сохранён · версия \d+$/.test(text);
+const compactStatus = computed(() => (ordinarySaved(status.value) ? '' : status.value));
+const showDraftAlerts = computed(
+    () =>
+        (createMode.value &&
+            (categoryOutcomeUnknown.value ||
+                categoryTitle.value.trim() ||
+                categorySlug.value ||
+                creationUnknown.value ||
+                (!creationLocked.value &&
+                    title.value.trim() &&
+                    !slugPattern.test(createSlug.value)))) ||
+        ((publicationUnknown.value || restoreUnknown.value) && authorized.value) ||
+        conflict.value !== null
+);
+const saveToast = ref('');
+let saveToastTimer = null,
+    lastSaveToast = 0;
+watch([status, () => draft.value?.publication_id], ([text, id], [previous, previousId]) => {
+    if (!ordinarySaved(text) || !id || id !== previousId || text === previous) return;
+    const now = Date.now();
+    // Coalesce frequent automatic saves; do not generate a notification per pause.
+    if (now - lastSaveToast < 12000) return;
+    lastSaveToast = now;
+    saveToast.value = text;
+    window.clearTimeout(saveToastTimer);
+    saveToastTimer = window.setTimeout(() => {
+        saveToast.value = '';
+    }, 4500);
+});
+watch(
+    () => draft.value?.publication_id,
+    () => {
+        saveToast.value = '';
+        lastSaveToast = 0;
+        window.clearTimeout(saveToastTimer);
+    }
+);
 
 async function request(
     path,
@@ -2067,6 +2194,7 @@ function updatePublicationState(result) {
 }
 
 function accept(result) {
+    sourceInvalid.value = false;
     updatePublicationState(result);
     uncertainSave.value = null;
     pendingCover.value = null;
@@ -2442,7 +2570,7 @@ async function checkPublication() {
         publicationNotice.value = 'Материал пока не опубликован. Черновик доступен для работы.';
     }
     await nextTick();
-    draftStatus.value?.focus({ preventScroll: true });
+    (draftStatus.value || previewToggle.value)?.focus({ preventScroll: true });
 }
 
 const openWorkspace = listMode
@@ -3589,6 +3717,7 @@ onBeforeRouteUpdate(
         leaveDraft()
 );
 onBeforeUnmount(() => {
+    window.clearTimeout(saveToastTimer);
     cancelDesktopQr();
     closePreview();
     closeHistory();
@@ -3628,6 +3757,50 @@ onBeforeUnmount(() => {
     gap: 6px 12px;
     flex-wrap: wrap;
     min-width: 0;
+}
+.draft-heading__actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+.draft-compact-status {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: 12px;
+}
+.draft-compact-status--empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+.draft-save-toast {
+    position: fixed;
+    right: 16px;
+    bottom: 20px;
+    z-index: 20;
+    max-width: calc(100vw - 32px);
+    padding: 10px 16px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    color: var(--color-accent-dark);
+    background: var(--color-surface);
+    box-shadow: 0 3px 14px #0002;
+    font-size: 14px;
+    font-weight: 650;
+    pointer-events: none;
+}
+.draft-save-toast--empty {
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    padding: 0;
+    border: 0;
 }
 .draft-heading h1 {
     margin: 0;

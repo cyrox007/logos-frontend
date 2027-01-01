@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
+from editor_test_html import fill_html, expect_html
 
 spec = importlib.util.spec_from_file_location('public_smoke', Path(__file__).with_name('smoke-build.py'))
 public_smoke = importlib.util.module_from_spec(spec)
@@ -114,16 +115,16 @@ def check(browser, origin, role, width, screenshots):
             expect(page).to_have_url(origin+ENTRY+'?section=audit')
             nav().get_by_role('button',name='Статьи и разделы',exact=True).click()
             page.get_by_role('link',name=draft['title'],exact=True).click()
-            expect(page.locator('#editor-body')).to_have_value(draft['content'])
+            expect_html(page,draft['content'])
             expect(nav().get_by_role('link',name='Статьи и разделы',exact=True)).to_have_attribute('aria-current','page')
-            page.locator('#editor-body').fill('<p>Локальная правка</p>')
+            fill_html(page,'<p>Локальная правка</p>')
             dialog = []
             def dismiss(d): dialog.append(d.message); d.dismiss()
             page.once('dialog',dismiss)
             nav().get_by_role('link',name='Статьи и разделы',exact=True).click()
             assert dialog and 'несохранённые' in dialog[0].lower(),dialog
             expect(page).to_have_url(origin+ENTRY+'/drafts/'+UID)
-            expect(page.locator('#editor-body')).to_have_value('<p>Локальная правка</p>')
+            expect_html(page,'<p>Локальная правка</p>')
             fit()
         elif role == 'author':
             page.goto(origin+ENTRY+'?section=users')

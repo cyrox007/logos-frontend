@@ -5,6 +5,7 @@ import os
 from urllib.parse import urlsplit
 from uuid import uuid4
 from playwright.sync_api import sync_playwright, expect
+from editor_test_html import expect_html
 
 
 def main():
@@ -50,7 +51,7 @@ def main():
             page.goto(origin+entry)
             page.get_by_role('button',name='Новая статья',exact=True).click()
             page.locator('#editor-title').fill('Синтетическая проверка восстановления')
-            page.locator('#editor-body').fill('<p>Исходный текст сохраняется</p>')
+            page.locator('#editor-body').fill('Исходный текст сохраняется')
             page.get_by_role('tab',name='Публикация').click()
             page.locator('#create-slug').fill('stable-fixture')
             page.get_by_role('tab',name='Сведения и источники').click()
@@ -62,7 +63,7 @@ def main():
             page.get_by_role('button',name='Повторить сохранение',exact=True).click()
             expect(page.locator('#editor-body')).to_be_editable(timeout=15000)
             assert states == [503,409] and posts[0]==posts[1] and checks==[(posts[0],404,'draft_creation_absent')]
-            expect(page.locator('#editor-body')).to_have_value('<p>Исходный текст сохраняется</p>')
+            expect_html(page,'<p>Исходный текст сохраняется</p>')
             page.get_by_role('tab',name='Сведения и источники').click()
             expect(page.get_by_label('Аннотация',exact=True)).to_have_value('Исходная аннотация')
             page.get_by_role('tab',name='Публикация').click()
