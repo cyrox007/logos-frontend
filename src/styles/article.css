@@ -381,6 +381,33 @@
         transition: none !important;
     }
 }
+/* Keep the mobile reading measure wide without changing the general site
+   container, desktop article measure, print margins or fixed reader controls.
+   4px outer gutter + 1px sheet border + 10px reading inset = 15px per side.
+   Device safe-area insets win over the normal outer gutter. */
+@media screen and (max-width: 650px) {
+    .article-page > .container:has(> .article-page__layout),
+    .public-prerender > main.container:has(> .article-sheet) {
+        width: auto;
+        margin-inline-start: max(4px, env(safe-area-inset-left, 0px));
+        margin-inline-end: max(4px, env(safe-area-inset-right, 0px));
+    }
+    .article-page > .container:has(> .article-page__layout) > .breadcrumbs,
+    .public-prerender > main.container:has(> .article-sheet) > .breadcrumbs {
+        padding-inline: 10px;
+    }
+    .article-sheet
+        > :is(
+            .article-sheet__header,
+            .article-sheet__reading,
+            .article-sheet__bibliography,
+            .article-sheet__return,
+            .article-export-actions
+        ) {
+        padding-inline: 10px;
+    }
+}
+
 @media (max-width: 650px) {
     .article-page {
         padding: 25px 0 70px;
