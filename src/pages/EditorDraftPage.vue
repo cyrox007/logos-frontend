@@ -476,6 +476,8 @@
                             ? 'Сохраняем…'
                             : confirmedCreation
                             ? 'Открыть сохранённый черновик'
+                            : creationVerification
+                            ? 'Проверить сохранение'
                             : creationUnknown
                             ? 'Повторить сохранение'
                             : 'Сохранить черновик'
@@ -503,8 +505,13 @@
                     Завершите создание рубрики или очистите её форму во вкладке «Публикация».
                 </p>
                 <p v-if="createMode && creationUnknown" role="alert">
-                    Сохранение не подтверждено. Повторите сохранение: будет использован тот же
-                    черновик и исходные данные.
+                    <template v-if="creationVerification">
+                        {{ creationVerification }}
+                    </template>
+                    <template v-else>
+                        Сохранение не подтверждено. Повторите сохранение: будет использован тот же
+                        черновик и исходные данные.
+                    </template>
                 </p>
                 <p
                     v-if="
@@ -1493,6 +1500,12 @@ const canCreateCategory = computed(
 
 const creating = ref(false);
 const creationUnknown = ref(false);
+// A verified absence only permits correction on this same prospective UUID.
+// Remember earlier uncertainty: a delayed commit can still claim that UUID.
+const creationPreviouslyUnknown = ref(false);
+const creationVerification = ref('');
+const creationVerifyNotice =
+    'Не удалось подтвердить результат первого сохранения. Проверьте сохранение ещё раз; правки сохранены в форме.';
 const creationUid = ref(null);
 const creationOwner = ref(null);
 const creationAttempt = ref(null);
@@ -1678,6 +1691,8 @@ function resetCreation() {
         confirmedCreation.value =
             null;
     creationUnknown.value = false;
+    creationPreviouslyUnknown.value = false;
+    creationVerification.value = '';
     metadataDirty.value = false;
     metadataReset.value++;
     categoryFormOpen.value = false;
@@ -2018,7 +2033,12 @@ async function request(
     let body;
     try {
         if (read && response.status === 200) body = await read(response);
-        else if (!read && [200, 201, 409].includes(response.status)) body = await response.json();
+        else if (
+            !read &&
+            ([200, 201, 409].includes(response.status) ||
+                (response.status === 404 && path.endsWith('/initial-status')))
+        )
+            body = await response.json();
     } catch (failure) {
         // A draft write may have committed even if its response body is unreadable.
         // Preserve the known HTTP status; don't reclassify a known rejection as success.
@@ -2486,6 +2506,96 @@ async function openConfirmedCreation() {
         query: materialQuery.value
     });
 }
+function currentCreation(actor, submitted) {
+    return (
+        !requests.signal.aborted &&
+        createMode.value &&
+        authorized.value &&
+        actor === creationOwner.value &&
+        capability.value?.uid === actor &&
+        creationAttempt.value === submitted &&
+        creationUid.value === submitted.uid
+    );
+}
+
+function uncertainCreation() {
+    creationUnknown.value = true;
+    creationPreviouslyUnknown.value = true;
+}
+
+// The browser session or its grants can change while a response is pending.
+async function verifyCreationActor(actor, submitted) {
+    const result = await request('/api/editor/me').catch(() => null);
+    if (!currentCreation(actor, submitted) || !result) return false;
+    if (result.status === 401) {
+        await askForKey();
+        return false;
+    }
+    if (result.status === 403) {
+        await loadCapability();
+        return false;
+    }
+    if (result.status !== 200 || !Array.isArray(result.body?.permissions)) return false;
+    // Do not reload registries unnecessarily if the identity/grants are unchanged.
+    if (
+        capability.value.uid !== result.body.uid ||
+        capability.value.role !== result.body.role ||
+        JSON.stringify(capability.value.permissions) !== JSON.stringify(result.body.permissions)
+    )
+        capability.value = result.body;
+    return currentCreation(actor, submitted);
+}
+
+// The authenticated status endpoint compares the original request identity and
+// owner server-side. The normal draft GET contains neither ownership proof nor
+// the original request metadata; never infer identity/absence from a generic 409.
+async function reconcileCreation(actor, submitted) {
+    uncertainCreation();
+    creationVerification.value = creationVerifyNotice;
+    const result = await request(
+        draftListPath + '/' + encodeURIComponent(submitted.uid) + '/initial-status',
+        'POST',
+        submitted
+    ).catch(() => null);
+    if (!currentCreation(actor, submitted) || !result) return;
+    if (result.status === 401) {
+        await askForKey();
+        return;
+    }
+    if (result.status === 403) {
+        await loadCapability();
+        return;
+    }
+    if (result.status === 409) {
+        creationVerification.value =
+            'Черновик отличается от первого сохранения или недоступен. Правки остались в форме. Проверьте сохранение ещё раз; новый материал не будет создан.';
+        return;
+    }
+    const absent = result.status === 404 && result.body?.code === 'draft_creation_absent';
+    if (!absent && !confirmedInitialDraft(result.status, result.body, submitted)) return;
+
+    if (!(await verifyCreationActor(actor, submitted))) return;
+
+    if (absent) {
+        // This is an absence at the time of the check, not a reservation. The
+        // next write must use the SAME UUID; a late commit cannot be overwritten.
+        creationAttempt.value = null;
+        creationUnknown.value = false;
+        creationVerification.value = '';
+        await loadCategories();
+        if (createMode.value && capability.value?.uid === actor) {
+            throw new Error(
+                'Черновик не найден. Исправьте адрес, рубрику или другие сведения и сохраните снова. Введённые правки остались в форме.'
+            );
+        }
+        return;
+    }
+    confirmedCreation.value = submitted.uid;
+    creationUnknown.value = false;
+    creationVerification.value = '';
+    await openConfirmedCreation();
+}
+
 const createDraft = () =>
     execute(async () => {
         if (!createMode.value || !canCreate.value) return;
@@ -2504,51 +2614,69 @@ const createDraft = () =>
             });
         }
         const submitted = creationAttempt.value;
-        const previousUnknown = creationUnknown.value;
+        const previousUnknown = creationPreviouslyUnknown.value;
         creating.value = true;
-        let result;
         try {
-            result = await request(draftListPath, 'POST', submitted);
-        } catch {
-            if (!requests.signal.aborted) creationUnknown.value = true;
-            return;
+            if (creationVerification.value) return await reconcileCreation(actor, submitted);
+            let result;
+            try {
+                result = await request(draftListPath, 'POST', submitted);
+            } catch {
+                if (!requests.signal.aborted) uncertainCreation();
+                return;
+            }
+            if (requests.signal.aborted) return;
+            if (!currentCreation(actor, submitted)) {
+                uncertainCreation();
+                return;
+            }
+            if (result.status === 401) {
+                if (!previousUnknown) creationAttempt.value = null;
+                else {
+                    uncertainCreation();
+                    creationVerification.value = creationVerifyNotice;
+                }
+                await askForKey();
+                throw new Error(
+                    'Сессия истекла. Войдите в исходную учётную запись: правки остались в форме.'
+                );
+            }
+            if ([403, 409, 413, 422].includes(result.status)) {
+                if (previousUnknown) {
+                    if (result.status === 403) {
+                        uncertainCreation();
+                        creationVerification.value = creationVerifyNotice;
+                        await loadCapability();
+                        return;
+                    }
+                    return await reconcileCreation(actor, submitted);
+                }
+                creationAttempt.value = null;
+                if (result.status === 403) await loadCapability();
+                if (result.status === 409)
+                    throw new Error(
+                        'Не удалось подтвердить создание черновика. Проверьте короткий адрес и повторите.'
+                    );
+                if (result.status === 422)
+                    throw new Error(
+                        'Проверьте заголовок, адрес, текст и сведения. Правки остались в форме.'
+                    );
+                throw new Error('Сервер отклонил сохранение. Правки остались в форме.');
+            }
+            if (!confirmedInitialDraft(result.status, result.body, submitted)) {
+                uncertainCreation();
+                return;
+            }
+            uncertainCreation();
+            creationVerification.value = creationVerifyNotice;
+            if (!(await verifyCreationActor(actor, submitted))) return;
+            confirmedCreation.value = submitted.uid;
+            creationUnknown.value = false;
+            creationVerification.value = '';
+            await openConfirmedCreation();
         } finally {
             creating.value = false;
         }
-        if (requests.signal.aborted) return;
-        if (actor !== creationOwner.value || capability.value?.uid !== actor || !authorized.value) {
-            creationUnknown.value = true;
-            return;
-        }
-        if (result.status === 401) {
-            if (!previousUnknown) creationAttempt.value = null;
-            await askForKey();
-            throw new Error(
-                'Сессия истекла. Войдите в исходную учётную запись: правки остались в форме.'
-            );
-        }
-        if ([403, 409, 413, 422].includes(result.status)) {
-            if (!previousUnknown) creationAttempt.value = null;
-            if (result.status === 403) await loadCapability();
-            if (result.status === 409)
-                throw new Error(
-                    previousUnknown
-                        ? 'Результат первого сохранения не подтверждён. Черновик не будет создан повторно.'
-                        : 'Не удалось подтвердить создание черновика. Проверьте короткий адрес и повторите.'
-                );
-            if (result.status === 422)
-                throw new Error(
-                    'Проверьте заголовок, адрес, текст и сведения. Правки остались в форме.'
-                );
-            throw new Error('Сервер отклонил сохранение. Правки остались в форме.');
-        }
-        if (!confirmedInitialDraft(result.status, result.body, submitted)) {
-            creationUnknown.value = true;
-            return;
-        }
-        confirmedCreation.value = submitted.uid;
-        creationUnknown.value = false;
-        await openConfirmedCreation();
     });
 
 async function toggleLoginMode() {
