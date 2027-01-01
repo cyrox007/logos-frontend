@@ -1,5 +1,5 @@
 <template>
-    <nav class="editor-tabs" role="tablist" aria-label="Разделы редактора материала">
+    <nav class="editor-tabs" role="tablist" :aria-label="label">
         <button
             v-for="(tab, index) in tabs"
             :key="tab.id"
@@ -21,7 +21,8 @@
 import { nextTick } from 'vue';
 const props = defineProps({
     tabs: { type: Array, required: true },
-    modelValue: { type: String, required: true }
+    modelValue: { type: String, required: true },
+    label: { type: String, default: 'Разделы редактора материала' }
 });
 const emit = defineEmits(['update:modelValue']);
 const tabElements = [];

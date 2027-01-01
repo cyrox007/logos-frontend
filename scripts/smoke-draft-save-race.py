@@ -256,14 +256,17 @@ def check_archive_editor(origin,browser,width):
         assert m['reading_context']['scripture'][0]['verse_start']==9 and m['reading_context']['scripture'][0]['verse_end']==13 and m['reading_context']['scripture'][0]['verified'] is True and m['reading_context']['scripture'][0]['translation']=='Уточнённый перевод' and m['reading_context']['attachments'][0]['asset_id']==NEW
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
         page.goto(origin+'/editor/collections');page.get_by_role('button',name='Подготовить «Приход в информационном пространстве»',exact=True).click();expect(page.get_by_label('Название',exact=True)).to_have_value('Приход в информационном пространстве')
-        expect(page.locator('#collection-material-0')).to_have_accessible_name('Добавить материал');page.locator('#collection-material-0').select_option(UID);page.get_by_role('button',name='Сохранить подборку',exact=True).click();expect(page.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
+        page.get_by_role('tab',name='Содержание',exact=True).click()
+        expect(page.locator('#collection-material-0')).to_have_accessible_name('Добавить материал');page.locator('#collection-material-0').select_option(UID)
+        page.get_by_role('tab',name='Настройки',exact=True).click();page.get_by_label('Название',exact=True).fill('');page.get_by_role('tab',name='Содержание',exact=True).click();page.get_by_role('button',name='Сохранить подборку',exact=True).click();expect(page.get_by_role('tab',name='Настройки',exact=True)).to_have_attribute('aria-selected','true');expect(page.get_by_label('Название',exact=True)).to_be_focused();expect(page.get_by_role('alert')).to_contain_text('Заполните обязательное поле');assert not collections
+        page.get_by_label('Название',exact=True).fill('Приход в информационном пространстве');expect(page.get_by_role('alert')).to_have_count(0);page.get_by_role('tab',name='Содержание',exact=True).click();expect(page.get_by_text('Учебная глава',exact=True)).to_be_visible();page.get_by_role('button',name='Сохранить подборку',exact=True).click();expect(page.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
         assert len(collections)==1 and not collections[0]['is_visible'] and collections[0]['kind']=='course' and collections[0]['sections'][0]['publication_ids']==[UID]
         # Two independently hydrated actual Vue editor sessions share one versioned synthetic server.
-        collection_id=collections[0]['id'];page.get_by_label('Название',exact=True).fill('Несохранённая правка первого редактора')
+        collection_id=collections[0]['id'];page.get_by_role('tab',name='Настройки',exact=True).click();page.get_by_label('Название',exact=True).fill('Несохранённая правка первого редактора')
         other_context=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
         other_context.route('**/*',handle);other=other_context.new_page();other.on('pageerror',lambda exc:errors.append(str(exc)))
         other.goto(origin+'/editor/collections');other.locator('#collection-selector').select_option(collection_id)
-        other.locator('#collection-material-0').select_option(NEW)
+        other.get_by_role('tab',name='Содержание',exact=True).click();other.locator('#collection-material-0').select_option(NEW)
         other.get_by_role('button',name='Сохранить подборку',exact=True).click();expect(other.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
         assert collections[0]['version']==2 and collections[0]['sections'][0]['publication_ids']==[UID,NEW]
         page.get_by_role('button',name='Обновить список',exact=True).click()
@@ -275,8 +278,8 @@ def check_archive_editor(origin,browser,width):
         expect(page.get_by_label('Название',exact=True)).to_have_value('Несохранённая правка первого редактора')
         page.get_by_role('button',name='Загрузить актуальную версию',exact=True).click()
         expect(page.get_by_role('status')).to_contain_text('Актуальная версия загружена')
-        expect(page.get_by_text('Глава второго редактора',exact=True)).to_be_visible()
-        page.get_by_label('Название',exact=True).fill('Согласованная правка')
+        page.get_by_role('tab',name='Содержание',exact=True).click();expect(page.get_by_text('Глава второго редактора',exact=True)).to_be_visible()
+        page.get_by_role('tab',name='Настройки',exact=True).click();page.get_by_label('Название',exact=True).fill('Согласованная правка')
         page.get_by_role('button',name='Сохранить подборку',exact=True).click()
         expect(page.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
         assert [x['expected_version'] for x in collection_writes]==[1,1,2]
@@ -342,7 +345,7 @@ def check_archive_editor(origin,browser,width):
         reads_before=len(collection_reads);reload.click()
         expect(page.get_by_role('status')).to_have_text('Актуальная версия загружена.')
         expect(title).to_have_value('Новая версия второго редактора')
-        expect(page.get_by_text('Глава второго редактора',exact=True)).to_be_visible()
+        page.get_by_role('tab',name='Содержание',exact=True).click();expect(page.get_by_text('Глава второго редактора',exact=True)).to_be_visible();page.get_by_role('tab',name='Настройки',exact=True).click()
         assert len(collection_reads)==reads_before+2 and collection_reads[-2] is None and collection_reads[-1] is not None
         title.fill('Согласованная правка второй страницы');page.get_by_role('button',name='Сохранить подборку',exact=True).click()
         expect(page.get_by_text('Подборка сохранена. Материалы не перепубликовывались.',exact=True)).to_be_visible()
