@@ -1,5 +1,17 @@
 <template>
     <aside class="article-aside" aria-label="Навигация по материалу">
+        <ArticleReadingTools
+            v-if="canBookmark"
+            :expanded="bookmarksExpanded"
+            :bookmarks="bookmarks"
+            :total="bookmarkTotal"
+            :message="bookmarkMessage"
+            @toggle="toggleBookmarks"
+            @add="$emit('bookmark-add')"
+            @jump="jumpBookmark"
+            @remove="$emit('bookmark-remove', $event)"
+            @clear="$emit('bookmark-clear')"
+        />
         <div
             v-if="tocItems.length"
             class="article-aside__panel article-aside__toc"
@@ -41,15 +53,28 @@
 </template>
 
 <script>
+import ArticleReadingTools from './ArticleReadingTools.vue';
 export default {
     name: 'ArticleAside',
+    components: { ArticleReadingTools },
     props: {
         tocItems: { type: Array, default: () => [] },
-        activeId: { type: String, default: '' }
+        activeId: { type: String, default: '' },
+        canBookmark: Boolean,
+        bookmarks: { type: Array, default: () => [] },
+        bookmarkTotal: Number,
+        bookmarkMessage: String
     },
-    emits: ['navigate'],
+    emits: [
+        'navigate',
+        'bookmark-add',
+        'bookmark-jump',
+        'bookmark-remove',
+        'bookmark-clear',
+        'bookmark-open'
+    ],
     data() {
-        return { expanded: false };
+        return { expanded: false, bookmarksExpanded: false };
     },
     watch: {
         activeId() {
@@ -57,6 +82,15 @@ export default {
         }
     },
     methods: {
+        toggleBookmarks() {
+            this.expanded = false;
+            this.bookmarksExpanded = !this.bookmarksExpanded;
+            if (this.bookmarksExpanded) this.$emit('bookmark-open');
+        },
+        jumpBookmark(entry) {
+            this.bookmarksExpanded = false;
+            this.$emit('bookmark-jump', entry);
+        },
         currentLink() {
             const nav = this.$refs.nav;
             return nav?.querySelector('[aria-current="location"]') || nav?.querySelector('a');
@@ -73,6 +107,7 @@ export default {
         },
         async toggleToc() {
             if (this.expanded) return this.closeToc();
+            this.bookmarksExpanded = false;
             this.expanded = true;
             await this.$nextTick();
             this.revealCurrent();
