@@ -54,7 +54,7 @@ def run(browser,origin,dist,state,width):
         expect(page.get_by_text('Изменение из панели пока недоступно:',exact=False)).to_be_visible();expect(save()).to_have_count(0)
         state.update(enabled=True,version=1)
         page.reload();settings();expect(field()).to_have_value(OLD)
-        for invalid in ('/catalog','//outside.invalid','/nested/path'):
+        for invalid in ('/catalog','/logos-editor-assets','//outside.invalid','/nested/path'):
             prepare(invalid);expect(save()).to_be_disabled()
         field().fill(NEW);expect(confirm()).not_to_be_checked();expect(save()).to_be_disabled();confirm().check();expect(save()).to_be_enabled()
         site=page.get_by_label('Название сайта',exact=True)

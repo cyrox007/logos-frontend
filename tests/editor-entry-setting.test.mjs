@@ -22,6 +22,7 @@ test('Адрес редакции проверяется до перехода, 
         { enabled: true, version: 1 },
         { enabled: true, path: '//outside.invalid', version: 1 },
         { enabled: true, path: '/catalog', version: 1 },
+        { enabled: true, path: '/logos-editor-assets', version: 1 },
         { enabled: false, path: '/editor', version: 1 },
         { enabled: true, path: '/workspace-test', version: 0 }
     ]) {

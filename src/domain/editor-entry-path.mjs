@@ -8,6 +8,7 @@ const reserved = new Set([
     'fonts',
     'assets',
     'auth',
+    'logos-editor-assets',
     'catalog',
     'materials',
     'lecture',
