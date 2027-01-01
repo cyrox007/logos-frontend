@@ -59,6 +59,9 @@ jobs:
       - name: Проверить реальные маршруты сборки на локальном HTTPS
         run: python scripts/smoke-build.py --dist dist --editor ${{ matrix.editor }} --port 19473
 
+      - name: Проверить необязательную публичную аналитику и отсутствие загрузчика в редакции
+        run: python scripts/smoke-metrica.py --dist dist --editor ${{ matrix.editor }} --port 19473
+
       - name: Проверить начальный маршрут без вспышки публичной оболочки
         run: python scripts/smoke-initial-route.py --dist dist --editor ${{ matrix.editor }} --port 19473 --screenshots initial-route-screenshots
 
