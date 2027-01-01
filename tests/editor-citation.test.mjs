@@ -5,6 +5,7 @@ import { safeCitationHref, safeEditorHref } from '../src/domain/editor-html.mjs'
 test('Явные цитаты допускают только безопасные абсолютные HTTPS-адреса', () => {
     for (const value of [
         'https://example.test/a?x=1&y=2#source',
+        'https://example.test/a@b?x=c@d#source@e',
         'https://example.test:443/citation',
         'https://example.test/источник',
         'https://[::1]/source',
@@ -25,6 +26,7 @@ test('Явные цитаты допускают только безопасны
         'data:text/html,bad',
         'https://user:pass@example.test/',
         'https://@example.test/',
+        'https://:@example.test/',
         'https://example.test:wrong/',
         'https://example.test:65536/',
         'https://example.test/a%0d%0a',
