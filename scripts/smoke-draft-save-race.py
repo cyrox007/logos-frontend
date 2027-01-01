@@ -76,6 +76,8 @@ def check(origin, browser, width):
                 reply(draft)
         elif path == '/api/editor/me':
             reply({'uid': UID,'role':'admin','permissions':['read','write','publish','category','media_read','media_write']})
+        elif path == '/api/editor/categories':
+            reply({'items':[public_smoke.CATEGORY,public_smoke.SECONDARY]})
         elif path == '/api/editor/media':
             reply({'items':[{'id':i,'name':label,'mime_type':'image/png','is_public':False,'size_bytes':len(PNG)}
                             for i,label in [(OLD,'Старая'),(NEW,'Новая'),(COMPETING,'Другая')]],'next_before':None})
@@ -91,8 +93,12 @@ def check(origin, browser, width):
     save=page.get_by_role('button',name='Сохранить черновик',exact=True)
     preview=page.get_by_role('button',name='Предпросмотр статьи',exact=True)
     expect(body).to_have_value('<p>Текст A</p>')
+    def tab(name):
+        page.get_by_role('tab',name=name,exact=True).click()
+    tab('Медиа')
     page.get_by_role('button',name='Открыть медиатеку',exact=True).click()
     def choose(asset):
+        tab('Медиа')
         page.locator('[data-media-id="'+asset+'"]').click()
         button=page.get_by_role('button',name='Выбрать обложкой материала',exact=True)
         expect(button).to_be_enabled()
@@ -109,16 +115,16 @@ def check(origin, browser, width):
         mode['put']='drop'; choose(NEW); uncertain()
         mode['put']='normal';save.click();version(5)
         assert draft['cover_asset_id']==NEW and writes[-1]['cover_asset_id']==NEW
-        mode['put']='drop';page.get_by_role('button',name='Убрать обложку',exact=True).click();uncertain()
-        body.fill('<p>Новый местный текст</p>')
+        mode['put']='drop';tab('Медиа');page.get_by_role('button',name='Убрать обложку',exact=True).click();uncertain()
+        tab('Текст');body.fill('<p>Новый местный текст</p>')
         mode['put']='normal';save.click();version(6)
         assert draft['cover_asset_id'] is None and draft['content']=='<p>Новый местный текст</p>'
         mode['put']='commit_drop';choose(NEW);uncertain()
         count=len(writes)
         mode['put']='normal';save.click();version(7)
         assert len(writes)==count
-        mode['put']='commit_drop';page.get_by_role('button',name='Убрать обложку',exact=True).click();uncertain()
-        body.fill('<p>Правка после ответа</p>');mode['put']='normal';save.click();version(9)
+        mode['put']='commit_drop';tab('Медиа');page.get_by_role('button',name='Убрать обложку',exact=True).click();uncertain()
+        tab('Текст');body.fill('<p>Правка после ответа</p>');mode['put']='normal';save.click();version(9)
         assert draft['cover_asset_id'] is None and draft['content']=='<p>Правка после ответа</p>'
         mode['put']='drop';choose(NEW);uncertain()
         draft.update(version=10,cover_asset_id=COMPETING);mode['put']='normal'
@@ -128,6 +134,7 @@ def check(origin, browser, width):
         assert draft['cover_asset_id']==COMPETING
         page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='Отбросить мои правки',exact=True).click()
         expect(preview).to_be_enabled()
+        tab('Сведения и источники')
         page.get_by_label('Аннотация',exact=True).fill('Несохранённая аннотация')
         meta=page.get_by_role('button',name='Сохранить метаданные рабочей версии',exact=True)
         mode['metadata']=413
@@ -146,7 +153,7 @@ def check(origin, browser, width):
         expect(cancel).to_be_enabled()
         expect(save).to_be_disabled()
         expect(preview).to_be_disabled()
-        body.fill('<p>Текст после отказа</p>')
+        tab('Текст');body.fill('<p>Текст после отказа</p>')
         assert page.evaluate("() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true}))")
         count=len(writes)
         cancel.click()
@@ -160,7 +167,7 @@ def check(origin, browser, width):
         # a request until Save. The old rejected ID is never sent again.
         mode['put']='reject';choose(NEW)
         expect(cancel).to_be_enabled()
-        body.fill('<p>Текст перед заменой</p>')
+        tab('Текст');body.fill('<p>Текст перед заменой</p>')
         count=len(writes)
         mode['put']='normal';choose(OLD)
         expect(cancel).to_have_count(0);expect(save).to_be_enabled()
@@ -172,8 +179,8 @@ def check(origin, browser, width):
         # stale optimistic version still receives 409 and leaves text intact.
         mode['put']='reject';choose(NEW)
         expect(cancel).to_be_enabled()
-        body.fill('<p>Правка перед снятием</p>')
-        page.get_by_role('button',name='Убрать обложку',exact=True).click()
+        tab('Текст');body.fill('<p>Правка перед снятием</p>')
+        tab('Медиа');page.get_by_role('button',name='Убрать обложку',exact=True).click()
         expect(cancel).to_have_count(0);expect(save).to_be_enabled()
         draft.update(version=14,cover_asset_id=COMPETING)
         mode['put']='normal';save.click()
@@ -203,6 +210,7 @@ def check_archive_editor(origin,browser,width):
         if path==DRAFT and req.method=='GET':reply(draft)
         elif path==DRAFT+'/workflow':reply({'publication_id':UID,'draft_version':draft['version'],'state_version':0,'workflow_version':0,'required':False,'status':'none','history':[]})
         elif path=='/api/editor/me':reply({'uid':UID,'role':'admin','permissions':['read','write','publish','category','media_read','media_write']})
+        elif path=='/api/editor/categories':reply({'items':[public_smoke.CATEGORY,public_smoke.SECONDARY]})
         elif path=='/api/editor/registry/publication-types':reply({'items':[typ],'next_before':None})
         elif path=='/api/editor/registry/works':reply({'items':[work],'next_before':None})
         elif path=='/api/editor/registry/sources':reply({'items':[{**public_smoke.SOURCE,'version':1}],'next_before':None})
@@ -233,6 +241,7 @@ def check_archive_editor(origin,browser,width):
     context.route('**/*',handle);page=context.new_page();page.on('pageerror',lambda exc:errors.append(str(exc)));page.on('dialog',lambda dialog:dialog.accept())
     try:
         page.goto(origin+'/editor/drafts/'+UID);expect(page.locator('#editor-body')).to_have_value('<p>Текст стенда</p>')
+        page.get_by_role('tab',name='Сведения и источники',exact=True).click()
         page.get_by_text('Рубрики, тип и происхождение материала',exact=True).click()
         page.locator('#secondary-categories').select_option([public_smoke.SECONDARY['id']]);page.locator('#publication-type').select_option(typ['id']);page.locator('#publication-origin').select_option('author');page.locator('#checked-on').fill('2026-12-20')
         page.get_by_text('Справочник источников',exact=True).click();page.get_by_role('button',name='Добавить',exact=True).first.click()

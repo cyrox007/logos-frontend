@@ -21,11 +21,11 @@ ENTRY = '/staff-logos'
 UID = public_smoke.UID
 ALL = ['read', 'write', 'create', 'publish', 'category', 'media_read', 'media_write']
 ROLES = {
-    'admin': (ALL + ['users','audit','review'], ['Материалы','Рубрики','Спецпроекты и курсы','Медиатека','Пользователи','Настройки сайта','Журнал']),
-    'chief': (ALL + ['review'], ['Материалы','Рубрики','Спецпроекты и курсы','Медиатека']),
-    'editor': (ALL, ['Материалы','Рубрики','Спецпроекты и курсы','Медиатека']),
-    'author': (['read','write','create'], ['Материалы']),
-    'corrector': (['read','write','media_read'], ['Материалы','Медиатека']),
+    'admin': (ALL + ['users','audit','review'], ['Статьи и разделы','Медиатека','Пользователи','Настройки сайта','Журнал']),
+    'chief': (ALL + ['review'], ['Статьи и разделы','Медиатека']),
+    'editor': (ALL, ['Статьи и разделы','Медиатека']),
+    'author': (['read','write','create'], ['Статьи и разделы']),
+    'corrector': (['read','write','media_read'], ['Статьи и разделы','Медиатека']),
 }
 
 
@@ -112,38 +112,41 @@ def check(browser, origin, role, width, screenshots):
             nav().get_by_role('link',name='Журнал',exact=True).click()
             expect(page.get_by_role('heading',name='Журнал управления доступом')).to_be_visible()
             expect(page).to_have_url(origin+ENTRY+'?section=audit')
-            nav().get_by_role('button',name='Материалы',exact=True).click()
+            nav().get_by_role('button',name='Статьи и разделы',exact=True).click()
             page.get_by_role('link',name=draft['title'],exact=True).click()
             expect(page.locator('#editor-body')).to_have_value(draft['content'])
-            expect(nav().get_by_role('link',name='Материалы',exact=True)).to_have_attribute('aria-current','page')
+            expect(nav().get_by_role('link',name='Статьи и разделы',exact=True)).to_have_attribute('aria-current','page')
             page.locator('#editor-body').fill('<p>Локальная правка</p>')
             dialog = []
             def dismiss(d): dialog.append(d.message); d.dismiss()
             page.once('dialog',dismiss)
-            nav().get_by_role('link',name='Рубрики',exact=True).click()
+            nav().get_by_role('link',name='Статьи и разделы',exact=True).click()
             assert dialog and 'несохранённые' in dialog[0].lower(),dialog
             expect(page).to_have_url(origin+ENTRY+'/drafts/'+UID)
             expect(page.locator('#editor-body')).to_have_value('<p>Локальная правка</p>')
             fit()
         elif role == 'author':
             page.goto(origin+ENTRY+'?section=users')
-            expect(nav().get_by_role('button',name='Материалы',exact=True)).to_have_attribute('aria-pressed','true')
+            expect(nav().get_by_role('button',name='Статьи и разделы',exact=True)).to_have_attribute('aria-pressed','true')
             assert not any(path in ('/api/editor/users','/api/editor/audit') for _,path in seen)
+            expect(page.get_by_role('heading',name='Новый черновик')).to_have_count(0)
+            page.get_by_role('button',name='Новая статья',exact=True).click()
             expect(page.get_by_role('heading',name='Новый черновик')).to_be_visible()
             page.goto(origin+ENTRY+'/settings')
             expect(page.get_by_text('Нет прав',exact=True)).to_be_visible()
             expect(nav()).to_have_count(0)
             expect(page.get_by_role('heading',name='Оформление и контакты')).to_have_count(0)
         elif role == 'corrector':
-            expect(page.get_by_role('heading',name='Новый черновик')).to_have_count(0)
+            expect(page.get_by_role('button',name='Новая статья',exact=True)).to_have_count(0)
         if role == 'editor':
-            nav().get_by_role('link',name='Рубрики',exact=True).click()
-            expect(page).to_have_url(origin+ENTRY+'/categories')
-            expect(nav().get_by_role('link',name='Рубрики',exact=True)).to_have_attribute('aria-current','page')
+            page.get_by_role('link',name='Новый раздел',exact=True).click()
+            expect(page).to_have_url(origin+ENTRY+'/categories?create=1')
+            expect(nav().get_by_role('link',name='Статьи и разделы',exact=True)).to_have_attribute('aria-current','page')
             fit()
-            nav().get_by_role('link',name='Спецпроекты и курсы',exact=True).click()
+            nav().get_by_role('link',name='Статьи и разделы',exact=True).click()
+            page.get_by_role('link',name='Спецпроекты и курсы',exact=True).click()
             expect(page).to_have_url(origin+ENTRY+'/collections')
-            expect(nav().get_by_role('link',name='Спецпроекты и курсы',exact=True)).to_have_attribute('aria-current','page')
+            expect(nav().get_by_role('link',name='Статьи и разделы',exact=True)).to_have_attribute('aria-current','page')
             fit()
             page.get_by_role('link',name='Сеанс редакции',exact=True).click()
             expect(nav()).to_be_visible()

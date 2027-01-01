@@ -33,6 +33,7 @@ def check(origin, editor, observed):
                     if not authorized: route.continue_();return
                     def reply(data,status=200): route.fulfill(status=status,json=data,headers={'Cache-Control':'no-store'})
                     if path=='/api/editor/materials':reply({'items':[{'publication_id':UID,'title':'Учебная глава','version':1,'updated_at':public_smoke.STAMP,'status':'draft'}],'next_before':None})
+                    elif path=='/api/editor/categories':reply({'items':[public_smoke.CATEGORY]})
                     elif path=='/api/editor/me':reply({'uid':UID,'role':'admin','permissions':['read','write','publish','category','users']})
                     elif path=='/api/editor/drafts/'+UID:reply(draft)
                     elif path=='/api/editor/drafts/'+UID+'/workflow':reply({'publication_id':UID,'draft_version':1,'state_version':0,'workflow_version':0,'required':False,'status':'none','history':[]})

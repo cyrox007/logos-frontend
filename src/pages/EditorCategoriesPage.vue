@@ -9,6 +9,14 @@
             />
             <header class="publication-list__header">
                 <h1>Рубрики</h1>
+                <RouterLink
+                    class="button button--outline"
+                    :to="{
+                        name: 'editor-drafts',
+                        query: selectedId ? { category: selectedId } : {}
+                    }"
+                    >К каталогу</RouterLink
+                >
                 <p>
                     Создавайте рубрики, меняйте их адреса и видимость. Перенос материала выполняется
                     в редакторе материала до публикации.
@@ -28,9 +36,20 @@
                 action-label="Обновить список"
                 @action="load"
             />
-            <form v-if="loaded" class="category-form" @submit.prevent="create">
+            <form
+                v-if="loaded"
+                ref="newCategoryForm"
+                class="category-form"
+                @submit.prevent="create"
+            >
                 <h2>Новая рубрика</h2>
-                <label>Название<input v-model="fresh.title" required maxlength="50" /></label>
+                <label
+                    >Название<input
+                        ref="newCategoryTitle"
+                        v-model="fresh.title"
+                        required
+                        maxlength="50"
+                /></label>
                 <label
                     >Адрес<input
                         v-model="fresh.slug"
@@ -155,7 +174,11 @@
 <script setup>
 import EditorShell from '@/components/editor/EditorShell.vue';
 
-import { onMounted, ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
+const route = useRoute();
+const newCategoryTitle = ref(null);
+const newCategoryForm = ref(null);
 import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
 const fresh = ref({ title: '', slug: '', parent_id: null });
@@ -300,7 +323,26 @@ function remove() {
         selectedId.value = '';
     });
 }
-onMounted(load);
+onMounted(async () => {
+    await load();
+    if (!loaded.value) return;
+    if (
+        typeof route.query.selected === 'string' &&
+        items.value.some(row => row.id === route.query.selected)
+    ) {
+        selectedId.value = route.query.selected;
+        choose();
+    }
+    if (route.query.create === '1') {
+        if (
+            typeof route.query.parent === 'string' &&
+            items.value.some(row => row.id === route.query.parent)
+        )
+            fresh.value.parent_id = route.query.parent;
+        await nextTick();
+        newCategoryTitle.value?.focus();
+    }
+});
 </script>
 <style scoped>
 .category-form {

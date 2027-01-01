@@ -71,6 +71,7 @@ def main():
                     page.locator("#editor-login").fill(name)
                     page.locator("#editor-password").fill(synthetic_password)
                     page.get_by_role("button", name="Войти", exact=True).click()
+                    page.get_by_role("button", name="Новая статья", exact=True).click()
                     expect(page.get_by_role("heading", name="Новый черновик")).to_be_visible()
                     expect(page.get_by_role("button", name="Пользователи", exact=True)).to_have_count(0)
                     expect(page.get_by_role("button", name="Новая рубрика", exact=True)).to_have_count(0)
