@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import { buildArticleToc } from '../src/domain/toc.mjs';
 
 function heading(tagName, textContent, id = '') {
-    return { tagName, textContent, id };
+    return {
+        tagName,
+        textContent,
+        id,
+        closest: () => null,
+        childNodes: [{ nodeType: 3, nodeValue: textContent }]
+    };
 }
 
 function fixture(headings, otherIds = []) {
@@ -58,4 +64,34 @@ test('Глубокие разделы и повторяющиеся готовы
             { id: 'сноски', title: 'Сноски', level: 6 }
         ]);
     }
+});
+
+test('Импортированные подписи после изображения и элементы управления не входят в оглавление', () => {
+    const chapter = heading('H2', 'Глава', 'chapter');
+    const media = heading('H3', 'Увеличить изображение', 'image-anchor');
+    media.childNodes = [
+        { nodeType: 1, matches: () => true, childNodes: [] },
+        {
+            nodeType: 1,
+            matches: () => true,
+            childNodes: [{ nodeType: 3, nodeValue: 'Увеличить изображение' }]
+        }
+    ];
+    media.matches = () => false;
+    media.querySelector = () => ({});
+    const caption = heading('H3', 'Рис. 5. Подпись иллюстрации', 'caption-anchor');
+    caption.previousElementSibling = media;
+    const genuine = heading('H3', 'Рис. 5. История рисунка', 'genuine');
+    genuine.previousElementSibling = caption;
+    caption.matches = () => false;
+    caption.querySelector = () => null;
+    const nestedCaption = heading('H4', 'Подпись внутри фигуры', 'nested');
+    nestedCaption.closest = () => ({});
+    assert.deepEqual(buildArticleToc(fixture([chapter, media, caption, nestedCaption, genuine])), [
+        { id: 'chapter', title: 'Глава', level: 2 },
+        { id: 'genuine', title: 'Рис. 5. История рисунка', level: 3 }
+    ]);
+    assert.equal(media.id, 'image-anchor');
+    assert.equal(caption.id, 'caption-anchor');
+    assert.equal(nestedCaption.id, 'nested');
 });

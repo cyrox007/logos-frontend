@@ -7,34 +7,101 @@
             class="article-gallery"
             aria-label="Просмотр иллюстраций"
             @close="restoreGalleryFocus"
-            @cancel="closeGallery"
+            @cancel.prevent="closeGallery"
+            @keydown="galleryKeydown"
         >
             <template v-if="galleryItems[galleryIndex]">
-                <button class="button button--outline" type="button" @click="closeGallery">
-                    Закрыть
-                </button>
-                <img :src="galleryItems[galleryIndex].src" :alt="galleryItems[galleryIndex].alt" />
-                <p v-if="galleryItems[galleryIndex].caption">
-                    {{ galleryItems[galleryIndex].caption }}
-                </p>
-                <div class="article-gallery-actions">
+                <div class="article-gallery__top">
                     <button
-                        class="button button--outline"
+                        ref="galleryClose"
+                        class="article-gallery__control"
                         type="button"
-                        :disabled="galleryIndex === 0"
-                        @click="galleryIndex--"
+                        aria-label="Закрыть"
+                        autofocus
+                        @click="closeGallery"
                     >
-                        Предыдущее
+                        <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            aria-hidden="true"
+                        >
+                            <path d="m6 6 12 12M18 6 6 18" />
+                        </svg>
                     </button>
-                    <span role="status">{{ galleryIndex + 1 }} / {{ galleryItems.length }}</span>
-                    <button
-                        class="button button--outline"
-                        type="button"
-                        :disabled="galleryIndex === galleryItems.length - 1"
-                        @click="galleryIndex++"
+                </div>
+                <div
+                    class="article-gallery__stage"
+                    @pointerdown="galleryPointerDown"
+                    @pointerup="galleryPointerUp"
+                    @pointercancel="cancelGalleryPointer"
+                    @lostpointercapture="cancelGalleryPointer"
+                >
+                    <img
+                        :key="galleryIndex"
+                        :src="galleryItems[galleryIndex].src"
+                        :alt="galleryItems[galleryIndex].alt"
+                        draggable="false"
+                    />
+                </div>
+                <div class="article-gallery__bottom">
+                    <p
+                        v-if="galleryItems[galleryIndex].caption"
+                        ref="galleryCaption"
+                        class="article-gallery__caption"
+                        tabindex="0"
+                        role="region"
+                        aria-label="Подпись к изображению"
                     >
-                        Следующее
-                    </button>
+                        {{ galleryItems[galleryIndex].caption }}
+                    </p>
+                    <div class="article-gallery-actions">
+                        <button
+                            ref="galleryPrevious"
+                            class="article-gallery__control"
+                            type="button"
+                            aria-label="Предыдущее изображение"
+                            :disabled="galleryIndex === 0"
+                            @click="moveGallery(-1)"
+                        >
+                            <svg
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                            >
+                                <path d="m15 6-6 6 6 6" />
+                            </svg>
+                        </button>
+                        <span class="article-gallery__counter" role="status"
+                            >{{ galleryIndex + 1 }} / {{ galleryItems.length }}</span
+                        >
+                        <button
+                            ref="galleryNext"
+                            class="article-gallery__control"
+                            type="button"
+                            aria-label="Следующее изображение"
+                            :disabled="galleryIndex === galleryItems.length - 1"
+                            @click="moveGallery(1)"
+                        >
+                            <svg
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                            >
+                                <path d="m9 6 6 6-6 6" />
+                            </svg>
+                        </button>
+                    </div>
                 </div>
             </template>
         </dialog>
@@ -50,10 +117,20 @@ export default {
     name: 'ArticleContent',
     props: { html: { type: String, default: '' } },
     data() {
-        return { galleryItems: [], galleryIndex: 0, galleryTrigger: null };
+        return {
+            galleryItems: [],
+            galleryIndex: 0,
+            galleryTrigger: null,
+            galleryLock: null,
+            galleryPointer: null
+        };
     },
     mounted() {
         this.decorateArticleHtml();
+    },
+    beforeUnmount() {
+        if (this.$refs.gallery?.open) this.$refs.gallery.close();
+        this.releaseGalleryScroll(false);
     },
     watch: {
         html: { handler: 'decorateArticleHtml', flush: 'post' }
@@ -87,19 +164,157 @@ export default {
                 button.setAttribute('aria-label', 'Увеличить изображение ' + (index + 1));
                 button.textContent = 'Увеличить изображение';
                 img.after(button);
-                button.addEventListener('click', () => {
-                    this.galleryIndex = index;
-                    this.galleryTrigger = button;
-                    this.$refs.gallery?.showModal();
-                });
+                button.addEventListener('click', () => this.openGallery(index, button));
             }
         },
-        restoreGalleryFocus() {
-            this.galleryTrigger?.focus();
+        openGallery(index, trigger) {
+            const dialog = this.$refs.gallery;
+            if (!dialog || dialog.open || !this.galleryItems[index]) return;
+            this.galleryIndex = index;
+            this.galleryTrigger = trigger;
+            this.lockGalleryScroll();
+            try {
+                dialog.showModal();
+                this.$refs.galleryClose?.focus({ preventScroll: true });
+            } catch {
+                this.releaseGalleryScroll(true);
+            }
+        },
+        lockGalleryScroll() {
+            if (this.galleryLock) return;
+            const body = document.body.style;
+            const root = document.documentElement.style;
+            const snapshot = (style, keys) =>
+                keys.map(key => [key, style.getPropertyValue(key), style.getPropertyPriority(key)]);
+            this.galleryLock = {
+                x: window.scrollX,
+                y: window.scrollY,
+                width: window.innerWidth,
+                triggerTop: this.galleryTrigger.getBoundingClientRect().top,
+                body: snapshot(body, [
+                    'position',
+                    'top',
+                    'left',
+                    'width',
+                    'overflow-x',
+                    'overflow-y'
+                ]),
+                root: snapshot(root, ['overflow-x', 'overflow-y'])
+            };
+            body.setProperty('position', 'fixed');
+            body.setProperty('top', -this.galleryLock.y + 'px');
+            body.setProperty('left', -this.galleryLock.x + 'px');
+            body.setProperty('width', '100%');
+            body.setProperty('overflow-x', 'hidden');
+            body.setProperty('overflow-y', 'hidden');
+            root.setProperty('overflow-x', 'hidden');
+            root.setProperty('overflow-y', 'hidden');
+        },
+        releaseGalleryScroll(restore) {
+            const lock = this.galleryLock;
+            const trigger = this.galleryTrigger;
+            this.galleryLock = null;
             this.galleryTrigger = null;
+            this.galleryPointer = null;
+            if (!lock) return;
+            const apply = (style, values) => {
+                for (const [key, value, priority] of values) {
+                    if (value) style.setProperty(key, value, priority);
+                    else style.removeProperty(key);
+                }
+            };
+            apply(document.body.style, lock.body);
+            apply(document.documentElement.style, lock.root);
+            if (!restore) return;
+            // Rotate/reflow while the viewer is open: keep the original trigger in view.
+            let top = lock.y;
+            if (trigger?.isConnected && lock.width !== window.innerWidth) {
+                const bounds = trigger.getBoundingClientRect();
+                const header =
+                    document.querySelector('.site-header')?.getBoundingClientRect().bottom || 0;
+                const visibleTop = Math.max(
+                    header + 8,
+                    Math.min(lock.triggerTop, window.innerHeight - bounds.height - 8)
+                );
+                top = window.scrollY + bounds.top - visibleTop;
+            }
+            if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+            window.scrollTo({ top, left: lock.x, behavior: 'instant' });
+        },
+        restoreGalleryFocus() {
+            if (!this.$refs.gallery?.open) this.releaseGalleryScroll(true);
         },
         closeGallery() {
             if (this.$refs.gallery?.open) this.$refs.gallery.close();
+            this.restoreGalleryFocus();
+        },
+        moveGallery(delta) {
+            const next = this.galleryIndex + delta;
+            if (next < 0 || next >= this.galleryItems.length) return;
+            const focused = document.activeElement;
+            this.galleryIndex = next;
+            this.$nextTick(() => {
+                if (!this.$refs.gallery?.open) return;
+                if (this.$refs.galleryCaption) this.$refs.galleryCaption.scrollTop = 0;
+                // A focused previous/next control can become disabled at the boundary.
+                // Keep keyboard focus inside the modal in that case.
+                if (focused === this.$refs.galleryPrevious && this.galleryIndex === 0) {
+                    this.$refs.galleryNext?.focus({ preventScroll: true });
+                } else if (
+                    focused === this.$refs.galleryNext &&
+                    this.galleryIndex === this.galleryItems.length - 1
+                ) {
+                    this.$refs.galleryPrevious?.focus({ preventScroll: true });
+                }
+            });
+        },
+        galleryKeydown(event) {
+            if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+                const controls = Array.from(
+                    this.$refs.gallery.querySelectorAll('button:not([disabled]), [tabindex="0"]')
+                );
+                const first = controls[0];
+                const last = controls[controls.length - 1];
+                if (
+                    first &&
+                    last &&
+                    ((event.shiftKey && document.activeElement === first) ||
+                        (!event.shiftKey && document.activeElement === last))
+                ) {
+                    event.preventDefault();
+                    (event.shiftKey ? last : first).focus({ preventScroll: true });
+                }
+                return;
+            }
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            this.moveGallery(event.key === 'ArrowLeft' ? -1 : 1);
+        },
+        galleryPointerDown(event) {
+            if (event.pointerType !== 'touch') return;
+            if (!event.isPrimary) {
+                this.galleryPointer = null;
+                return;
+            }
+            this.galleryPointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+            try {
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+            } catch {
+                // Pointer capture can be unavailable after a native gesture has started.
+            }
+        },
+        galleryPointerUp(event) {
+            const start = this.galleryPointer;
+            this.galleryPointer = null;
+            if (!start || start.id !== event.pointerId) return;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.4)
+                this.moveGallery(dx < 0 ? 1 : -1);
+        },
+        cancelGalleryPointer() {
+            this.galleryPointer = null;
         },
         wrapWideTables() {
             const tables = this.$refs.contentRoot?.querySelectorAll(
@@ -309,28 +524,109 @@ export default {
     outline: 2px solid currentColor;
 }
 .article-gallery {
-    width: min(92vw, 72rem);
-    max-height: 90vh;
-    overflow: auto;
-    border: 1px solid var(--color-border);
-    border-radius: 12px;
-    padding: 1rem;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100vh;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    padding: max(4px, env(safe-area-inset-top)) max(4px, env(safe-area-inset-right))
+        max(4px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+    background: #151817;
+    color: #fff;
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+.article-gallery[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 4px;
 }
 .article-gallery::backdrop {
-    background: rgba(0, 0, 0, 0.65);
+    background: #151817;
 }
-.article-gallery img {
+.article-gallery__top {
+    display: flex;
+    justify-content: flex-end;
+}
+.article-gallery__stage {
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+    touch-action: pan-y pinch-zoom;
+    overflow: hidden;
+}
+.article-gallery__stage img {
     display: block;
-    margin: 1rem auto;
-    max-width: 100%;
-    max-height: 65vh;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
     object-fit: contain;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+.article-gallery__bottom {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+.article-gallery__caption {
+    width: min(100%, 72rem);
+    max-height: min(18vh, 8rem);
+    max-height: min(18dvh, 8rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+    padding: 2px 8px;
+    text-align: center;
+    font: 14px/1.45 var(--font-body);
+    color: #e0e5e2;
 }
 .article-gallery-actions {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: 44px auto 44px;
+    justify-content: center;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
+    gap: 18px;
+}
+.article-gallery__control {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.09);
+    color: #fff;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.article-gallery__control svg {
+    width: 24px;
+    height: 24px;
+}
+.article-gallery__control:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+.article-gallery__control:focus-visible,
+.article-gallery__caption:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -3px;
+}
+.article-gallery__counter {
+    font: 600 14px/1.3 var(--font-body);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 </style>

@@ -70,11 +70,23 @@ jobs:
         with:
           name: reader-synthetic-screenshots
           path: reader-screenshots
+      - name: Проверить полноэкранный просмотр иллюстраций и жесты
+        run: python scripts/smoke-image-viewer.py --dist dist --port 19473 --screenshots gallery-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.editor == '0' && success()
+        with:
+          name: gallery-synthetic-screenshots
+          path: gallery-screenshots
+
       - name: Проверить длинное публичное меню рубрик на реальном Chromium
         run: python scripts/smoke-public-menu.py --dist dist --port 19473
 
       - name: Проверить сохранение публичных абзацев и схем до и после Vue
         run: python scripts/smoke-public-reading.py --dist dist --port 19473
+
+      - name: Проверить компактное начало статьи и доступные действия чтения
+        run: python scripts/smoke-article-compact.py --dist dist --port 19473
 
       - name: Проверить оформление цитат, сохранение ссылок и точное копирование
         run: python scripts/smoke-reading-quotes.py --dist dist --port 19473

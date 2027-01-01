@@ -35,9 +35,16 @@
                 >
             </span>
             <span v-else-if="profile.speaker"><strong>Автор</strong> {{ profile.speaker }}</span>
-            <time v-if="article.published_at" :datetime="article.published_at">
-                <strong>Опубликовано</strong> {{ formatPublicationDate(article.published_at) }}
-            </time>
+            <span v-if="article.published_at || readingMinutes" class="article-reading-meta">
+                <time v-if="article.published_at" :datetime="article.published_at">
+                    <span class="sr-only">Опубликовано: </span
+                    >{{ formatPublicationDate(article.published_at) }}
+                </time>
+                <span v-if="article.published_at && readingMinutes" aria-hidden="true">·</span>
+                <span v-if="readingMinutes" class="article-reading-duration">
+                    <span class="sr-only">Время чтения: </span>≈ {{ readingMinutes }} мин
+                </span>
+            </span>
             <time
                 v-if="
                     article.edition_published_at &&
@@ -70,7 +77,6 @@
                 ><strong>Проверено</strong>
                 {{ formatPublicationDate(profile.classification.checked_on + 'T12:00:00') }}</time
             >
-            <span v-if="readingMinutes"><strong>Чтение</strong> ≈ {{ readingMinutes }} мин</span>
         </div>
         <div v-if="keywords.length" class="article-sheet__keywords" aria-label="Ключевые слова">
             <span v-for="keyword in keywords" :key="keyword" class="article-sheet__keyword">{{
