@@ -62,6 +62,7 @@ def check(browser,origin,width,shots,before):
             elif req.method=='PUT':
                 data=req.post_data_json;draft.update(title=data['title'],content=data['content'],version=draft['version']+1);reply(draft)
             else:reply({'detail':'Синтетическое ограничение'},404)
+        elif path=='/api/editor/settings/entry':reply({'enabled':False,'path':ENTRY,'version':None})
         elif path=='/api/editor/settings':
             if req.method=='PUT':
                 payload=req.post_data_json;settings_writes.append(payload);assert payload['expected_version']==settings['version']
@@ -115,10 +116,11 @@ def check(browser,origin,width,shots,before):
         assert heights['Оформление']<=1100,heights
         page.get_by_label('Название сайта',exact=True).fill('Локальное название');tab('Главная и SEO');page.get_by_label('SEO-заголовок главной',exact=True).fill('');tab('Меню');page.get_by_role('button',name='Сохранить настройки',exact=True).click();expect(page.get_by_role('tab',name='Главная и SEO',exact=True)).to_have_attribute('aria-selected','true');expect(page.get_by_label('SEO-заголовок главной',exact=True)).to_be_focused();assert not settings_writes;expect(page.get_by_role('alert')).to_contain_text('Заполните обязательное поле')
         page.get_by_label('SEO-заголовок главной',exact=True).fill('Локальный SEO');expect(page.get_by_role('alert')).to_have_count(0);tab('Подвал');page.get_by_label('Название в подвале',exact=True).fill('Локальный подвал');tab('Оформление');expect(page.get_by_label('Название сайта',exact=True)).to_have_value('Локальное название');assert len([x for x in seen if x[1]=='/api/editor/settings'])==counts
-        for name in ('Логотип','Главная и SEO','Меню','Подвал','Редакция','Страницы'):
+        for name in ('Логотип','Главная и SEO','Меню','Подвал','Редакция','Страницы','Адрес входа'):
             tab(name);heights[name]=page.evaluate('document.documentElement.scrollHeight');assert page.locator('[role=tabpanel]:visible').count()==1;fit()
             if name in ('Главная и SEO','Меню','Страницы'):shot('settings-'+{'Главная и SEO':'home','Меню':'menu','Страницы':'pages'}[name])
-        page.get_by_role('tab',name='Страницы',exact=True).focus();page.keyboard.press('Home');expect(page.get_by_role('tab',name='Оформление',exact=True)).to_be_focused()
+        expect(page.get_by_text('Изменение из панели пока недоступно:',exact=False)).to_be_visible();assert len([x for x in seen if x[1]=='/api/editor/settings/entry'])==1
+        page.get_by_role('tab',name='Адрес входа',exact=True).focus();page.keyboard.press('Home');expect(page.get_by_role('tab',name='Оформление',exact=True)).to_be_focused()
         settings_mode['mode']='fail';page.get_by_role('button',name='Сохранить настройки',exact=True).click();expect(page.get_by_text('Стендовая ошибка 503',exact=True)).to_be_visible();expect(page.get_by_label('Название сайта',exact=True)).to_have_value('Локальное название');assert len(settings_writes)==1
         settings_mode['mode']='hold';page.get_by_role('button',name='Сохранить настройки',exact=True).click()
         for _ in range(30):

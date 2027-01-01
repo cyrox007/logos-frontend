@@ -36,364 +36,457 @@
             <p v-if="activeTab !== 'pages' && pageSaveNotice" role="status">{{ pageSaveNotice }}</p>
             <p v-if="activeTab !== 'pages' && pageError" role="alert">{{ pageError }}</p>
             <p v-if="activeTab !== 'pages' && pageSaveError" role="alert">{{ pageSaveError }}</p>
-            <form
+            <p v-if="activeTab !== 'entry' && entryAccessDenied && entryError" role="alert">
+                {{ entryError }}
+            </p>
+            <section
                 v-if="values"
-                v-show="generalTab"
-                class="settings-form"
-                novalidate
-                @input="clearValidation"
-                @change="clearValidation"
-                @submit.prevent="saveValidatedSettings"
-            >
-                <section
-                    id="editor-panel-appearance"
-                    v-show="activeTab === 'appearance'"
-                    role="tabpanel"
-                    aria-labelledby="editor-tab-appearance"
-                    data-settings-tab="appearance"
-                    class="settings-tab-panel"
-                >
-                    <h2>Оформление и контакты</h2>
-                    <label
-                        v-for="field in fields.filter(field => field.group === 'appearance')"
-                        :key="field.key"
-                        >{{ field.label
-                        }}<input
-                            v-model="values[field.key]"
-                            :maxlength="field.max"
-                            :required="field.required"
-                    /></label>
-                </section>
-                <section
-                    id="editor-panel-home"
-                    v-show="activeTab === 'home'"
-                    role="tabpanel"
-                    aria-labelledby="editor-tab-home"
-                    data-settings-tab="home"
-                    class="settings-tab-panel"
-                >
-                    <h2>Главная и SEO</h2>
-                    <label
-                        v-for="field in fields.filter(field => field.group === 'home')"
-                        :key="field.key"
-                        >{{ field.label
-                        }}<input
-                            v-model="values[field.key]"
-                            :maxlength="field.max"
-                            :required="field.required"
-                    /></label>
-                    <label
-                        >Последних материалов на главной<input
-                            v-model.number="values.home_latest_limit"
-                            type="number"
-                            min="1"
-                            max="12"
-                    /></label>
-                    <fieldset>
-                        <legend>Рекомендуемые материалы на главной</legend>
-                        <label
-                            >Поиск опубликованных материалов<input
-                                v-model="featuredQuery"
-                                maxlength="160"
-                        /></label>
-                        <button
-                            class="button button--outline"
-                            type="button"
-                            @click="searchFeatured"
-                        >
-                            Найти материалы
-                        </button>
-                        <div v-for="row in featuredResults" :key="row.id" class="settings-row">
-                            <span>{{ row.title }}</span
-                            ><button
-                                type="button"
-                                class="button button--outline"
-                                :disabled="
-                                    values.home_featured_ids.includes(row.id) ||
-                                    values.home_featured_ids.length >= 12
-                                "
-                                @click="
-                                    values.home_featured_ids.push(row.id);
-                                    featuredLabels[row.id] = row.title;
-                                "
-                            >
-                                Добавить
-                            </button>
-                        </div>
-                        <ol>
-                            <li v-for="(id, index) in values.home_featured_ids" :key="id">
-                                {{ featuredLabels[id] || 'Выбранный материал' }}
-                                <button
-                                    type="button"
-                                    class="button button--outline"
-                                    :disabled="index === 0"
-                                    @click="moveFeatured(index, -1)"
-                                >
-                                    ↑</button
-                                ><button
-                                    type="button"
-                                    class="button button--outline"
-                                    :disabled="index === values.home_featured_ids.length - 1"
-                                    @click="moveFeatured(index, 1)"
-                                >
-                                    ↓</button
-                                ><button
-                                    type="button"
-                                    class="button button--outline"
-                                    @click="values.home_featured_ids.splice(index, 1)"
-                                >
-                                    Убрать
-                                </button>
-                            </li>
-                        </ol>
-                    </fieldset>
-                </section>
-                <section
-                    id="editor-panel-menu"
-                    v-show="activeTab === 'menu'"
-                    role="tabpanel"
-                    aria-labelledby="editor-tab-menu"
-                    data-settings-tab="menu"
-                    class="settings-tab-panel"
-                >
-                    <h2>Главное меню</h2>
-                    <fieldset v-for="key in ['menu']" :key="key">
-                        <legend>{{ key === 'menu' ? 'Главное меню' : 'Меню подвала' }}</legend>
-                        <label
-                            ><input
-                                type="checkbox"
-                                :checked="values[key] === null"
-                                @change="
-                                    values[key] = $event.target.checked
-                                        ? null
-                                        : defaultMenu.map(row => ({ ...row }))
-                                "
-                            />
-                            Стандартное меню</label
-                        >
-                        <template v-if="values[key] !== null">
-                            <div
-                                v-for="(row, index) in values[key]"
-                                :key="index"
-                                class="settings-row"
-                            >
-                                <label
-                                    >Название<input v-model="row.label" required maxlength="70"
-                                /></label>
-                                <label
-                                    >Внутренний адрес<input
-                                        v-model="row.path"
-                                        required
-                                        maxlength="126"
-                                /></label>
-                                <button
-                                    class="button button--outline"
-                                    type="button"
-                                    @click="values[key].splice(index, 1)"
-                                >
-                                    Убрать
-                                </button>
-                            </div>
-                            <button
-                                class="button button--outline"
-                                type="button"
-                                :disabled="values[key].length >= 12"
-                                @click="values[key].push({ label: '', path: '' })"
-                            >
-                                Добавить пункт
-                            </button>
-                        </template>
-                    </fieldset>
-                </section>
-                <section
-                    id="editor-panel-footer"
-                    v-show="activeTab === 'footer'"
-                    role="tabpanel"
-                    aria-labelledby="editor-tab-footer"
-                    data-settings-tab="footer"
-                    class="settings-tab-panel"
-                >
-                    <h2>Подвал сайта</h2>
-                    <label
-                        v-for="field in fields.filter(field => field.group === 'footer')"
-                        :key="field.key"
-                        >{{ field.label
-                        }}<input
-                            v-model="values[field.key]"
-                            :maxlength="field.max"
-                            :required="field.required"
-                    /></label>
-                    <fieldset v-for="key in ['footer_menu']" :key="key">
-                        <legend>{{ key === 'menu' ? 'Главное меню' : 'Меню подвала' }}</legend>
-                        <label
-                            ><input
-                                type="checkbox"
-                                :checked="values[key] === null"
-                                @change="
-                                    values[key] = $event.target.checked
-                                        ? null
-                                        : defaultMenu.map(row => ({ ...row }))
-                                "
-                            />
-                            Стандартное меню</label
-                        >
-                        <template v-if="values[key] !== null">
-                            <div
-                                v-for="(row, index) in values[key]"
-                                :key="index"
-                                class="settings-row"
-                            >
-                                <label
-                                    >Название<input v-model="row.label" required maxlength="70"
-                                /></label>
-                                <label
-                                    >Внутренний адрес<input
-                                        v-model="row.path"
-                                        required
-                                        maxlength="126"
-                                /></label>
-                                <button
-                                    class="button button--outline"
-                                    type="button"
-                                    @click="values[key].splice(index, 1)"
-                                >
-                                    Убрать
-                                </button>
-                            </div>
-                            <button
-                                class="button button--outline"
-                                type="button"
-                                :disabled="values[key].length >= 12"
-                                @click="values[key].push({ label: '', path: '' })"
-                            >
-                                Добавить пункт
-                            </button>
-                        </template>
-                    </fieldset>
-                </section>
-                <section
-                    id="editor-panel-editorial"
-                    v-show="activeTab === 'editorial'"
-                    role="tabpanel"
-                    aria-labelledby="editor-tab-editorial"
-                    data-settings-tab="editorial"
-                    class="settings-tab-panel"
-                >
-                    <h2>Редакционная работа</h2>
-                    <label
-                        ><input v-model="values.editorial_review_required" type="checkbox" />
-                        Обязательная редакционная проверка</label
-                    >
-                </section>
-                <button type="submit" class="button button--primary" :disabled="busy">
-                    Сохранить настройки
-                </button>
-            </form>
-            <form
-                v-if="values"
-                v-show="activeTab === 'logo'"
-                id="editor-panel-logo"
+                v-show="activeTab === 'entry'"
+                id="editor-panel-entry"
                 role="tabpanel"
-                aria-labelledby="editor-tab-logo"
+                aria-labelledby="editor-tab-entry"
                 class="settings-form"
-                @submit.prevent="saveLogo"
             >
-                <h2>Изображение логотипа</h2>
-                <p>
-                    Выберите подготовленное изображение из действующей медиатеки и явно подтвердите
-                    публичное отображение.
-                </p>
-                <button class="button button--outline" type="button" @click="loadMedia(false)">
-                    Загрузить изображения
-                </button>
-                <label
-                    >Файл<select v-model="logoAsset">
-                        <option :value="null">Без изображения (текстовый логотип)</option>
-                        <option
-                            v-if="logoAsset && !media.some(row => row.id === logoAsset)"
-                            :value="logoAsset"
-                        >
-                            Текущее изображение
-                        </option>
-                        <option v-for="row in media" :key="row.id" :value="row.id">
-                            {{ row.name }}
-                        </option>
-                    </select></label
-                >
+                <h2 id="editor-entry-heading">Адрес входа редакции</h2>
+                <p v-if="entryLoading" role="status">Проверяем редакционный адрес…</p>
+                <p v-if="entryError" role="alert">{{ entryError }}</p>
                 <button
-                    v-if="mediaCursor"
-                    class="button button--outline"
+                    v-if="entryError"
                     type="button"
-                    @click="loadMedia(true)"
+                    class="button button--outline"
+                    :disabled="entryBusy || entryLoading"
+                    @click="loadEntry"
                 >
-                    Ещё изображения
+                    Повторно запросить адрес
                 </button>
-                <label>Альтернативный текст<input v-model="logoAlt" maxlength="300" /></label>
-                <label
-                    ><input v-model="logoConfirmed" type="checkbox" /> Подтверждаю публикацию этого
-                    логотипа</label
-                >
-                <button
-                    class="button button--primary"
-                    type="submit"
-                    :disabled="busy || !logoConfirmed"
-                >
-                    Сохранить логотип
-                </button>
-            </form>
-            <form
-                v-if="values"
-                v-show="activeTab === 'pages'"
-                id="editor-panel-pages"
-                role="tabpanel"
-                aria-labelledby="editor-tab-pages"
-                class="settings-form"
-                @submit.prevent="savePage"
-            >
-                <h2>Информационные страницы</h2>
-                <label
-                    >Страница<select v-model="selected" @change="selectPage">
-                        <option value="">Новая страница</option>
-                        <option v-for="row in pages" :key="row.slug" :value="row.slug">
-                            {{ row.title }} · {{ row.slug }}
-                        </option>
-                    </select></label
-                >
-                <p v-if="pageLoading" role="status">Загружаем выбранную страницу…</p>
-                <AsyncState
-                    v-if="pageError"
-                    type="error"
-                    title="Страница не загружена"
-                    :message="pageError"
-                    action-label="Повторить загрузку"
-                    @action="selectPage"
-                />
-                <p v-if="pageSaveNotice" role="status">{{ pageSaveNotice }}</p>
-                <p v-if="pageSaveError" role="alert">{{ pageSaveError }}</p>
-                <fieldset :disabled="!pageReady" class="page-fields">
-                    <label
-                        >Адрес<input
-                            v-model="page.slug"
-                            :readonly="!!selected || pageSavingHere"
-                            required
-                            maxlength="120"
-                            pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                    /></label>
-                    <label>Название<input v-model="page.title" required maxlength="200" /></label>
-                    <label>SEO-заголовок<input v-model="page.seo_title" maxlength="255" /></label>
-                    <label
-                        >SEO-описание<textarea v-model="page.seo_description" maxlength="500" />
-                    </label>
-                    <label>Текст<textarea v-model="page.text" maxlength="20000" rows="8" /></label>
-                    <label
-                        ><input v-model="page.is_published" type="checkbox" /> Опубликовать на
-                        сайте</label
+                <template v-if="entryConfig">
+                    <p>
+                        Действующий путь: <code>{{ entryConfig.path }}</code>
+                    </p>
+                    <p v-if="!entryConfig.enabled">
+                        Изменение из панели пока недоступно: нужна однократная настройка сервера.
+                    </p>
+                    <form v-else class="entry-form" @submit.prevent="saveEntry">
+                        <p>
+                            Новый путь заменит старый. Сохраните его в закладках. Смена адреса не
+                            заменяет пароль и права доступа.
+                        </p>
+                        <label>
+                            Новый адрес
+                            <input
+                                v-model="entryDraft"
+                                autocomplete="off"
+                                spellcheck="false"
+                                maxlength="65"
+                                required
+                                :disabled="entryBusy || entryLoading"
+                                @input="entryConfirmed = false"
+                            />
+                        </label>
+                        <p v-if="entryDraft && !entryValid" role="status">
+                            Используйте / и один сегмент из 3–64 строчных латинских букв, цифр и
+                            дефисов. Служебные и публичные адреса заняты.
+                        </p>
+                        <label>
+                            <input
+                                v-model="entryConfirmed"
+                                type="checkbox"
+                                :disabled="entryBusy || entryLoading"
+                            />
+                            Подтверждаю: прежний адрес перестанет работать, новый нужно сохранить.
+                        </label>
+                        <p v-if="otherUnsaved" role="status">
+                            Сначала сохраните другие изменения на этой странице.
+                        </p>
+                        <button
+                            type="submit"
+                            class="button button--primary"
+                            :disabled="!entryCanSave"
+                        >
+                            {{ entryBusy ? 'Сохраняем адрес…' : 'Изменить адрес входа' }}
+                        </button>
+                    </form>
+                    <button
+                        v-if="entryMoved"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="entryBusy || busy || otherUnsaved || pageLoading"
+                        @click="openCurrentEntry"
                     >
-                </fieldset>
-                <button type="submit" class="button button--primary" :disabled="busy || !pageReady">
-                    Сохранить страницу
-                </button>
-            </form>
+                        Перейти к действующему адресу
+                    </button>
+                </template>
+            </section>
+            <fieldset class="settings-guard" :disabled="entryBusy">
+                <form
+                    v-if="values"
+                    v-show="generalTab"
+                    class="settings-form"
+                    novalidate
+                    @input="clearValidation"
+                    @change="clearValidation"
+                    @submit.prevent="saveValidatedSettings"
+                >
+                    <section
+                        id="editor-panel-appearance"
+                        v-show="activeTab === 'appearance'"
+                        role="tabpanel"
+                        aria-labelledby="editor-tab-appearance"
+                        data-settings-tab="appearance"
+                        class="settings-tab-panel"
+                    >
+                        <h2>Оформление и контакты</h2>
+                        <label
+                            v-for="field in fields.filter(field => field.group === 'appearance')"
+                            :key="field.key"
+                            >{{ field.label
+                            }}<input
+                                v-model="values[field.key]"
+                                :maxlength="field.max"
+                                :required="field.required"
+                        /></label>
+                    </section>
+                    <section
+                        id="editor-panel-home"
+                        v-show="activeTab === 'home'"
+                        role="tabpanel"
+                        aria-labelledby="editor-tab-home"
+                        data-settings-tab="home"
+                        class="settings-tab-panel"
+                    >
+                        <h2>Главная и SEO</h2>
+                        <label
+                            v-for="field in fields.filter(field => field.group === 'home')"
+                            :key="field.key"
+                            >{{ field.label
+                            }}<input
+                                v-model="values[field.key]"
+                                :maxlength="field.max"
+                                :required="field.required"
+                        /></label>
+                        <label
+                            >Последних материалов на главной<input
+                                v-model.number="values.home_latest_limit"
+                                type="number"
+                                min="1"
+                                max="12"
+                        /></label>
+                        <fieldset>
+                            <legend>Рекомендуемые материалы на главной</legend>
+                            <label
+                                >Поиск опубликованных материалов<input
+                                    v-model="featuredQuery"
+                                    maxlength="160"
+                            /></label>
+                            <button
+                                class="button button--outline"
+                                type="button"
+                                @click="searchFeatured"
+                            >
+                                Найти материалы
+                            </button>
+                            <div v-for="row in featuredResults" :key="row.id" class="settings-row">
+                                <span>{{ row.title }}</span
+                                ><button
+                                    type="button"
+                                    class="button button--outline"
+                                    :disabled="
+                                        values.home_featured_ids.includes(row.id) ||
+                                        values.home_featured_ids.length >= 12
+                                    "
+                                    @click="
+                                        values.home_featured_ids.push(row.id);
+                                        featuredLabels[row.id] = row.title;
+                                    "
+                                >
+                                    Добавить
+                                </button>
+                            </div>
+                            <ol>
+                                <li v-for="(id, index) in values.home_featured_ids" :key="id">
+                                    {{ featuredLabels[id] || 'Выбранный материал' }}
+                                    <button
+                                        type="button"
+                                        class="button button--outline"
+                                        :disabled="index === 0"
+                                        @click="moveFeatured(index, -1)"
+                                    >
+                                        ↑</button
+                                    ><button
+                                        type="button"
+                                        class="button button--outline"
+                                        :disabled="index === values.home_featured_ids.length - 1"
+                                        @click="moveFeatured(index, 1)"
+                                    >
+                                        ↓</button
+                                    ><button
+                                        type="button"
+                                        class="button button--outline"
+                                        @click="values.home_featured_ids.splice(index, 1)"
+                                    >
+                                        Убрать
+                                    </button>
+                                </li>
+                            </ol>
+                        </fieldset>
+                    </section>
+                    <section
+                        id="editor-panel-menu"
+                        v-show="activeTab === 'menu'"
+                        role="tabpanel"
+                        aria-labelledby="editor-tab-menu"
+                        data-settings-tab="menu"
+                        class="settings-tab-panel"
+                    >
+                        <h2>Главное меню</h2>
+                        <fieldset v-for="key in ['menu']" :key="key">
+                            <legend>{{ key === 'menu' ? 'Главное меню' : 'Меню подвала' }}</legend>
+                            <label
+                                ><input
+                                    type="checkbox"
+                                    :checked="values[key] === null"
+                                    @change="
+                                        values[key] = $event.target.checked
+                                            ? null
+                                            : defaultMenu.map(row => ({ ...row }))
+                                    "
+                                />
+                                Стандартное меню</label
+                            >
+                            <template v-if="values[key] !== null">
+                                <div
+                                    v-for="(row, index) in values[key]"
+                                    :key="index"
+                                    class="settings-row"
+                                >
+                                    <label
+                                        >Название<input v-model="row.label" required maxlength="70"
+                                    /></label>
+                                    <label
+                                        >Внутренний адрес<input
+                                            v-model="row.path"
+                                            required
+                                            maxlength="126"
+                                    /></label>
+                                    <button
+                                        class="button button--outline"
+                                        type="button"
+                                        @click="values[key].splice(index, 1)"
+                                    >
+                                        Убрать
+                                    </button>
+                                </div>
+                                <button
+                                    class="button button--outline"
+                                    type="button"
+                                    :disabled="values[key].length >= 12"
+                                    @click="values[key].push({ label: '', path: '' })"
+                                >
+                                    Добавить пункт
+                                </button>
+                            </template>
+                        </fieldset>
+                    </section>
+                    <section
+                        id="editor-panel-footer"
+                        v-show="activeTab === 'footer'"
+                        role="tabpanel"
+                        aria-labelledby="editor-tab-footer"
+                        data-settings-tab="footer"
+                        class="settings-tab-panel"
+                    >
+                        <h2>Подвал сайта</h2>
+                        <label
+                            v-for="field in fields.filter(field => field.group === 'footer')"
+                            :key="field.key"
+                            >{{ field.label
+                            }}<input
+                                v-model="values[field.key]"
+                                :maxlength="field.max"
+                                :required="field.required"
+                        /></label>
+                        <fieldset v-for="key in ['footer_menu']" :key="key">
+                            <legend>{{ key === 'menu' ? 'Главное меню' : 'Меню подвала' }}</legend>
+                            <label
+                                ><input
+                                    type="checkbox"
+                                    :checked="values[key] === null"
+                                    @change="
+                                        values[key] = $event.target.checked
+                                            ? null
+                                            : defaultMenu.map(row => ({ ...row }))
+                                    "
+                                />
+                                Стандартное меню</label
+                            >
+                            <template v-if="values[key] !== null">
+                                <div
+                                    v-for="(row, index) in values[key]"
+                                    :key="index"
+                                    class="settings-row"
+                                >
+                                    <label
+                                        >Название<input v-model="row.label" required maxlength="70"
+                                    /></label>
+                                    <label
+                                        >Внутренний адрес<input
+                                            v-model="row.path"
+                                            required
+                                            maxlength="126"
+                                    /></label>
+                                    <button
+                                        class="button button--outline"
+                                        type="button"
+                                        @click="values[key].splice(index, 1)"
+                                    >
+                                        Убрать
+                                    </button>
+                                </div>
+                                <button
+                                    class="button button--outline"
+                                    type="button"
+                                    :disabled="values[key].length >= 12"
+                                    @click="values[key].push({ label: '', path: '' })"
+                                >
+                                    Добавить пункт
+                                </button>
+                            </template>
+                        </fieldset>
+                    </section>
+                    <section
+                        id="editor-panel-editorial"
+                        v-show="activeTab === 'editorial'"
+                        role="tabpanel"
+                        aria-labelledby="editor-tab-editorial"
+                        data-settings-tab="editorial"
+                        class="settings-tab-panel"
+                    >
+                        <h2>Редакционная работа</h2>
+                        <label
+                            ><input v-model="values.editorial_review_required" type="checkbox" />
+                            Обязательная редакционная проверка</label
+                        >
+                    </section>
+                    <button type="submit" class="button button--primary" :disabled="busy">
+                        Сохранить настройки
+                    </button>
+                </form>
+                <form
+                    v-if="values"
+                    v-show="activeTab === 'logo'"
+                    id="editor-panel-logo"
+                    role="tabpanel"
+                    aria-labelledby="editor-tab-logo"
+                    class="settings-form"
+                    @submit.prevent="saveLogo"
+                >
+                    <h2>Изображение логотипа</h2>
+                    <p>
+                        Выберите подготовленное изображение из действующей медиатеки и явно
+                        подтвердите публичное отображение.
+                    </p>
+                    <button class="button button--outline" type="button" @click="loadMedia(false)">
+                        Загрузить изображения
+                    </button>
+                    <label
+                        >Файл<select v-model="logoAsset">
+                            <option :value="null">Без изображения (текстовый логотип)</option>
+                            <option
+                                v-if="logoAsset && !media.some(row => row.id === logoAsset)"
+                                :value="logoAsset"
+                            >
+                                Текущее изображение
+                            </option>
+                            <option v-for="row in media" :key="row.id" :value="row.id">
+                                {{ row.name }}
+                            </option>
+                        </select></label
+                    >
+                    <button
+                        v-if="mediaCursor"
+                        class="button button--outline"
+                        type="button"
+                        @click="loadMedia(true)"
+                    >
+                        Ещё изображения
+                    </button>
+                    <label>Альтернативный текст<input v-model="logoAlt" maxlength="300" /></label>
+                    <label
+                        ><input v-model="logoConfirmed" type="checkbox" /> Подтверждаю публикацию
+                        этого логотипа</label
+                    >
+                    <button
+                        class="button button--primary"
+                        type="submit"
+                        :disabled="busy || !logoConfirmed"
+                    >
+                        Сохранить логотип
+                    </button>
+                </form>
+                <form
+                    v-if="values"
+                    v-show="activeTab === 'pages'"
+                    id="editor-panel-pages"
+                    role="tabpanel"
+                    aria-labelledby="editor-tab-pages"
+                    class="settings-form"
+                    @submit.prevent="savePage"
+                >
+                    <h2>Информационные страницы</h2>
+                    <label
+                        >Страница<select v-model="selected" @change="selectPage">
+                            <option value="">Новая страница</option>
+                            <option v-for="row in pages" :key="row.slug" :value="row.slug">
+                                {{ row.title }} · {{ row.slug }}
+                            </option>
+                        </select></label
+                    >
+                    <p v-if="pageLoading" role="status">Загружаем выбранную страницу…</p>
+                    <AsyncState
+                        v-if="pageError"
+                        type="error"
+                        title="Страница не загружена"
+                        :message="pageError"
+                        action-label="Повторить загрузку"
+                        @action="selectPage"
+                    />
+                    <p v-if="pageSaveNotice" role="status">{{ pageSaveNotice }}</p>
+                    <p v-if="pageSaveError" role="alert">{{ pageSaveError }}</p>
+                    <fieldset :disabled="!pageReady" class="page-fields">
+                        <label
+                            >Адрес<input
+                                v-model="page.slug"
+                                :readonly="!!selected || pageSavingHere"
+                                required
+                                maxlength="120"
+                                pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                        /></label>
+                        <label
+                            >Название<input v-model="page.title" required maxlength="200"
+                        /></label>
+                        <label
+                            >SEO-заголовок<input v-model="page.seo_title" maxlength="255"
+                        /></label>
+                        <label
+                            >SEO-описание<textarea v-model="page.seo_description" maxlength="500" />
+                        </label>
+                        <label
+                            >Текст<textarea v-model="page.text" maxlength="20000" rows="8" />
+                        </label>
+                        <label
+                            ><input v-model="page.is_published" type="checkbox" /> Опубликовать на
+                            сайте</label
+                        >
+                    </fieldset>
+                    <button
+                        type="submit"
+                        class="button button--primary"
+                        :disabled="busy || !pageReady"
+                    >
+                        Сохранить страницу
+                    </button>
+                </form>
+            </fieldset>
         </main>
     </EditorShell>
 </template>
@@ -403,6 +496,13 @@ import EditorTabs from '@/components/editor/EditorTabs.vue';
 import { firstInvalidField, editorValidationMessage } from '@/domain/editor-form-validation.mjs';
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeRouteLeave } from 'vue-router';
+import { resolveEditorEntryPath } from '@/domain/editor-entry-path.mjs';
+import {
+    parseEditorEntrySetting,
+    editorEntryTarget,
+    confirmedEditorEntryTarget
+} from '@/domain/editor-entry-setting.mjs';
 import PageBreadcrumbs from '@/components/ui/PageBreadcrumbs.vue';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import { defaultMenu, loadSiteSettings } from '@/domain/site-settings';
@@ -426,7 +526,8 @@ const settingsTabs = [
     { id: 'menu', label: 'Меню' },
     { id: 'footer', label: 'Подвал' },
     { id: 'editorial', label: 'Редакция' },
-    { id: 'pages', label: 'Страницы' }
+    { id: 'pages', label: 'Страницы' },
+    { id: 'entry', label: 'Адрес входа' }
 ];
 const validationError = ref('');
 let invalidField = null;
@@ -437,7 +538,7 @@ function clearValidation(event) {
     }
 }
 const activeTab = ref('appearance');
-const generalTab = computed(() => !['logo', 'pages'].includes(activeTab.value));
+const generalTab = computed(() => !['logo', 'pages', 'entry'].includes(activeTab.value));
 const settingsSaved = ref('');
 const logoSaved = ref('');
 const pageSaved = ref('');
@@ -525,6 +626,106 @@ function applyLogo(result) {
     logoSaved.value = snapshot([logoAsset.value, logoAlt.value]);
 }
 const editorShell = ref(null);
+const entryConfig = ref(null);
+const entryDraft = ref('');
+const entryConfirmed = ref(false);
+const entryError = ref('');
+const entryAccessDenied = ref(false);
+const entryBusy = ref(false);
+const entryLoading = ref(false);
+let entryGeneration = 0;
+const otherUnsaved = computed(() => settingsDirty.value || logoDirty.value || pageDirty.value);
+const entryValid = computed(
+    () => !!entryDraft.value && resolveEditorEntryPath(entryDraft.value) === entryDraft.value
+);
+const entryMoved = computed(
+    () => entryConfig.value && !window.location.pathname.startsWith(entryConfig.value.path + '/')
+);
+const entryCanSave = computed(
+    () =>
+        entryConfig.value?.enabled &&
+        entryValid.value &&
+        entryDraft.value !== entryConfig.value.path &&
+        entryConfirmed.value &&
+        !entryBusy.value &&
+        !entryLoading.value &&
+        !busy.value &&
+        !pageLoading.value &&
+        !otherUnsaved.value
+);
+function clearEntry() {
+    entryGeneration++;
+    entryConfig.value = null;
+    entryDraft.value = '';
+    entryConfirmed.value = false;
+    entryLoading.value = false;
+}
+async function loadEntry() {
+    if (entryBusy.value) return;
+    const generation = ++entryGeneration;
+    entryLoading.value = true;
+    entryError.value = '';
+    entryAccessDenied.value = false;
+    entryConfirmed.value = false;
+    try {
+        const result = parseEditorEntrySetting(await request('settings/entry'));
+        if (disposed || generation !== entryGeneration) return;
+        entryConfig.value = result;
+        entryDraft.value = result.path;
+    } catch (e) {
+        if (disposed || generation !== entryGeneration) return;
+        entryConfig.value = null;
+        entryError.value =
+            e.status === 404
+                ? 'Сервер пока не поддерживает изменение адреса из панели.'
+                : 'Не удалось получить редакционный адрес. Повторите запрос.';
+    } finally {
+        if (!disposed && generation === entryGeneration) entryLoading.value = false;
+    }
+}
+function openCurrentEntry() {
+    if (
+        !entryConfig.value ||
+        busy.value ||
+        entryBusy.value ||
+        pageLoading.value ||
+        otherUnsaved.value
+    )
+        return;
+    window.location.assign(editorEntryTarget(entryConfig.value));
+}
+async function saveEntry() {
+    if (!entryCanSave.value) return;
+    const submitted = {
+        path: entryDraft.value,
+        expected_version: entryConfig.value.version,
+        confirm: true
+    };
+    const generation = ++entryGeneration;
+    entryBusy.value = true;
+    entryError.value = '';
+    entryAccessDenied.value = false;
+    try {
+        const result = await request('settings/entry', 'PUT', submitted);
+        if (disposed || generation !== entryGeneration) return;
+        const target = confirmedEditorEntryTarget(result, submitted);
+        entryConfig.value = parseEditorEntrySetting(result);
+        entryConfirmed.value = false;
+        window.location.assign(target);
+    } catch (e) {
+        if (disposed || generation !== entryGeneration) return;
+        entryConfirmed.value = false;
+        entryConfig.value = null;
+        entryError.value =
+            e.status === 409
+                ? 'Адрес уже изменился. Повторно запросите действующий адрес.'
+                : 'Изменение не подтверждено. Не закрывайте страницу: повторно запросите действующий адрес.';
+    } finally {
+        if (!disposed) entryBusy.value = false;
+    }
+}
+onBeforeRouteLeave(() => !entryBusy.value);
+
 async function loadMedia(more) {
     try {
         const result = await request(
@@ -585,9 +786,23 @@ async function request(path, method = 'GET', body) {
         headers: body ? { 'Content-Type': 'application/json' } : {},
         body: body ? JSON.stringify(body) : undefined
     });
-    if ([401, 403].includes(response.status)) editorShell.value?.invalidate();
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || 'Недостаточно полномочий');
+    if ([401, 403].includes(response.status)) {
+        editorShell.value?.invalidate();
+        clearEntry();
+        if (path === 'settings/entry') {
+            entryAccessDenied.value = true;
+            entryError.value =
+                response.status === 401
+                    ? 'Сеанс редакции истёк. Войдите снова перед изменением адреса.'
+                    : 'Недостаточно прав для изменения адреса. Повторно войдите с правами администратора.';
+        }
+    }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        const failure = new Error(result.detail || 'Недостаточно полномочий');
+        failure.status = response.status;
+        throw failure;
+    }
     return result;
 }
 function reloadSettings() {
@@ -612,12 +827,13 @@ async function load() {
             (settings.featured_materials || []).map(row => [row.id, row.title])
         );
         pages.value = p.items;
+        await loadEntry();
     } catch (e) {
         error.value = e.message;
     }
 }
 async function perform(fn) {
-    if (busy.value) return;
+    if (busy.value || entryBusy.value) return;
     busy.value = true;
     error.value = '';
     message.value = '';
@@ -689,7 +905,7 @@ async function selectPage() {
     }
 }
 async function savePage() {
-    if (busy.value || !pageReady.value) return;
+    if (busy.value || entryBusy.value || !pageReady.value) return;
     const generation = pageGeneration.value;
     const selection = selected.value;
     // Capture one identity and content/version for the write. A subsequent
@@ -756,10 +972,21 @@ async function savePage() {
 onBeforeUnmount(() => {
     disposed = true;
     pageGeneration.value++;
+    clearEntry();
 });
 onMounted(load);
 </script>
 <style scoped>
+.settings-guard {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+}
+.entry-form {
+    display: grid;
+    gap: 8px;
+}
 .settings-form {
     display: grid;
     gap: 1rem;

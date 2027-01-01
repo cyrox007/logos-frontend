@@ -74,6 +74,10 @@ jobs:
         if: matrix.editor == '1'
         run: python scripts/smoke-editor-shell.py --dist dist --port 19473 --screenshots editor-shell-screenshots
 
+      - name: Проверить изменение адреса входа из настроек редакции
+        if: matrix.editor == '1'
+        run: python scripts/smoke-entry-setting.py --dist dist --port 19473
+
       - uses: actions/upload-artifact@v4
         if: matrix.editor == '1' && success()
         with:
