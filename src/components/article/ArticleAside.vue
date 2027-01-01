@@ -1,5 +1,9 @@
 <template>
-    <aside class="article-aside" aria-label="Навигация по материалу">
+    <aside
+        class="article-aside"
+        :class="{ 'has-open-bookmarks': bookmarksExpanded }"
+        aria-label="Навигация по материалу"
+    >
         <ArticleReadingTools
             v-if="canBookmark"
             :expanded="bookmarksExpanded"
@@ -24,12 +28,19 @@
                 type="button"
                 class="article-aside__toc-toggle"
                 :aria-expanded="expanded"
+                :aria-label="expanded ? 'Закрыть оглавление' : 'Оглавление'"
                 aria-controls="article-contents-nav"
                 @click="toggleToc"
             >
-                {{ expanded ? 'Закрыть оглавление' : 'Оглавление' }}
+                {{ expanded ? 'Закрыть' : 'Оглавление' }}
             </button>
-            <nav id="article-contents-nav" ref="nav" aria-label="Оглавление статьи">
+            <nav
+                id="article-contents-nav"
+                ref="nav"
+                aria-label="Оглавление статьи"
+                :inert="mobile && !expanded"
+                :aria-hidden="mobile && !expanded ? 'true' : undefined"
+            >
                 <a
                     v-for="item in tocItems"
                     :key="item.id"
@@ -74,14 +85,31 @@ export default {
         'bookmark-open'
     ],
     data() {
-        return { expanded: false, bookmarksExpanded: false };
+        return { expanded: false, bookmarksExpanded: false, mobile: false };
     },
     watch: {
         activeId() {
             if (!this.$refs.toggle?.offsetWidth) this.revealCurrent();
         }
     },
+    mounted() {
+        this.mobileQuery = window.matchMedia('(max-width: 950px)');
+        this.updateMobile();
+        this.mobileQuery.addEventListener('change', this.updateMobile);
+    },
+    beforeUnmount() {
+        this.mobileQuery?.removeEventListener('change', this.updateMobile);
+    },
     methods: {
+        updateMobile() {
+            const mobile = this.mobileQuery.matches;
+            if (mobile && !this.mobile) {
+                this.expanded = false;
+                if (this.$refs.nav?.contains(document.activeElement))
+                    this.$nextTick(() => this.$refs.toggle?.focus({ preventScroll: true }));
+            }
+            this.mobile = mobile;
+        },
         toggleBookmarks() {
             this.expanded = false;
             this.bookmarksExpanded = !this.bookmarksExpanded;
@@ -110,8 +138,22 @@ export default {
             this.bookmarksExpanded = false;
             this.expanded = true;
             await this.$nextTick();
-            this.revealCurrent();
-            this.currentLink()?.focus({ preventScroll: true });
+            // The browser may still be applying the visibility transition to
+            // descendants after Vue has removed inert. Never focus a hidden link.
+            for (let frame = 0; frame < 5 && this.expanded; frame++) {
+                await new Promise(resolve => window.requestAnimationFrame(resolve));
+                if (!this.expanded) return;
+                const link = this.currentLink();
+                if (
+                    link &&
+                    !link.closest('[inert]') &&
+                    getComputedStyle(link).visibility === 'visible'
+                ) {
+                    this.revealCurrent();
+                    link.focus({ preventScroll: true });
+                    return;
+                }
+            }
         },
         async closeToc() {
             if (!this.expanded) return;
