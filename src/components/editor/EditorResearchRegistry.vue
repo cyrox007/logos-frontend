@@ -76,7 +76,11 @@
         </template>
         <template v-else>
             <div class="research__actions">
-                <button class="button button--outline" :disabled="busy || pending" @click="close">
+                <button
+                    class="button button--outline"
+                    :disabled="busy || pending || linkWorking"
+                    @click="close"
+                >
                     К списку
                 </button>
                 <span v-if="current">Версия {{ current.version }}</span>
@@ -183,7 +187,7 @@
                         Проверить и повторить запрос
                     </button>
                     <button
-                        v-if="current && canWrite && !changed && !pending"
+                        v-if="current && canWrite && !changed && !pending && !linkDirty"
                         type="button"
                         class="button button--outline"
                         :disabled="busy"
@@ -202,6 +206,16 @@
                     </button>
                 </div>
             </form>
+            <EditorResearchLinks
+                v-if="current"
+                :key="current.id"
+                :actor="actor"
+                :research-id="current.id"
+                :editable="canWrite && current.status !== 'archived' && !changed && !pending"
+                @session-expired="$emit('session-expired')"
+                @working="linkWorking = $event"
+                @dirty="linkDirty = $event"
+            />
             <details v-if="current" :key="current.id + ':' + current.version" @toggle="historyOpen">
                 <summary>История версий</summary>
                 <ul class="research__list">
@@ -242,6 +256,7 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import EditorResearchLinks from '@/components/editor/EditorResearchLinks.vue';
 import {
     canonicalUUID,
     snapshotVersion,
@@ -330,8 +345,17 @@ const changed = computed(
         JSON.stringify(normalized()) !==
             JSON.stringify(current.value ? fields(current.value) : blank())
 );
-const dirty = computed(() => changed.value || !!pending.value || (busy.value && !!form.value));
-watch(dirty, v => emit('dirty', v));
+const linkWorking = ref(false),
+    linkDirty = ref(false);
+const dirty = computed(
+    () =>
+        changed.value ||
+        linkDirty.value ||
+        !!pending.value ||
+        linkWorking.value ||
+        (busy.value && !!form.value)
+);
+watch(dirty, v => emit('dirty', v), { flush: 'sync' });
 const controller = new AbortController();
 let generation = 0,
     alive = true,
@@ -476,7 +500,9 @@ function open(id) {
 function confirmLeave() {
     return (
         !pending.value &&
-        (!changed.value || window.confirm('Отменить несохранённые изменения исследования?'))
+        !linkWorking.value &&
+        (!(changed.value || linkDirty.value) ||
+            window.confirm('Отменить несохранённые изменения исследования?'))
     );
 }
 function close() {
@@ -512,7 +538,8 @@ function save() {
     void submitPending();
 }
 function lifecycle() {
-    if (!current.value || changed.value || pending.value || !canWrite.value) return;
+    if (!current.value || changed.value || linkDirty.value || pending.value || !canWrite.value)
+        return;
     pending.value = {
         path: '/' + current.value.id,
         method: 'PUT',
