@@ -1,3 +1,4 @@
+import { sameWorkspaceResearch } from '@/domain/editor-workspace.mjs';
 import { createRouter, createWebHistory } from 'vue-router';
 import { resolveEditorEntryPath } from '@/domain/editor-entry-path.mjs';
 
@@ -128,6 +129,7 @@ const router = createRouter({
     history: createWebHistory(),
     routes,
     scrollBehavior(to, from, savedPosition) {
+        if (sameWorkspaceResearch(to, from)) return false;
         if (savedPosition) return savedPosition;
         if (to.hash && to.name === 'publication') return false;
         if (to.name === 'editor-drafts' && to.hash.startsWith('#qr=')) return { top: 0 };
