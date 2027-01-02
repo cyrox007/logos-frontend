@@ -5,8 +5,11 @@
         <dialog
             ref="gallery"
             class="article-gallery"
+            :class="{ 'article-gallery--closing': galleryClosing }"
             aria-label="Просмотр иллюстраций"
             @close="restoreGalleryFocus"
+            @animationend.self="galleryAnimationEnd"
+            @click.self="closeGallery"
             @cancel.prevent="closeGallery"
             @keydown="galleryKeydown"
         >
@@ -122,13 +125,16 @@ export default {
             galleryIndex: 0,
             galleryTrigger: null,
             galleryLock: null,
-            galleryPointer: null
+            galleryPointer: null,
+            galleryClosing: false,
+            galleryCloseTimer: null
         };
     },
     mounted() {
         this.decorateArticleHtml();
     },
     beforeUnmount() {
+        clearTimeout(this.galleryCloseTimer);
         if (this.$refs.gallery?.open) this.$refs.gallery.close();
         this.releaseGalleryScroll(false);
     },
@@ -146,7 +152,7 @@ export default {
         decorateImages() {
             const root = this.$refs.contentRoot;
             if (!root) return;
-            this.closeGallery();
+            this.closeGallery(true);
             this.galleryItems = [];
             for (const img of root.querySelectorAll('img[src]')) {
                 const src = img.getAttribute('src');
@@ -157,19 +163,26 @@ export default {
                     alt: img.alt || '',
                     caption: img.closest('figure')?.querySelector('figcaption')?.textContent || ''
                 });
-                if (img.nextElementSibling?.classList.contains('article-image-zoom')) continue;
+                // An authored image link keeps its original navigation and is never
+                // nested in a second interactive element. It remains in the sequence.
+                if (img.closest('a, button')) continue;
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'article-image-zoom';
-                button.setAttribute('aria-label', 'Увеличить изображение ' + (index + 1));
-                button.textContent = 'Увеличить изображение';
-                img.after(button);
+                button.setAttribute(
+                    'aria-label',
+                    'Увеличить изображение ' + (index + 1) + (img.alt ? ': ' + img.alt : '')
+                );
+                button.setAttribute('aria-haspopup', 'dialog');
+                img.before(button);
+                button.append(img);
                 button.addEventListener('click', () => this.openGallery(index, button));
             }
         },
         openGallery(index, trigger) {
             const dialog = this.$refs.gallery;
             if (!dialog || dialog.open || !this.galleryItems[index]) return;
+            this.galleryClosing = false;
             this.galleryIndex = index;
             this.galleryTrigger = trigger;
             this.lockGalleryScroll();
@@ -242,13 +255,44 @@ export default {
             window.scrollTo({ top, left: lock.x, behavior: 'instant' });
         },
         restoreGalleryFocus() {
-            if (!this.$refs.gallery?.open) this.releaseGalleryScroll(true);
+            if (this.$refs.gallery?.open) return;
+            clearTimeout(this.galleryCloseTimer);
+            this.galleryCloseTimer = null;
+            this.galleryClosing = false;
+            this.$refs.gallery?.style.removeProperty('--article-gallery-close-opacity');
+            this.releaseGalleryScroll(true);
         },
-        closeGallery() {
+        finishGalleryClose() {
             if (this.$refs.gallery?.open) this.$refs.gallery.close();
             this.restoreGalleryFocus();
         },
+        closeGallery(immediate = false) {
+            if (
+                !this.$refs.gallery?.open ||
+                immediate === true ||
+                window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            ) {
+                this.finishGalleryClose();
+                return;
+            }
+            if (this.galleryClosing) return;
+            // Close from the current opacity even if the opening fade is still running.
+            const dialog = this.$refs.gallery;
+            dialog.style.setProperty(
+                '--article-gallery-close-opacity',
+                getComputedStyle(dialog).opacity
+            );
+            this.galleryClosing = true;
+            // Keep the modal, inert background and scroll lock until the fade ends.
+            // Timer is only a fallback if the animation event is missed.
+            this.galleryCloseTimer = setTimeout(() => this.finishGalleryClose(), 240);
+        },
+        galleryAnimationEnd(event) {
+            if (this.galleryClosing && event.animationName === 'article-gallery-out')
+                this.finishGalleryClose();
+        },
         moveGallery(delta) {
+            if (this.galleryClosing) return;
             const next = this.galleryIndex + delta;
             if (next < 0 || next >= this.galleryItems.length) return;
             const focused = document.activeElement;
@@ -291,13 +335,34 @@ export default {
             event.preventDefault();
             this.moveGallery(event.key === 'ArrowLeft' ? -1 : 1);
         },
+        galleryOutsideImage(event) {
+            const img = event.currentTarget.querySelector('img');
+            if (!img?.naturalWidth || !img.naturalHeight) return false;
+            const r = img.getBoundingClientRect();
+            const scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+            const w = img.naturalWidth * scale;
+            const h = img.naturalHeight * scale;
+            const x = r.left + (r.width - w) / 2;
+            const y = r.top + (r.height - h) / 2;
+            return (
+                event.clientX < x ||
+                event.clientX > x + w ||
+                event.clientY < y ||
+                event.clientY > y + h
+            );
+        },
         galleryPointerDown(event) {
-            if (event.pointerType !== 'touch') return;
-            if (!event.isPrimary) {
+            if (this.galleryClosing || !event.isPrimary || event.button !== 0) {
                 this.galleryPointer = null;
                 return;
             }
-            this.galleryPointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+            this.galleryPointer = {
+                id: event.pointerId,
+                x: event.clientX,
+                y: event.clientY,
+                outside: this.galleryOutsideImage(event)
+            };
+            if (event.pointerType !== 'touch') return;
             try {
                 event.currentTarget.setPointerCapture?.(event.pointerId);
             } catch {
@@ -307,11 +372,23 @@ export default {
         galleryPointerUp(event) {
             const start = this.galleryPointer;
             this.galleryPointer = null;
-            if (!start || start.id !== event.pointerId) return;
+            if (!start || start.id !== event.pointerId || this.galleryClosing) return;
             const dx = event.clientX - start.x;
             const dy = event.clientY - start.y;
-            if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.4)
+            if (
+                Math.abs(dx) < 10 &&
+                Math.abs(dy) < 10 &&
+                start.outside &&
+                this.galleryOutsideImage(event)
+            ) {
+                this.closeGallery();
+            } else if (
+                event.pointerType === 'touch' &&
+                Math.abs(dx) >= 50 &&
+                Math.abs(dx) > Math.abs(dy) * 1.4
+            ) {
                 this.moveGallery(dx < 0 ? 1 : -1);
+            }
         },
         cancelGalleryPointer() {
             this.galleryPointer = null;
@@ -508,21 +585,6 @@ export default {
 </script>
 
 <style>
-.article-image-zoom {
-    display: block;
-    border: 1px solid var(--color-border);
-    background: none;
-    color: var(--color-accent-dark);
-    border-radius: 6px;
-    padding: 0.4rem 0.65rem;
-    min-height: 44px;
-    margin: 0.5rem auto;
-    max-width: 100%;
-    cursor: zoom-in;
-}
-.article-image-zoom:focus-visible {
-    outline: 2px solid currentColor;
-}
 .article-gallery {
     position: fixed;
     inset: 0;
@@ -546,7 +608,35 @@ export default {
     gap: 4px;
 }
 .article-gallery::backdrop {
-    background: #151817;
+    background: transparent;
+}
+.article-gallery[open] {
+    animation: article-gallery-in 180ms ease-out both;
+}
+.article-gallery[open].article-gallery--closing {
+    animation: article-gallery-out 180ms ease-in both;
+}
+@keyframes article-gallery-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+@keyframes article-gallery-out {
+    from {
+        opacity: var(--article-gallery-close-opacity, 1);
+    }
+    to {
+        opacity: 0;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .article-gallery[open],
+    .article-gallery[open].article-gallery--closing {
+        animation: none;
+    }
 }
 .article-gallery__top {
     display: flex;
