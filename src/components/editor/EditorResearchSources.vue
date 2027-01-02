@@ -7,6 +7,26 @@
         </p>
         <p v-if="error" role="alert">{{ error }}</p>
         <p v-if="notice" role="status">{{ notice }}</p>
+        <div v-if="parentArchived" role="alert">
+            <p>Исследование переведено в архив. Ваш ввод свидетельства сохранён.</p>
+            <button
+                type="button"
+                class="button button--outline"
+                :disabled="busy"
+                @click="checkParent"
+            >
+                Проверить состояние исследования
+            </button>
+            <button
+                v-if="useDraft"
+                type="button"
+                class="button button--outline"
+                :disabled="busy"
+                @click="cancelUse"
+            >
+                Отменить несохранённое свидетельство
+            </button>
+        </div>
         <div v-if="conflict" role="alert">
             <p>Запись изменена. Актуальная версия {{ conflict.row.version }}. Ваш ввод сохранён.</p>
             <button
@@ -154,7 +174,7 @@
                     Редактировать источник
                 </button>
                 <button
-                    v-if="researchId && editable && !useDraft"
+                    v-if="researchId && editable && !useDraft && !parentArchived"
                     type="button"
                     class="button button--primary"
                     :disabled="busy || !!pending"
@@ -176,7 +196,7 @@
             </div>
             <div v-if="useDraft" class="source-form">
                 <h4>Свидетельство: {{ useSource?.description }}</h4>
-                <fieldset :disabled="busy || !!pending || !editable">
+                <fieldset :disabled="busy || !!pending || !editable || parentArchived">
                     <label
                         >Тип локатора
                         <select
@@ -287,7 +307,7 @@
             :actor="actor"
             kind="research"
             :uid="researchId"
-            :editable="editable"
+            :editable="editable && !parentArchived"
             @dirty="researchFileDirty = $event"
             @working="researchFileWorking = $event"
             @session-expired="$emit('session-expired')"
@@ -401,6 +421,7 @@ const base = '/api/editor/research-sources',
 const busy = ref(false),
     pending = ref(null),
     conflict = ref(null),
+    parentArchived = ref(false),
     error = ref(''),
     notice = ref(''),
     sources = ref([]),
@@ -703,7 +724,15 @@ function useFormFields() {
     };
 }
 function saveUse() {
-    if (!useDraft.value || !props.editable || busy.value || pending.value || conflict.value) return;
+    if (
+        !useDraft.value ||
+        !props.editable ||
+        busy.value ||
+        pending.value ||
+        conflict.value ||
+        parentArchived.value
+    )
+        return;
     const fields = useFormFields();
     const old = currentUse.value;
     pending.value = {
@@ -753,9 +782,36 @@ async function currentConflictRow(attempt) {
     }
     throw Error();
 }
+async function detectArchived() {
+    const parent = await call('/api/editor/researches/' + props.researchId);
+    if (!parent || parent.id !== props.researchId || typeof parent.status !== 'string')
+        throw Error();
+    if (parent.status === 'archived') parentArchived.value = true;
+    return parent.status === 'archived';
+}
+function checkParent() {
+    return work(async () => {
+        if (await detectArchived()) return;
+        if (currentUse.value && useDraft.value) {
+            const old = currentUse.value;
+            const attempt = {
+                type: 'use',
+                id: old.id,
+                sourceId: old.source_id,
+                sourceVersion: old.source_version
+            };
+            const row = await currentConflictRow(attempt);
+            if (!validConflictRow(row, attempt) || row.version < old.version) throw Error();
+            if (row.version > old.version) conflict.value = { type: 'use', row };
+        }
+        parentArchived.value = false;
+        notice.value = 'Исследование снова доступно. Проверьте ввод перед сохранением.';
+    });
+}
 function resolveConflict(reload) {
     const value = conflict.value;
-    if (!value || busy.value || !props.editable) return;
+    if (!value || busy.value || !props.editable || (value.type === 'use' && parentArchived.value))
+        return;
     if (reload && !window.confirm('Заменить ваш несохранённый ввод актуальными полями?')) return;
     const { type, row } = value;
     if (type === 'source') {
@@ -801,7 +857,47 @@ function submit() {
         try {
             row = await call(attempt.path, attempt.method, attempt.body);
         } catch (e) {
-            if (e.status === 409 && attempt.version) {
+            if (e.status === 409 && attempt.type === 'use') {
+                // An archived research rejects both new and revised witnesses before any write.
+                // First look for an exact historical commit (including lost successful ACK).
+                try {
+                    const historyPath = attempt.version ? attempt.path : useBase + '/' + attempt.id;
+                    row = await call(
+                        historyPath + '/history/' + (attempt.version ? attempt.version + 1 : 1)
+                    );
+                } catch (historyError) {
+                    if (historyError.status !== 404) throw historyError;
+                }
+                if (matches(row, attempt)) {
+                    // Exact receipt proves the operation already committed.
+                } else if (await detectArchived()) {
+                    pending.value = null;
+                    return;
+                } else if (
+                    attempt.version &&
+                    validConflictRow(row, attempt) &&
+                    row.version === attempt.version + 1
+                ) {
+                    const current = await currentConflictRow(attempt);
+                    if (!validConflictRow(current, attempt) || current.version < row.version)
+                        throw Error();
+                    conflict.value = { type: 'use', row: current };
+                    pending.value = null;
+                    return;
+                } else if (attempt.version && !row) {
+                    // The parent could have been restored between the confirmed 409 and
+                    // the status read. The exact unchanged current revision is sufficient
+                    // to release the rejected request, never to claim it succeeded.
+                    const current = await currentConflictRow(attempt);
+                    if (!validConflictRow(current, attempt) || current.version !== attempt.version)
+                        throw Error();
+                    pending.value = null;
+                    throw e;
+                } else if (!attempt.version) {
+                    pending.value = null;
+                    throw e;
+                } else throw Error();
+            } else if (e.status === 409 && attempt.version) {
                 row = await call(attempt.path + '/history/' + (attempt.version + 1));
                 if (!validConflictRow(row, attempt) || row.version !== attempt.version + 1)
                     throw Error();
