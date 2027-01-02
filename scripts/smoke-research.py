@@ -18,7 +18,7 @@ API='/api/editor/researches'
 
 
 def check(browser,origin,width):
-    owner=str(uuid4());other=str(uuid4());actor=owner;row=None;revisions=[];requests=[];errors=[];external=[];lost=width==390;damaged=width==360;stale=width==390
+    owner=str(uuid4());other=str(uuid4());actor=owner;row=None;revisions=[];requests=[];stale_writes=[];errors=[];external=[];lost=width==390;damaged=width==360;stale=width==390
     permissions=['read','write','create']
     ctx=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
     def intercept(route):
@@ -32,7 +32,9 @@ def check(browser,origin,width):
         if path=='/api/editor/categories':reply({'items':[],'next_before':None});return
         if not path.startswith(API):reply({},404);return
         assert req.headers.get('x-logos-research-actor')==owner
-        if actor!=owner:reply({'code':'research_actor_mismatch'},409);return
+        if actor!=owner:
+            if req.method=='PUT' and row is not None and path==API+'/'+row['id']:stale_writes.append(req.post_data_json)
+            reply({'code':'research_actor_mismatch'},409);return
         if path==API+'/types':reply({'items':[],'next_before':None});return
         if path==API and req.method=='GET':reply({'items':[{**row,'label':row['title'] or row['initial_intent'][:120]}] if row else [],'before':None});return
         if path==API and req.method=='POST':
@@ -45,6 +47,7 @@ def check(browser,origin,width):
             reply(row,200 if len(requests)>1 else 201);return
         if path==API+'/'+row['id'] and req.method=='GET':reply(row);return
         if path==API+'/'+row['id']+'/links' and req.method=='GET':reply({'research_id':row['id'],'version':0,'items':[],'last_change':None});return
+        if path==API+'/'+row['id']+'/link-options' and req.method=='GET':reply({'items':[],'before':None});return
         if path==API+'/'+row['id'] and req.method=='PUT':
             value=req.post_data_json
             if value['expected_version']!=row['version']:reply({'detail':'Conflict'},409);return
@@ -77,7 +80,8 @@ def check(browser,origin,width):
         expect(p.get_by_text('Версия 2',exact=True)).to_be_visible();p.get_by_text('История версий',exact=True).click();p.get_by_role('button',name='Версия 1 · Создание').click();expect(p.locator('.research__snapshot')).to_contain_text('Исходная мысль');assert p.locator('.research__snapshot script').count()==0
         p.get_by_role('button',name='В архив',exact=True).click();expect(p.get_by_role('button',name='Восстановить',exact=True)).to_be_visible();assert not p.locator('.research > details').evaluate('(el)=>el.open');p.get_by_role('button',name='Восстановить',exact=True).click();expect(p.get_by_text('Версия 4',exact=True)).to_be_visible();p.get_by_role('button',name='К списку',exact=True).click();expect(p.get_by_role('button',name='Личное исследование',exact=False)).to_be_visible()
         p.reload();expect(p.get_by_role('button',name='Личное исследование',exact=False)).to_be_visible();p.get_by_role('button',name='Личное исследование',exact=False).click();expect(p.get_by_label('Следующий шаг')).to_have_value('Новая правка')
-        actor=other;p.get_by_label('Следующий шаг').fill('Старая форма');p.get_by_role('button',name='Сохранить',exact=True).click();expect(p.get_by_role('heading',name='Исследования',exact=True)).not_to_be_visible();assert p.get_by_text('Старая форма',exact=True).count()==0;assert row['next_action']=='Новая правка'
+        expect(p.get_by_text('Связей пока нет.',exact=True)).to_be_visible()
+        actor=other;p.get_by_label('Следующий шаг').fill('Старая форма');p.get_by_role('button',name='Сохранить',exact=True).click();expect(p.get_by_role('heading',name='Исследования',exact=True)).not_to_be_visible();assert p.get_by_text('Старая форма',exact=True).count()==0;assert row['next_action']=='Новая правка';assert len(stale_writes)==1 and stale_writes[0]['fields']['next_action']=='Старая форма'
         assert not errors and not external,(errors,external)
         print(f'M02 HTTPS Chromium {width}: private form, replay, history, archive/restore, reload, stale actor PASS')
     finally:ctx.close()
