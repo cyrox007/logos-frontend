@@ -1085,6 +1085,18 @@
                                 Опубликовать копии изображений
                             </label>
                         </div>
+                        <EditorReadabilityPanel
+                            v-if="draft && authorized && !editorLocked"
+                            :report="readability"
+                            :ready="canUseSavedVersion"
+                            :loading="readabilityLoading"
+                            :error="readabilityError"
+                            :may-review="hasPermission('publish') || hasPermission('review')"
+                            :reviewed="!!editorialWorkflow?.readability_reviewed"
+                            v-model:reason="readabilityReason"
+                            @reload="loadReadability"
+                            @locate="locateReadability"
+                        />
                         <EditorWorkflowPanel
                             v-if="lifecycleAvailable && draft && authorized && !editorLocked"
                             :path="draftPath"
@@ -1097,6 +1109,8 @@
                             :actor-uid="capability?.uid"
                             :ready="canUseSavedVersion"
                             :image-count="publicationImageCount"
+                            :readability="readability"
+                            :readability-reason="readabilityReason"
                             :request="request"
                             @state="editorialWorkflow = $event"
                             @expired="askForKey"
@@ -1543,6 +1557,7 @@ import {
 import { editorSection } from '@/domain/editor-navigation.mjs';
 import EditorAdministration from '@/components/editor/EditorAdministration.vue';
 import EditorWorkflowPanel from '@/components/editor/EditorWorkflowPanel.vue';
+import EditorReadabilityPanel from '@/components/editor/EditorReadabilityPanel.vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import AsyncState from '@/components/ui/AsyncState.vue';
 import ArticleContent from '@/components/article/ArticleContent.vue';
@@ -2083,6 +2098,80 @@ const approvedImageVersion = ref(null);
 const imagesApproved = computed(
     () => approvedImageVersion.value !== null && approvedImageVersion.value === draft.value?.version
 );
+const readability = ref(null);
+const readabilityLoading = ref(false);
+const readabilityError = ref(false);
+const readabilityReason = ref('');
+let readabilityRequest;
+function reportMatches(report) {
+    return (
+        report?.publication_id === props.uid.toLowerCase() &&
+        report.version === draft.value?.version &&
+        report.state_version === stateVersion.value &&
+        typeof report.requires_review === 'boolean' &&
+        Array.isArray(report.issues)
+    );
+}
+async function loadReadability() {
+    if (!canUseSavedVersion.value) return;
+    readabilityRequest?.abort();
+    const controller = new AbortController();
+    readabilityRequest = controller;
+    const version = draft.value.version,
+        state = stateVersion.value,
+        actor = capability.value?.uid;
+    readabilityLoading.value = true;
+    readabilityError.value = false;
+    try {
+        const result = await request(
+            draftPath + '/readability',
+            'GET',
+            undefined,
+            controller.signal
+        );
+        if (
+            controller.signal.aborted ||
+            version !== draft.value?.version ||
+            state !== stateVersion.value ||
+            actor !== capability.value?.uid ||
+            !canUseSavedVersion.value
+        )
+            return;
+        if (result.status === 401) return askForKey();
+        if (result.status !== 200 || !reportMatches(result.body))
+            throw new Error('Проверка недоступна');
+        readability.value = result.body;
+    } catch {
+        if (!controller.signal.aborted) readabilityError.value = true;
+    } finally {
+        if (!controller.signal.aborted) readabilityLoading.value = false;
+    }
+}
+watch(
+    [
+        canUseSavedVersion,
+        () => draft.value?.version,
+        stateVersion,
+        () => capability.value?.uid,
+        () => props.uid
+    ],
+    () => {
+        readabilityRequest?.abort();
+        readability.value = null;
+        readabilityReason.value = '';
+        readabilityLoading.value = false;
+        readabilityError.value = false;
+        if (canUseSavedVersion.value) loadReadability();
+    },
+    { flush: 'sync' }
+);
+watch(
+    () => editorialWorkflow.value?.workflow_version,
+    (next, old) => {
+        if (old !== undefined && next !== old) readabilityReason.value = '';
+    }
+);
+onBeforeUnmount(() => readabilityRequest?.abort());
 const canPublish = computed(
     () =>
         hasPermission('publish') &&
@@ -2090,6 +2179,9 @@ const canPublish = computed(
         (publicationState.value !== 'published' ||
             draft.value?.version !== publishedVersion.value) &&
         (!publicationImageCount.value || imagesApproved.value) &&
+        (!readability.value?.requires_review ||
+            editorialWorkflow.value?.readability_reviewed ||
+            !!readabilityReason.value.trim()) &&
         editorialWorkflow.value?.status !== 'scheduled' &&
         (!editorialWorkflow.value?.required || editorialWorkflow.value.status === 'approved')
 );
@@ -2370,13 +2462,15 @@ async function request(
         else if (
             !read &&
             ([200, 201, 409].includes(response.status) ||
-                (response.status === 404 && path.endsWith('/initial-status')))
+                (response.status === 404 && path.endsWith('/initial-status')) ||
+                (response.status === 422 &&
+                    (path.endsWith('/publish') || path.endsWith('/workflow'))))
         )
             body = await response.json();
     } catch (failure) {
         // A draft write may have committed even if its response body is unreadable.
         // Preserve the known HTTP status; don't reclassify a known rejection as success.
-        if (method !== 'PUT' || path !== draftPath) throw failure;
+        if (response.status !== 422 && (method !== 'PUT' || path !== draftPath)) throw failure;
     }
     return { status: response.status, body };
 }
@@ -3315,6 +3409,7 @@ function publish() {
     if (!canPublish.value) return;
     const version = draft.value.version;
     const includeImages = publicationImageCount.value > 0;
+    const reason = readabilityReason.value.trim();
     const message = 'Опубликовать сохранённую версию ' + version + '? Материал станет публичным.';
     const accepted = window.confirm(
         includeImages ? message + ' Копии изображений будут видны в статье.' : message
@@ -3328,12 +3423,19 @@ function publish() {
             const result = await request(draftPath + '/publish', 'POST', {
                 expected_version: version,
                 ...(lifecycleAvailable.value ? { expected_state_version: stateVersion.value } : {}),
-                ...(includeImages ? { include_images: true } : {})
+                ...(includeImages ? { include_images: true } : {}),
+                ...(reason ? { readability_reason: reason } : {})
             });
             if (result.status === 401) {
                 publicationUnknown.value = false;
                 await askForKey();
                 throw new Error('Сессия истекла. Войдите снова перед публикацией.');
+            }
+            if (result.status === 422) {
+                publicationUnknown.value = false;
+                throw new Error(
+                    result.body?.detail || 'Публикация отклонена. Проверьте сохранённую редакцию.'
+                );
             }
             if (result.status === 409 && Number.isInteger(result.body?.current_version)) {
                 publicationUnknown.value = false;
@@ -3617,6 +3719,33 @@ async function togglePreview() {
     await nextTick();
     previewHeading.value?.focus();
     return pending;
+}
+
+async function locateReadability(issue) {
+    if (!canUseSavedVersion.value || !reportMatches(readability.value)) return;
+    const version = draft.value.version,
+        state = stateVersion.value;
+    if (!previewOpen.value) await togglePreview();
+    else {
+        activeTab.value = 'preview';
+        if (!preview.value && !previewLoading.value) await loadPreview();
+    }
+    await nextTick();
+    if (
+        !canUseSavedVersion.value ||
+        draft.value?.version !== version ||
+        stateVersion.value !== state
+    )
+        return;
+    const matching = preview.value?.readability?.issues?.some(
+        entry =>
+            entry.target === issue.target &&
+            entry.code === issue.code &&
+            entry.start_word === issue.start_word &&
+            entry.end_word === issue.end_word
+    );
+    if (matching && previewContent.value) previewContent.value.goToReadabilityRegion(issue.target);
+    else previewHeading.value?.focus();
 }
 
 async function refreshForPreview() {
