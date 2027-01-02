@@ -19,6 +19,7 @@ const fields = {
 };
 const original = {
     ...fields,
+    direction_reference: null,
     id,
     version: 1,
     is_default: false,
@@ -83,5 +84,50 @@ test('Pinned exact revision cannot be silently replaced by newer current methodo
             { operation: 'unpin', expected_version: 1, pin_id: edge }
         ),
         true
+    );
+});
+
+test('Historical direction label and multiline checklist remain exact', () => {
+    const row = {
+        ...original,
+        checklist: ['Один пункт\nпродолжение', 'Второй пункт'],
+        direction_id: research,
+        direction_version: 1,
+        direction_reference: {
+            pinned_name: 'Старое',
+            pinned_version: 1,
+            current_name: 'Новое',
+            current_version: 3,
+            current_status: 'archived'
+        }
+    };
+    assert.equal(validMethodEntry(row, id, 'methodology'), true);
+    assert.equal(
+        validMethodEntry(
+            { ...row, direction_reference: { ...row.direction_reference, pinned_version: 3 } },
+            id,
+            'methodology'
+        ),
+        false
+    );
+    const request = {
+        operation: 'revise',
+        expected_version: 1,
+        fields: {
+            ...fields,
+            checklist: row.checklist,
+            direction_id: research,
+            direction_version: 1
+        }
+    };
+    assert.equal(confirmsEntryChange({ ...row, version: 2 }, row, request, 'methodology'), true);
+    assert.equal(
+        confirmsEntryChange(
+            { ...row, version: 2, checklist: ['Один пункт', 'продолжение', 'Второй пункт'] },
+            row,
+            request,
+            'methodology'
+        ),
+        false
     );
 });

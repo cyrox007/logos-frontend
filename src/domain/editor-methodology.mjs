@@ -46,8 +46,20 @@ export function validMethodEntry(row, id, kind) {
         row.checklist.length <= 50 &&
         row.checklist.every(x => typeof x === 'string' && !!x.trim() && [...x].length <= 500) &&
         !!(row.body.trim() || row.checklist.length) &&
-        ((row.direction_id === null && row.direction_version === null) ||
-            (canonicalUUID(row.direction_id) && snapshotVersion(row.direction_version)))
+        ((row.direction_id === null &&
+            row.direction_version === null &&
+            row.direction_reference === null) ||
+            (canonicalUUID(row.direction_id) &&
+                snapshotVersion(row.direction_version) &&
+                row.direction_reference &&
+                typeof row.direction_reference.pinned_name === 'string' &&
+                !!row.direction_reference.pinned_name.trim() &&
+                row.direction_reference.pinned_version === row.direction_version &&
+                typeof row.direction_reference.current_name === 'string' &&
+                !!row.direction_reference.current_name.trim() &&
+                snapshotVersion(row.direction_reference.current_version) &&
+                row.direction_reference.current_version >= row.direction_version &&
+                ['active', 'archived'].includes(row.direction_reference.current_status)))
     );
 }
 export function sameEntryFields(row, request, kind) {

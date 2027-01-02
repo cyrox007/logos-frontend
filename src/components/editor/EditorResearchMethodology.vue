@@ -48,6 +48,11 @@
         </ul>
         <div v-if="snapshot" class="research-methodology__snapshot">
             <h4>{{ snapshot.name || snapshot.title }} · v{{ snapshot.version }}</h4>
+            <p v-if="snapshot.direction_reference">
+                Закреплённое направление: {{ snapshot.direction_reference.pinned_name }} · v{{
+                    snapshot.direction_reference.pinned_version
+                }}
+            </p>
             <pre>{{ snapshot.description || snapshot.body }}</pre>
             <ul v-if="snapshot.checklist">
                 <li v-for="(line, index) in snapshot.checklist" :key="index">{{ line }}</li>
@@ -129,6 +134,7 @@ import {
 } from '@/domain/editor-methodology.mjs';
 const props = defineProps({
     actor: { type: String, required: true },
+    role: { type: String, required: true },
     researchId: { type: String, required: true },
     permissions: { type: Array, required: true },
     editable: Boolean
@@ -156,7 +162,9 @@ const available = computed(() =>
 );
 const working = computed(() => busy.value || !!pending.value);
 watch(working, v => emit('working', v));
-let alive = true;
+let alive = true,
+    generation = 0,
+    minimumVersion = 0;
 const controller = new AbortController();
 class Denied extends Error {
     constructor(status, code) {
@@ -166,6 +174,7 @@ class Denied extends Error {
     }
 }
 async function call(path, method = 'GET', body) {
+    const own = generation;
     const r = await fetch(path, {
         method,
         credentials: 'same-origin',
@@ -179,9 +188,12 @@ async function call(path, method = 'GET', body) {
         body: body ? JSON.stringify(body) : undefined
     });
     const d = await r.json().catch(() => null);
-    if (!alive) throw new Error('stale');
+    if (!alive || own !== generation) throw new Error('stale');
+    if (r.status === 403) await verifyActor();
     if (!r.ok) throw new Denied(r.status, d?.code);
     if (d === null) throw new Error('invalid response');
+    await verifyActor();
+    if (!alive || own !== generation) throw new Error('stale');
     return d;
 }
 async function verifyActor() {
@@ -197,16 +209,23 @@ async function verifyActor() {
     if (!d || !Array.isArray(d.permissions)) throw new Error('invalid actor');
     if (
         d.uid !== props.actor ||
+        d.role !== props.role ||
         JSON.stringify([...d.permissions].sort()) !== JSON.stringify([...props.permissions].sort())
     )
         throw new Denied(409, 'research_actor_mismatch');
 }
 function fail(f) {
     if (f.status === 401 || f.code === 'research_actor_mismatch') {
+        generation++;
         current.value = null;
         snapshot.value = null;
         pending.value = null;
         options.value = [];
+        before.value = null;
+        target.value = '';
+        version.value = null;
+        versions.value = [];
+        versionsBefore.value = null;
         emit('session-expired');
         return;
     }
@@ -232,16 +251,23 @@ async function work(fn) {
     }
 }
 function apply(row) {
-    if (
-        !validPinSet(row, props.researchId) ||
-        (current.value && row.version < current.value.version)
-    )
+    if (!validPinSet(row, props.researchId) || row.version < minimumVersion)
         throw new Error('invalid pins');
     current.value = row;
+    minimumVersion = row.version;
     pending.value = null;
     snapshot.value = null;
 }
 function load() {
+    if (busy.value || pending.value) return;
+    current.value = null;
+    snapshot.value = null;
+    options.value = [];
+    before.value = null;
+    target.value = '';
+    version.value = null;
+    versions.value = [];
+    versionsBefore.value = null;
     return work(async () => {
         const row = await call(base);
         await verifyActor();
@@ -368,6 +394,7 @@ function view(item) {
 onMounted(load);
 onBeforeUnmount(() => {
     alive = false;
+    generation++;
     controller.abort();
     emit('working', false);
 });
