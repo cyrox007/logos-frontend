@@ -72,26 +72,26 @@
             </div>
             <label
                 >Название (необязательно)<input
-                    v-model="form.title"
+                    v-model="titleModel"
                     maxlength="255"
-                    :disabled="!editable || initialPending"
+                    :disabled="formLocked"
             /></label>
             <label v-if="form.content_format === 'text'"
                 >Текст заметки<textarea
                     ref="textInput"
-                    v-model="form.content"
+                    v-model="contentModel"
                     rows="9"
-                    :disabled="!editable || initialPending"
+                    :disabled="formLocked"
                 />
             </label>
             <VisualArticleEditor
                 v-else
                 :key="current?.id || creationUid"
-                v-model="form.content"
-                :readonly="!editable || initialPending"
+                v-model="contentModel"
+                :readonly="formLocked"
                 :allow-images="false"
                 :invalid-source="sourceInvalid"
-                @source-invalid="sourceInvalid = $event"
+                @source-invalid="setSourceInvalid"
             />
             <p v-if="sourceInvalid" role="alert">
                 Исправьте HTML. Изображения и небезопасная разметка в заметках пока не
@@ -102,9 +102,9 @@
                 <label
                     >Тип происхождения
                     <select
-                        v-model="form.provenance_kind"
+                        v-model="provenanceKindModel"
                         aria-label="Тип происхождения"
-                        :disabled="!editable || initialPending"
+                        :disabled="formLocked"
                     >
                         <option :value="null">Не указано</option>
                         <option v-for="(label, key) in provenance" :key="key" :value="key">
@@ -114,18 +114,18 @@
                 >
                 <label
                     >Источник и обстоятельства (необязательно)<textarea
-                        v-model="form.provenance_detail"
+                        v-model="provenanceDetailModel"
                         maxlength="8000"
                         rows="3"
-                        :disabled="!editable || initialPending"
+                        :disabled="formLocked"
                     />
                 </label>
                 <label
                     >Дата и время наблюдения (необязательно)<input
-                        v-model="form.observed_at"
+                        v-model="observedAtModel"
                         type="datetime-local"
                         step="1"
-                        :disabled="!editable || initialPending"
+                        :disabled="formLocked"
                 /></label>
             </details>
             <div class="author-notes__actions">
@@ -294,6 +294,35 @@ const editable = computed(() =>
     current.value ? canWrite.value && current.value.status === 'active' : canCreate.value
 );
 const initialPending = computed(() => !!pending.value && !current.value);
+const reloadLock = ref(false);
+// Lifecycle operations and authoritative reloads replace the working form.
+// Unlike ordinary CAS autosave they must not accept later typing while in flight.
+const formLocked = computed(
+    () =>
+        !editable.value ||
+        initialPending.value ||
+        reloadLock.value ||
+        (!!pending.value &&
+            pending.value.method === 'PUT' &&
+            pending.value.body.operation !== 'revise')
+);
+function guardedField(key) {
+    return computed({
+        get: () => form.value?.[key],
+        set: value => {
+            if (form.value && !formLocked.value) form.value[key] = value;
+        }
+    });
+}
+const titleModel = guardedField('title'),
+    contentModel = guardedField('content'),
+    provenanceKindModel = guardedField('provenance_kind'),
+    provenanceDetailModel = guardedField('provenance_detail'),
+    observedAtModel = guardedField('observed_at');
+function setSourceInvalid(value) {
+    if (!formLocked.value) sourceInvalid.value = value;
+}
+
 const validContent = computed(
     () =>
         !!form.value?.content.trim() &&
@@ -366,6 +395,27 @@ async function call(path, method = 'GET', body) {
     if (!response.ok) throw new Denied(response.status, data?.code);
     if (data === null) throw new Error('invalid response');
     return data;
+}
+async function verifyActor() {
+    const actor = props.actor,
+        own = generation;
+    const response = await fetch('/api/editor/me', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: controller.signal
+    });
+    const data = await response.json().catch(() => null);
+    if (!alive || own !== generation || actor !== props.actor) throw new Error('stale');
+    if (!response.ok) throw new Denied(response.status);
+    if (!data || !Array.isArray(data.permissions) || typeof data.uid !== 'string')
+        throw new Error('invalid actor response');
+    if (
+        data.uid !== actor ||
+        JSON.stringify([...data.permissions].sort()) !==
+            JSON.stringify([...props.permissions].sort())
+    )
+        throw new Denied(409, 'research_actor_mismatch');
 }
 function fail(f) {
     if (f.status === 401 || f.code === 'research_actor_mismatch') {
@@ -453,13 +503,24 @@ function apply(row, preserve = false) {
 }
 function open(id) {
     return work(async () => {
-        const row = await call('/' + id);
-        if (
-            !validNoteSnapshot(row, id) ||
-            (current.value?.id === id && row.version < current.value.version)
-        )
-            throw new Error('invalid snapshot');
-        apply(row);
+        reloadLock.value = true;
+        clearTimer();
+        const submitted = JSON.stringify(form.value);
+        const wasInvalid = sourceInvalid.value;
+        try {
+            const row = await call('/' + id);
+            if (
+                !validNoteSnapshot(row, id) ||
+                (current.value?.id === id && row.version < current.value.version)
+            )
+                throw new Error('invalid snapshot');
+            await verifyActor();
+            if (submitted !== JSON.stringify(form.value) || wasInvalid !== sourceInvalid.value)
+                throw new Error('local edits during reload');
+            apply(row);
+        } finally {
+            reloadLock.value = false;
+        }
     });
 }
 function confirmLeave() {
@@ -532,6 +593,7 @@ function submit() {
                 const { uid, ...expected } = attempt.body;
                 if (!validNoteSnapshot(row, uid)) throw new Error('invalid create acknowledgement');
                 const original = row.version === 1 ? row : await call('/' + uid + '/history/1');
+                await verifyActor();
                 if (
                     !validNoteSnapshot(original, uid) ||
                     original.version !== 1 ||
@@ -548,7 +610,11 @@ function submit() {
                         ? 'Заметка сохранена.'
                         : 'Заметка уже создана; исходная запись подтверждена в истории.';
             } else {
-                if (!noteMutationMatches(row, current.value, attempt.body))
+                await verifyActor();
+                if (
+                    !noteMutationMatches(row, current.value, attempt.body) ||
+                    (attempt.body.operation !== 'revise' && changedDuring())
+                )
                     throw new Error('invalid change acknowledgement');
                 apply(row, attempt.body.operation === 'revise' && changedDuring());
                 notice.value = 'Заметка сохранена.';
