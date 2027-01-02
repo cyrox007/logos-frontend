@@ -187,7 +187,15 @@
                         Проверить и повторить запрос
                     </button>
                     <button
-                        v-if="current && canWrite && !changed && !pending && !linkDirty"
+                        v-if="
+                            current &&
+                            canWrite &&
+                            !changed &&
+                            !pending &&
+                            !linkDirty &&
+                            !sourceDirty &&
+                            !sourceWorking
+                        "
                         type="button"
                         class="button button--outline"
                         :disabled="busy"
@@ -216,6 +224,17 @@
                 :editable="canWrite && current.status !== 'archived' && !changed && !pending"
                 @session-expired="$emit('session-expired')"
                 @working="methodWorking = $event"
+            />
+            <EditorResearchSources
+                v-if="current"
+                :key="'sources:' + current.id"
+                :actor="actor"
+                :research-id="current.id"
+                :editable="canWrite && current.status !== 'archived' && !changed && !pending"
+                :can-create="canCreate"
+                @session-expired="$emit('session-expired')"
+                @working="sourceWorking = $event"
+                @dirty="sourceDirty = $event"
             />
             <EditorResearchLinks
                 v-if="current"
@@ -267,6 +286,7 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import EditorResearchSources from '@/components/editor/EditorResearchSources.vue';
 import EditorResearchLinks from '@/components/editor/EditorResearchLinks.vue';
 import EditorResearchMethodology from '@/components/editor/EditorResearchMethodology.vue';
 import {
@@ -360,11 +380,15 @@ const changed = computed(
 );
 const linkWorking = ref(false),
     linkDirty = ref(false);
-const methodWorking = ref(false);
+const methodWorking = ref(false),
+    sourceWorking = ref(false),
+    sourceDirty = ref(false);
 const dirty = computed(
     () =>
         changed.value ||
         linkDirty.value ||
+        sourceDirty.value ||
+        sourceWorking.value ||
         !!pending.value ||
         linkWorking.value ||
         methodWorking.value ||
@@ -517,7 +541,8 @@ function confirmLeave() {
         !pending.value &&
         !linkWorking.value &&
         !methodWorking.value &&
-        (!(changed.value || linkDirty.value) ||
+        !sourceWorking.value &&
+        (!(changed.value || linkDirty.value || sourceDirty.value) ||
             window.confirm('Отменить несохранённые изменения исследования?'))
     );
 }
@@ -554,7 +579,15 @@ function save() {
     void submitPending();
 }
 function lifecycle() {
-    if (!current.value || changed.value || linkDirty.value || pending.value || !canWrite.value)
+    if (
+        !current.value ||
+        changed.value ||
+        linkDirty.value ||
+        sourceDirty.value ||
+        sourceWorking.value ||
+        pending.value ||
+        !canWrite.value
+    )
         return;
     pending.value = {
         path: '/' + current.value.id,
