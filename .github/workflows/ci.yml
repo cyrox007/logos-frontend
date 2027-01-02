@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master, feat/editor-draft-workspace, feature/editor-category-form, feat/configurable-editor-entry, fix/compact-editor-list-first, feature/visual-html-editor]
+    branches: [master, feat/editor-draft-workspace, feature/editor-category-form, feat/configurable-editor-entry, fix/compact-editor-list-first, feature/visual-html-editor, 'feat/author-workshop-*']
   workflow_dispatch:
 
 permissions:
@@ -128,6 +128,10 @@ jobs:
       - name: Проверить личные исследования (M02)
         if: matrix.editor == '1'
         run: python scripts/smoke-research.py --dist dist --port 19473
+
+      - name: Проверить личные заметки и автосохранение (M03)
+        if: matrix.editor == '1'
+        run: python scripts/smoke-author-notes.py --dist dist --port 19473
 
       - name: Проверить изменение адреса входа из настроек редакции
         if: matrix.editor == '1'
