@@ -83,7 +83,13 @@ jobs:
         run: python scripts/smoke-public-menu.py --dist dist --port 19473
 
       - name: Проверить сохранение публичных абзацев и схем до и после Vue
-        run: python scripts/smoke-public-reading.py --dist dist --port 19473
+        run: python scripts/smoke-public-reading.py --dist dist --port 19473 --screenshots reading-lanes-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: reading-lanes-synthetic-${{ matrix.editor }}
+          path: reading-lanes-screenshots
 
       - name: Проверить компактное начало статьи и доступные действия чтения
         run: python scripts/smoke-article-compact.py --dist dist --port 19473

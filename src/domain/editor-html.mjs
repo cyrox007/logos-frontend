@@ -78,6 +78,116 @@ function ambiguousCitationAttributes(source) {
     return false;
 }
 
+// Browser HTML parsing collapses duplicate attributes. Reject ambiguous lane
+// markers before copying the DOM so raw source never silently changes shape.
+function ambiguousLaneAttributes(source) {
+    if (!/flow-lane/i.test(source)) return false;
+    for (const [markup] of tokens(source)) {
+        if (!/^<ol(?=[\s/>])/i.test(markup) || !/flow-lane/i.test(markup)) continue;
+        const body = markup.slice(3, -1),
+            attribute =
+                /[\t\n\f\r ]*([^\t\n\f\r />="'<>]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/gy;
+        let position = 0,
+            count = 0;
+        while (position < body.length) {
+            if (/^[\t\n\f\r ]*\/?$/.test(body.slice(position))) break;
+            attribute.lastIndex = position;
+            const match = attribute.exec(body);
+            if (!match) return true;
+            if (match[1].toLowerCase() === 'data-logos-block') count++;
+            position = attribute.lastIndex;
+        }
+        if (count > 1 || /\/\s*>$/.test(markup)) return true;
+    }
+    return false;
+}
+
+const laneKinds = new Set(['flow-lanes', 'flow-lane']);
+const laneInline = new Set('strong b em i u s sub sup code br a'.split(' '));
+const laneMarker = node => node.nodeType === 1 && node.getAttribute('data-logos-block');
+const significant = node => [...node.childNodes].filter(n => n.nodeType !== 3 || n.data.trim());
+const hasLaneText = nodes =>
+    nodes.some(n =>
+        n.nodeType === 3 ? n.data.trim() && n.data.trim() !== '↓' : hasLaneText([...n.childNodes])
+    );
+const isLaneInline = (node, depth = 0) =>
+    node.nodeType === 3 ||
+    (depth < 6 &&
+        node.nodeType === 1 &&
+        !laneMarker(node) &&
+        laneInline.has(node.localName) &&
+        [...node.childNodes].every(n => isLaneInline(n, depth + 1)));
+function isLaneStep(node) {
+    if (node.nodeType !== 1 || node.localName !== 'li' || laneMarker(node)) return false;
+    const items = significant(node);
+    const first = items.find(n => n.nodeType === 1);
+    if (
+        first?.localName === 'b' &&
+        (first !== items[0] || first.children.length || first.textContent !== '↓')
+    )
+        return false;
+    return (
+        items.length &&
+        items.every(
+            n =>
+                isLaneInline(n) ||
+                (n.nodeType === 1 &&
+                    n.localName === 'p' &&
+                    !laneMarker(n) &&
+                    [...n.childNodes].every(c => isLaneInline(c)))
+        ) &&
+        hasLaneText(items)
+    );
+}
+function validLaneNodes(root) {
+    const valid = new Set();
+    for (const outer of root.querySelectorAll('ol[data-logos-block="flow-lanes"]')) {
+        const figure = outer.parentElement;
+        if (
+            figure?.localName !== 'figure' ||
+            figure.closest('ol[data-logos-block="flow-lanes"],ol[data-logos-block="flow-lane"]') ||
+            outer.querySelectorAll('*').length > 384
+        )
+            continue;
+        const figureChildren = significant(figure);
+        if (
+            figureChildren[figureChildren.length - 1] !== outer ||
+            !['figcaption,ol', 'figcaption,p,ol'].includes(
+                figureChildren.map(n => n.localName).join(',')
+            )
+        )
+            continue;
+        const lanes = significant(outer);
+        if (lanes.length < 2 || lanes.length > 3) continue;
+        const innerLists = [];
+        if (
+            !lanes.every(lane => {
+                if (lane.nodeType !== 1 || lane.localName !== 'li' || laneMarker(lane))
+                    return false;
+                const parts = significant(lane);
+                if (parts.length !== 1 && parts.length !== 2) return false;
+                if (
+                    parts.length === 2 &&
+                    (parts[0].localName !== 'strong' ||
+                        !isLaneInline(parts[0]) ||
+                        !hasLaneText([...parts[0].childNodes]))
+                )
+                    return false;
+                const inner = parts[parts.length - 1];
+                if (inner.localName !== 'ol' || laneMarker(inner) !== 'flow-lane') return false;
+                const steps = significant(inner);
+                if (steps.length < 1 || steps.length > 12 || !steps.every(isLaneStep)) return false;
+                innerLists.push(inner);
+                return true;
+            })
+        )
+            continue;
+        valid.add(outer);
+        innerLists.forEach(inner => valid.add(inner));
+    }
+    return valid;
+}
+
 function allowedAttribute(node, name, value, allowCitations = true) {
     const tag = node.localName;
     if (name === 'id')
@@ -92,7 +202,7 @@ function allowedAttribute(node, name, value, allowCitations = true) {
         return (
             (tag === 'table' && value === 'table') ||
             (tag === 'blockquote' && value === 'callout') ||
-            (tag === 'ol' && ['flow', 'flow-graph'].includes(value))
+            (tag === 'ol' && ['flow', 'flow-graph', 'flow-lanes', 'flow-lane'].includes(value))
         );
     if (name === 'data-logos-edges') return tag === 'ol' && /^[0-9:,]{1,143}$/.test(value);
     return false;
@@ -109,7 +219,9 @@ export function prepareEditorHtml(source, { paste = false, allowImages = true } 
     template.innerHTML = source;
     const fragment = document.createDocumentFragment();
     const allowCitations = !ambiguousCitationAttributes(source);
-    let changed = !allowCitations;
+    const ambiguousLanes = ambiguousLaneAttributes(source);
+    const validLanes = ambiguousLanes ? new Set() : validLaneNodes(template.content);
+    let changed = !allowCitations || ambiguousLanes;
     function copy(node, parent) {
         if (node.nodeType === Node.TEXT_NODE) {
             parent.append(document.createTextNode(node.data));
@@ -142,7 +254,10 @@ export function prepareEditorHtml(source, { paste = false, allowImages = true } 
             return;
         }
         const element = document.createElement(tag);
-        const attrs = allowedAttrs(node, allowCitations);
+        const attrs = allowedAttrs(node, allowCitations).filter(
+            ({ name, value }) =>
+                name !== 'data-logos-block' || !laneKinds.has(value) || validLanes.has(node)
+        );
         if (attrs.length !== node.attributes.length) changed = true;
         for (const { name, value } of attrs) element.setAttribute(name, value);
         if (
