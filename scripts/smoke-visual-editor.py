@@ -12,7 +12,7 @@ import ssl
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import sync_playwright, expect
 
 spec = importlib.util.spec_from_file_location('catalog_smoke', Path(__file__).with_name('smoke-editor-catalog.py'))
@@ -62,7 +62,8 @@ def check(browser,origin,width,shots):
         elif path=='/api/editor/session/password':
             session['actor']='00000000-0000-4000-8000-000000000099';route.fulfill(status=204,body='')
         elif path=='/api/editor/categories':reply({'items':fixtures.CATEGORIES})
-        elif path=='/api/editor/materials':reply({'items':[dict(publication_id=UID,title=draft['title'],version=draft['version'],updated_at=fixtures.public_smoke.STAMP,status='draft')],'next_before':None})
+        elif path=='/api/editor/materials':
+            query=parse_qs(urlsplit(req.url).query);direct=query.get('scope')==['direct'];category=query.get('category_id',[None])[0];reply({'items':[dict(publication_id=UID,title=draft['title'],version=draft['version'],updated_at=fixtures.public_smoke.STAMP,status='draft',**({'category_id':draft['category_id']} if direct else {}))] if not direct or draft['category_id']==category else [],'next_before':None})
         elif path=='/api/editor/settings/entry':reply({'enabled':False,'path':ENTRY,'version':None})
         elif path.endswith('/workflow'):reply({'publication_id':UID,'draft_version':draft['version'],'state_version':0,'workflow_version':0,'required':False,'status':'none','history':[]})
         elif path=='/api/editor/drafts/'+UID:

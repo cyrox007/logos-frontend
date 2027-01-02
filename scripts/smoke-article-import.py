@@ -5,7 +5,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import expect, sync_playwright
 
 spec=importlib.util.spec_from_file_location('catalog',Path(__file__).with_name('smoke-editor-catalog.py'))
@@ -48,7 +48,8 @@ def check(browser,origin,width,shots):
             if actor!=actors['uid']:
                 mismatches.append((req.method,path,actor));reply(route,{'code':'import_actor_mismatch'},409);return
         if path=='/api/editor/categories':reply(route,{'items':fixture.CATEGORIES});return
-        if path=='/api/editor/materials':reply(route,{'items':[{'publication_id':d['publication_id'],'title':d['title'],'version':1,'updated_at':F.STAMP,'status':'draft'} for d in drafts.values()],'next_before':None});return
+        if path=='/api/editor/materials':
+            query=parse_qs(urlsplit(req.url).query);direct=query.get('scope')==['direct'];category=query.get('category_id',[None])[0];reply(route,{'items':[{'publication_id':d['publication_id'],'title':d['title'],'version':1,'updated_at':F.STAMP,'status':'draft',**({'category_id':d['category_id']} if direct else {})} for d in drafts.values() if not direct or d['category_id']==category],'next_before':None});return
         if path=='/api/editor/settings/entry':reply(route,{'enabled':False,'path':ENTRY,'version':None});return
         if path==API+'/current' and req.method=='GET':
             if actors['role']!='admin':reply(route,{'detail':'denied'},403);return

@@ -14,7 +14,7 @@ import ssl
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import expect, sync_playwright
 
 spec=importlib.util.spec_from_file_location('public_smoke',Path(__file__).with_name('smoke-build.py'))
@@ -82,7 +82,8 @@ def context(browser,origin,width,authorized=False):
         if not authorized:route.continue_();return
         draft={'publication_id':uid,'version':1,'state_version':0,'published_version':None,'status':'draft','category_id':public_smoke.CATEGORY['id'],'title':'Учебная глава','content':'<p>Текст стенда</p>','cover_asset_id':None,'metadata':None}
         def reply(data,status=200):route.fulfill(status=status,json=data,headers={'Cache-Control':'no-store'})
-        if path=='/api/editor/materials':reply({'items':[{'publication_id':uid,'title':draft['title'],'version':1,'updated_at':public_smoke.STAMP,'status':'draft'}],'next_before':None})
+        if path=='/api/editor/materials':
+            query=parse_qs(urlsplit(req.url).query);direct=query.get('scope')==['direct'];category=query.get('category_id',[None])[0];reply({'items':[{'publication_id':uid,'title':draft['title'],'version':1,'updated_at':public_smoke.STAMP,'status':'draft',**({'category_id':draft['category_id']} if direct else {})}] if not direct or draft['category_id']==category else [],'next_before':None})
         elif path=='/api/editor/me':reply({'uid':uid,'role':'admin','permissions':['read','write','publish','category','users']})
         elif path=='/api/editor/categories':reply({'items':[dict(public_smoke.CATEGORY,is_visible=True,sort_order=0,category_version=1)]})
         elif path=='/api/editor/drafts/'+uid:reply(draft)

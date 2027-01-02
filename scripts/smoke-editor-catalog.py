@@ -19,8 +19,8 @@ from editor_test_html import fill_html, expect_html
 spec=importlib.util.spec_from_file_location('public_smoke',Path(__file__).with_name('smoke-build.py'))
 public_smoke=importlib.util.module_from_spec(spec); spec.loader.exec_module(public_smoke)
 ENTRY='/workspace-fixture'; UID=public_smoke.UID
-ROOT='00000000-0000-4000-8000-000000000101'; CHILD='00000000-0000-4000-8000-000000000102'; OTHER='00000000-0000-4000-8000-000000000103'; NEW='00000000-0000-4000-8000-000000000104'
-CATEGORIES=[dict(public_smoke.CATEGORY,id=ROOT,title='Богословие',slug='theology',parent_id=None,is_visible=True,sort_order=0,category_version=1),dict(public_smoke.CATEGORY,id=CHILD,title='Пастырское богословие',slug='pastoral',parent_id=ROOT,is_visible=True,sort_order=0,category_version=1),dict(public_smoke.CATEGORY,id=OTHER,title='Закрытый раздел',slug='hidden',parent_id=None,is_visible=False,sort_order=0,category_version=1)]
+ROOT='00000000-0000-4000-8000-000000000101'; CHILD='00000000-0000-4000-8000-000000000102'; OTHER='00000000-0000-4000-8000-000000000103'; NEW='00000000-0000-4000-8000-000000000104'; GRAND='00000000-0000-4000-8000-000000000105'; ROOT_DOC='00000000-0000-4000-8000-000000000106'; CHILD_DOC='00000000-0000-4000-8000-000000000107'; GRAND_DOC='00000000-0000-4000-8000-000000000108'; OTHER_DOC='00000000-0000-4000-8000-000000000109'
+CATEGORIES=[dict(public_smoke.CATEGORY,id=ROOT,title='Богословие',slug='theology',parent_id=None,is_visible=True,sort_order=0,category_version=1),dict(public_smoke.CATEGORY,id=CHILD,title='Пастырское богословие',slug='pastoral',parent_id=ROOT,is_visible=True,sort_order=0,category_version=1),dict(public_smoke.CATEGORY,id=GRAND,title='Источники пастырского богословия',slug='pastoral-sources',parent_id=CHILD,is_visible=True,sort_order=0,category_version=1),dict(public_smoke.CATEGORY,id=OTHER,title='Закрытый раздел',slug='hidden',parent_id=None,is_visible=False,sort_order=0,category_version=1)]
 PERMISSIONS=['read','write','create','publish','category','media_read','media_write','users','audit','review']
 
 
@@ -29,6 +29,8 @@ def check(browser,origin,width,shots,before):
     categories=deepcopy(CATEGORIES); category_writes=[]; settings_writes=[]; held_settings=[]; settings_mode={'mode':'normal'}
     settings={'version':1,'values':{'site_name':'Логос','wordmark':'Логос','tagline':'','footer_description':'','footer_title':'','footer_credit':'','home_description':'','seo_title':'Логос','seo_description':'','contact_email':'','menu':None,'footer_menu':None,'home_latest_limit':6,'home_featured_ids':[],'editorial_review_required':False}}
     drafts={UID:{'publication_id':UID,'title':'Стендовый материал','content':'<p>Стендовый текст</p>','version':1,'state_version':0,'status':'draft','published_version':None,'category_id':ROOT,'cover_asset_id':None,'metadata':None}}
+    for identity,name,category,status in [(ROOT_DOC,'Статья без рубрики',None,'draft'),(CHILD_DOC,'Опубликованная глава',CHILD,'published'),(GRAND_DOC,'Глубокая статья',GRAND,'draft'),(OTHER_DOC,'Архив закрытого раздела',OTHER,'archived')]:
+        drafts[identity]={**drafts[UID],'publication_id':identity,'title':name,'category_id':category,'status':status}
     ctx=browser.new_context(viewport={'width':width,'height':968},ignore_https_errors=True)
     def handle(route):
         req=route.request; url=urlsplit(req.url); path=url.path; query=parse_qs(url.query)
@@ -49,7 +51,7 @@ def check(browser,origin,width,shots,before):
             row['category_version']+=1;reply(row)
         elif path=='/api/editor/materials':
             category=query.get('category_id',[None])[0];status=query.get('status',['all'])[0]
-            rows=[dict(publication_id=d['publication_id'],title=d['title'],version=d['version'],updated_at=public_smoke.STAMP,status=d['status']) for d in drafts.values() if (not category or category==d['category_id']) and (status=='all' or status==d['status'])]
+            direct=query.get('scope')==['direct'];rows=[dict(publication_id=d['publication_id'],title=d['title'],version=d['version'],updated_at=public_smoke.STAMP,status=d['status'],**({'category_id':d['category_id']} if direct else {}),**({'slug':'fixture','category_slug':'pastoral'} if d['status']=='published' else {})) for d in drafts.values() if ((category==d['category_id']) if direct else (not category or category==d['category_id'])) and (status=='all' or status==d['status'])]
             reply({'items':rows,'next_before':None})
         elif path=='/api/editor/drafts' and req.method=='POST':
             payload=req.post_data_json;posts.append(deepcopy(payload));uid=payload['uid'];assert payload.get('content') is not None
@@ -92,13 +94,19 @@ def check(browser,origin,width,shots,before):
     def tab(name):page.get_by_role('tab',name=name,exact=True).click()
     try:
         page.goto(origin+ENTRY)
-        expect(page.get_by_role('link',name='Стендовый материал',exact=True)).to_be_visible()
+        expect(page.get_by_role('link',name='Статья без рубрики' if not before else 'Стендовый материал',exact=True)).to_be_visible()
+        if not before:
+            for name in ('Стендовый материал','Опубликованная глава','Глубокая статья','Архив закрытого раздела'):expect(page.get_by_role('link',name=name,exact=True)).to_have_count(0)
+            expect(page.locator('.catalog-card--folder')).to_have_count(2);expect(page.locator('.catalog-card--article')).to_have_count(1)
+            assert any(q.get('scope')==['direct'] and not q.get('category_id') for m,p,q in seen if p=='/api/editor/materials')
+            assert page.locator('.catalog-icon--folder svg').first.is_visible() and page.locator('.catalog-icon--article svg').first.is_visible()
+            assert page.locator('.catalog-heading').inner_text()=='Корень каталога'
         shot('catalog')
         if before:
             page.goto(origin+ENTRY+'/settings');expect(page.get_by_role('heading',name='Настройки сайта',exact=True)).to_be_visible();expect(page.get_by_role('heading',name='Оформление и контакты')).to_be_visible();shot('settings');print(f'BASELINE settings width={width}: scrollHeight={page.evaluate("document.documentElement.scrollHeight")}');return
         expect(page.get_by_role('heading',name='Новый черновик')).to_have_count(0)
         header=page.locator('.draft-heading');assert header.evaluate('(el)=>el.offsetHeight')<=(160 if width<760 else 80)
-        row=page.get_by_role('link',name='Стендовый материал',exact=True);assert (row.bounding_box()['y']+row.bounding_box()['height']<968 if width<760 else row.bounding_box()['y']<560),page.locator('.draft-heading,.material-results,.catalog-filters,.catalog-folders,.draft-list,.editor-shell__nav').evaluate_all('(nodes)=>nodes.map(n=>[n.className,n.getBoundingClientRect().y,n.getBoundingClientRect().height])')
+        row=page.get_by_role('link',name='Статья без рубрики',exact=True);assert (row.bounding_box()['y']+row.bounding_box()['height']<968 if width<760 else row.bounding_box()['y']<560),page.locator('.draft-heading,.material-results,.catalog-filters,.catalog-folders,.draft-list,.editor-shell__nav').evaluate_all('(nodes)=>nodes.map(n=>[n.className,n.getBoundingClientRect().y,n.getBoundingClientRect().height])')
         assert page.get_by_role('navigation',name='Разделы редакции').get_by_text('Рубрики',exact=True).count()==0
         assert page.get_by_role('navigation',name='Разделы редакции').get_by_text('Спецпроекты и курсы',exact=True).count()==0
         expect(page.get_by_role('link',name='Спецпроекты и курсы',exact=True)).to_have_count(0)
@@ -106,7 +114,19 @@ def check(browser,origin,width,shots,before):
         folders.get_by_role('button',name='Богословие',exact=True).click()
         expect(folders.get_by_role('button',name='Пастырское богословие',exact=True)).to_be_visible();assert any(q.get('category_id')==[ROOT] for m,p,q in seen if p=='/api/editor/materials')
         expect(page.get_by_role('button',name='На уровень выше')).to_be_visible()
-        page.get_by_role('button',name='Черновики',exact=True).click();expect(page.get_by_role('button',name='Черновики',exact=True)).to_have_attribute('aria-pressed','true')
+        row=page.get_by_role('link',name='Стендовый материал',exact=True);expect(row).to_be_visible();expect(page.get_by_role('link',name='Статья без рубрики',exact=True)).to_have_count(0);expect(page.get_by_role('link',name='Глубокая статья',exact=True)).to_have_count(0);shot('catalog-folder');fit()
+        folders.get_by_role('button',name='Пастырское богословие',exact=True).click();expect(page.get_by_role('link',name='Опубликованная глава',exact=True)).to_be_visible();expect(page.get_by_role('link',name='Открыть на сайте',exact=True)).to_be_visible();expect(page.get_by_role('link',name='Редактировать статью Опубликованная глава',exact=True)).to_be_visible();expect(page.get_by_role('link',name='Стендовый материал',exact=True)).to_have_count(0);expect(folders.get_by_role('button',name='Источники пастырского богословия',exact=True)).to_be_visible()
+        folders.get_by_role('button',name='Источники пастырского богословия',exact=True).click();expect(page.get_by_role('link',name='Глубокая статья',exact=True)).to_be_visible();expect(page.get_by_role('link',name='Опубликованная глава',exact=True)).to_have_count(0);expect(page.get_by_role('navigation',name='Путь в каталоге').get_by_role('button',name='Богословие',exact=True)).to_be_visible();shot('catalog-nested');fit()
+        page.go_back();expect(page.get_by_role('link',name='Опубликованная глава',exact=True)).to_be_visible();page.go_back();expect(row).to_be_visible();expect(page.locator('.catalog-heading')).to_be_focused()
+        if width>980:
+            nav=page.get_by_role('navigation',name='Рубрики материалов');toggle=nav.get_by_role('button',name='Свернуть раздел Богословие',exact=True);toggle.focus();page.keyboard.press('Enter');expect(toggle).to_have_count(0);expect(nav.get_by_role('button',name='Богословие › Пастырское богословие',exact=True)).to_have_count(0);nav.get_by_role('button',name='Раскрыть раздел Богословие',exact=True).click();expect(nav.get_by_role('button',name='Богословие › Пастырское богословие',exact=True)).to_be_visible()
+        if width<=980:page.get_by_role('combobox',name='Статус материалов',exact=True).select_option('published')
+        else:page.get_by_role('button',name='Опубликованные',exact=True).click()
+        expect(row).to_have_count(0);expect(folders.get_by_role('button',name='Пастырское богословие',exact=True)).to_be_visible()
+        if width<=980:
+            page.get_by_role('combobox',name='Статус материалов',exact=True).select_option('draft');expect(page.get_by_role('combobox',name='Статус материалов',exact=True)).to_have_value('draft')
+        else:
+            page.get_by_role('button',name='Черновики',exact=True).click();expect(page.get_by_role('button',name='Черновики',exact=True)).to_have_attribute('aria-pressed','true')
         page.get_by_role('button',name='Новая статья',exact=True).click();expect(page.get_by_role('heading',name='Новая статья',exact=True)).to_be_visible();expect(page.locator('#editor-title')).to_be_focused();expect(row).to_have_count(0);assert not posts
         assert [x.inner_text() for x in page.get_by_role('tab').all()]==['Текст','Публикация','Сведения и источники','Медиа','История'];expect(page.get_by_role('heading',name='Новый черновик')).to_have_count(0)
         title=page.locator('#editor-title');body=page.locator('#editor-body');title.fill('Новая статья о Церкви');fill_html(page,'<p>Первый текст</p>');tab('Публикация');expect(page.locator('#create-category')).to_have_value(ROOT);expect(page.locator('#create-slug')).to_have_value('novaya-statya-o-tserkvi');page.locator('#create-slug').fill('ruchnoy-adres');tab('Текст');title.fill('Изменённый заголовок');tab('Публикация');expect(page.locator('#create-slug')).to_have_value('ruchnoy-adres');tab('Сведения и источники');page.get_by_label('Аннотация',exact=True).fill('Первая аннотация');tab('Медиа');expect(page.get_by_text('Сначала сохраните черновик.',exact=False)).to_be_visible();tab('История');expect(page.get_by_text('История появится после первого сохранения черновика.',exact=True)).to_be_visible();assert not posts
@@ -164,7 +184,7 @@ def main():
                 with sync_playwright() as pw:
                     browser=pw.chromium.launch()
                     try:
-                        for width in ((1124,1151) if args.before else (390,1124,1151,1440)):
+                        for width in ((1124,1151) if args.before else (360,390,1124,1151,1280,1440)):
                             check(browser,origin,width,args.screenshots,args.before)
                     finally:browser.close()
             finally:server.shutdown();thread.join()

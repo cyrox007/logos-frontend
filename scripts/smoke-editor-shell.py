@@ -11,7 +11,7 @@ import ssl
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import expect, sync_playwright
 from editor_test_html import fill_html, expect_html
 
@@ -58,7 +58,10 @@ def check(browser, origin, role, width, screenshots):
         if path == '/api/editor/me':
             reply({'uid': UID,'role':role,'permissions':permissions}); return
         if path == '/api/editor/materials':
-            reply({'items':[{'publication_id':UID,'title':draft['title'],'version':1,'updated_at':public_smoke.STAMP,'status':'draft'}],'next_before':None}); return
+            query=parse_qs(urlsplit(req.url).query);direct=query.get('scope')==['direct'];category=query.get('category_id',[None])[0]
+            rows=[{'publication_id':UID,'title':draft['title'],'version':1,'updated_at':public_smoke.STAMP,'status':'draft',**({'category_id':draft['category_id']} if direct else {})}] if not direct or draft['category_id']==category else []
+            if role=='author' and not direct:rows.append({'publication_id':'00000000-0000-4000-8000-000000000221','title':'Свой архивный черновик в скрытой рубрике','version':1,'updated_at':public_smoke.STAMP,'status':'draft'})
+            reply({'items':rows,'next_before':None}); return
         if path == '/api/editor/drafts/' + UID:
             reply(draft); return
         if path.endswith('/workflow'):
@@ -131,6 +134,11 @@ def check(browser, origin, role, width, screenshots):
             expect(nav().get_by_role('button',name='Статьи и разделы',exact=True)).to_have_attribute('aria-pressed','true')
             assert not any(path in ('/api/editor/users','/api/editor/audit') for _,path in seen)
             expect(page.get_by_role('heading',name='Новый черновик')).to_have_count(0)
+            hidden=page.get_by_role('link',name='Свой архивный черновик в скрытой рубрике',exact=True);expect(hidden).to_have_count(0)
+            if width<=980:page.get_by_label('Раздел',exact=True).select_option('all-articles')
+            else:page.get_by_role('button',name='Все статьи',exact=True).click()
+            expect(hidden).to_be_visible();expect(page.get_by_role('heading',name='Все статьи',exact=True)).to_be_visible();expect(page.locator('.catalog-card--folder')).to_have_count(0);expect(page.get_by_text('Чужая закрытая статья',exact=True)).to_have_count(0);expect(page.get_by_text('Скрытая рубрика другой записи',exact=True)).to_have_count(0)
+            page.get_by_role('navigation',name='Путь в каталоге').get_by_role('button',name='Корень каталога',exact=True).click();expect(hidden).to_have_count(0)
             page.get_by_role('button',name='Новая статья',exact=True).click()
             expect(page.get_by_role('heading',name='Новая статья')).to_be_visible();expect(page.locator('#editor-body')).to_be_visible()
             page.goto(origin+ENTRY+'/settings')
