@@ -172,6 +172,7 @@
                     capability.uid + ':' + capability.role + ':' + capability.permissions.join(',')
                 "
                 :actor="capability.uid"
+                :role="capability.role"
                 :permissions="capability.permissions"
                 @session-expired="askForKey"
                 @dirty="researchDirty = $event"

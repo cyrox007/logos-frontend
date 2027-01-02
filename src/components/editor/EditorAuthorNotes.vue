@@ -4,11 +4,20 @@
         <p v-if="notice" role="status">{{ notice }}</p>
         <p v-if="error" role="alert" class="author-notes__error">{{ error }}</p>
         <template v-if="!form">
+            <EditorPrivateNoteImport
+                :actor="actor"
+                :role="role"
+                :permissions="permissions"
+                @dirty="importDirty = $event"
+                @working="importWorking = $event"
+                @session-expired="$emit('session-expired')"
+                @open-note="open"
+            />
             <div class="author-notes__actions">
                 <button
                     v-if="canCreate"
                     class="button button--primary"
-                    :disabled="busy"
+                    :disabled="busy || importDirty || importWorking"
                     @click="start('text')"
                 >
                     Быстрая заметка
@@ -16,12 +25,16 @@
                 <button
                     v-if="canCreate"
                     class="button button--outline"
-                    :disabled="busy"
+                    :disabled="busy || importDirty || importWorking"
                     @click="start('html')"
                 >
                     Заметка с форматированием
                 </button>
-                <button class="button button--outline" :disabled="busy" @click="list()">
+                <button
+                    class="button button--outline"
+                    :disabled="busy || importWorking"
+                    @click="list()"
+                >
                     Обновить
                 </button>
             </div>
@@ -42,7 +55,11 @@
             <p v-else-if="!rows.length">Заметок пока нет.</p>
             <ul class="author-notes__list">
                 <li v-for="row in rows" :key="row.id">
-                    <button class="author-notes__item" :disabled="busy" @click="open(row.id)">
+                    <button
+                        class="author-notes__item"
+                        :disabled="busy || importDirty || importWorking"
+                        @click="open(row.id)"
+                    >
                         <strong>{{ row.title || 'Без названия' }}</strong
                         ><span
                             >{{ provenance[row.provenance_kind] || 'Происхождение не указано' }} ·
@@ -251,6 +268,7 @@
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import ResearchPrivateAttachments from './ResearchPrivateAttachments.vue';
+import EditorPrivateNoteImport from './EditorPrivateNoteImport.vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router';
 import VisualArticleEditor from '@/components/article/VisualArticleEditor.vue';
 import { prepareEditorHtml } from '@/domain/editor-html.mjs';
@@ -264,6 +282,7 @@ import {
 } from '@/domain/editor-private-snapshot.mjs';
 const props = defineProps({
     actor: { type: String, required: true },
+    role: { type: String, required: true },
     permissions: { type: Array, required: true }
 });
 const emit = defineEmits(['session-expired', 'dirty']);
@@ -382,10 +401,14 @@ const dirty = computed(
                     current.value ? fields(current.value) : blank(form.value.content_format)
                 ))
 );
+const importDirty = ref(false),
+    importWorking = ref(false);
 const attachmentDirty = ref(false),
     attachmentWorking = ref(false);
 const routeBusy = computed(
     () =>
+        importDirty.value ||
+        importWorking.value ||
         attachmentDirty.value ||
         attachmentWorking.value ||
         dirty.value ||
@@ -577,8 +600,13 @@ function confirmLeave() {
     return (
         !pending.value &&
         !attachmentWorking.value &&
-        (!(dirty.value || attachmentDirty.value) ||
-            window.confirm('Отменить несохранённые изменения заметки?'))
+        !importWorking.value &&
+        (!(dirty.value || attachmentDirty.value || importDirty.value) ||
+            window.confirm(
+                importDirty.value
+                    ? 'Отменить подготовленный импорт? При неподтверждённом результате повторите тот же источник и редакцию.'
+                    : 'Отменить несохранённые изменения заметки?'
+            ))
     );
 }
 function close() {
