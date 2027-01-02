@@ -141,6 +141,10 @@ jobs:
         if: matrix.editor == '1'
         run: python scripts/smoke-methodology.py --dist dist --port 19473
 
+      - name: Проверить приватные источники и свидетельства (M06)
+        if: matrix.editor == '1'
+        run: python scripts/smoke-research-sources.py --dist dist --port 19473
+
       - name: Проверить изменение адреса входа из настроек редакции
         if: matrix.editor == '1'
         run: python scripts/smoke-entry-setting.py --dist dist --port 19473
