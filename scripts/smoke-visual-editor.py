@@ -31,6 +31,9 @@ FOOTNOTE = '<p id="' + NOTE + '">Исторический источник<br>ht
 BODY_CITATION = '<a data-logos-citation="true" href="https://example.test/article?x=1&amp;y=2">Источник</a>'
 CITED_NOTES = '<ol><li id="note-citation">Примечание <a href="https://example.test/first" data-logos-citation="true">Первый источник</a> <a data-logos-citation="true" href="https://example.test/second" rel="noopener noreferrer">Второй источник</a> <a href="#call-citation">Назад</a></li></ol>'
 CAPTIONED_FIGURES = '<figure><figcaption><strong>Схема</strong></figcaption><ol data-logos-block="flow"><li><strong>Узел 1</strong></li><li><b>↓</b><strong> Узел 2</strong></li></ol></figure><figure><figcaption>Сводка</figcaption><table data-logos-block="table"><tbody><tr><td>Учёт</td><td>1899</td></tr></tbody></table></figure>'
+from parallel_lane_fixture import full_scale_parallel
+PARALLEL = '<figure><figcaption>Путь стенда</figcaption><p><strong>Общий узел</strong></p><ol data-logos-block="flow-lanes"><li><strong>Полоса 1</strong><ol data-logos-block="flow-lane"><li><b>↓</b> <strong>Первый</strong><p>Описание</p></li><li>Второй</li></ol></li><li><ol data-logos-block="flow-lane"><li><b>↓</b> Третий</li></ol></li></ol></figure>'
+
 RICH = '<h2 id="chapter">Церковная традиция</h2>\n<p id="call-citation">Исследование <strong>исторических материалов</strong> и <em>научных источников</em>. <a href="#chapter">К разделу</a> '+BODY_CITATION+'<sup><a href="#'+NOTE+'">[*]</a></sup></p>\n<blockquote data-logos-block="callout"><strong>Комментарий</strong><p>Краткое пояснение.</p></blockquote>\n'+PLAIN+'\n'+TABLE+'\n'+FLOW+'\n'+FIGURE+'\n'+FOOTNOTE+'\n'+CITED_NOTES
 
 def source(page):
@@ -393,14 +396,24 @@ def check(browser,origin,width,shots):
             raw.fill(safe+'<p>'+malformed+'</p>')
             expect(page.get_by_role('button',name='Сохранить черновик',exact=True)).to_be_disabled()
             expect(page.get_by_role('alert').filter(has_text='HTML содержит')).to_be_visible()
-        raw.fill(safe+'\n'+CAPTIONED_FIGURES)
+        for malformed in (PARALLEL.replace('data-logos-block="flow-lanes"','data-logos-block="flow-lanes" data-logos-block="flow"'),
+                          PARALLEL.replace('<li><ol data-logos-block="flow-lane"><li><b>↓</b> Третий</li></ol></li>',''),
+                          PARALLEL.replace('<li>Второй</li>','<li><ul><li>Второй</li></ul></li>'),
+                          PARALLEL.replace('<b>↓</b>','<b>Не стрелка</b>',1)):
+            raw.fill(safe+'\n'+malformed)
+            expect(page.get_by_role('button',name='Сохранить черновик',exact=True)).to_be_disabled()
+            expect(page.get_by_role('alert').filter(has_text='HTML содержит')).to_be_visible()
+        raw.fill(safe+'\n'+CAPTIONED_FIGURES+'\n'+PARALLEL+'\n'+full_scale_parallel())
         page.get_by_role('button',name='HTML-исходник',exact=True).click()
         expect(body).to_have_attribute('contenteditable','true')
-        expect(body.locator('figure').filter(has_text='Схема')).to_be_visible()
+        expect(body.get_by_role('figure',name='Схема',exact=True)).to_be_visible()
+        expect(body.locator('ol[data-logos-block=flow-lanes]')).to_have_count(4)
+        assert body.locator('ol[data-logos-block=flow-lanes]').evaluate_all("nodes=>nodes.every(e=>e.getAttribute('contenteditable')==='false')")
+        expect(body.locator('ol[data-logos-block=flow-lane]')).to_have_count(9)
         select_text(page,selector,0,0);page.keyboard.insert_text('Финал ')
         citation_final=source(page)
-        assert CAPTIONED_FIGURES in citation_final and BODY_CITATION in citation_final
-        format_button('Отменить');assert source(page)==safe+'\n'+CAPTIONED_FIGURES
+        assert CAPTIONED_FIGURES in citation_final and BODY_CITATION in citation_final and PARALLEL in citation_final and full_scale_parallel() in citation_final
+        format_button('Отменить');assert source(page)==safe+'\n'+CAPTIONED_FIGURES+'\n'+PARALLEL+'\n'+full_scale_parallel()
         format_button('Повторить');assert source(page)==citation_final
         page.get_by_role('button',name='Сохранить черновик',exact=True).click()
         expect(page.get_by_role('button',name='Предпросмотр статьи',exact=True)).to_be_enabled()
