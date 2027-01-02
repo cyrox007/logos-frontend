@@ -21,7 +21,89 @@
                     <span aria-hidden="true">×</span>
                 </button>
             </header>
-            <div class="article-import__body">
+            <div v-if="packageMode && !discoveryReady" role="status" class="article-import__body">
+                Проверяем полномочия редактора…
+                <p v-if="error" role="alert">{{ error }}</p>
+                <button
+                    v-if="!working"
+                    type="button"
+                    class="button button--outline"
+                    @click="discover"
+                >
+                    Проверить снова
+                </button>
+            </div>
+            <div v-else class="article-import__body">
+                <section aria-label="Подготовленный пакет статьи">
+                    <button
+                        v-if="!packageMode && !source && !files.length && !attempt && !completedUid"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="working"
+                        @click="packageMode = true"
+                    >
+                        Выбрать подготовленный пакет
+                    </button>
+                    <template v-if="packageMode">
+                        <label v-if="!packageData" class="article-import__field"
+                            >Локальная папка подготовленного пакета<input
+                                type="file"
+                                webkitdirectory
+                                multiple
+                                :disabled="working || locked"
+                                @change="choosePackage"
+                        /></label>
+                        <p v-if="!packageData" class="article-import__hint">
+                            Выберите папку M13.4, не ZIP. Исходный пакет и другие материалы не
+                            загружаются.
+                        </p>
+                        <template v-if="packageData">
+                            <label class="article-import__field"
+                                >Статья из пакета<select
+                                    v-model="selectedPackageKey"
+                                    :disabled="working || !!packageUnit || locked || !!completedUid"
+                                >
+                                    <option value="">Не выбрана</option>
+                                    <option
+                                        v-for="unit in packageData.units"
+                                        :key="unit.key"
+                                        :value="unit.key"
+                                        :disabled="!unit.articleSupported"
+                                    >
+                                        {{ unit.title || unit.key }} · {{ unit.format
+                                        }}{{
+                                            unit.articleSupported ? '' : ' — отдельный этап импорта'
+                                        }}
+                                    </option>
+                                </select></label
+                            >
+                            <button
+                                v-if="!packageUnit"
+                                type="button"
+                                class="button button--outline"
+                                :disabled="working || locked || !selectedPackageKey"
+                                @click="selectPackageUnit"
+                            >
+                                Подготовить выбранную статью
+                            </button>
+                        </template>
+                        <p v-if="packageUnit">
+                            Ключ документа, вкладки, редакция и исходные файлы зафиксированы
+                            манифестом. Выберите адрес и рубрику, проверьте происхождение перед
+                            сохранением. Оригинал изображения остаётся в локальном пакете; на
+                            сервере хранится проверенная нормализованная копия.
+                        </p>
+                        <button
+                            v-if="!locked && !completedUid"
+                            type="button"
+                            class="button button--outline"
+                            :disabled="working"
+                            @click="closePackage"
+                        >
+                            Отменить выбор пакета
+                        </button>
+                    </template>
+                </section>
                 <p v-if="resumeRecord && !attempt" role="status" class="article-import__notice">
                     Есть незавершённый импорт. Выберите тот же текст, заголовок, адрес, рубрику и
                     файлы, чтобы продолжить, либо проверьте статус или отмените импорт.
@@ -40,7 +122,7 @@
                             v-model="title"
                             maxlength="255"
                             required
-                            :disabled="locked || working || !!completedUid"
+                            :disabled="locked || working || !!completedUid || !!packageUnit"
                         />
                     </label>
                     <label class="article-import__field"
@@ -76,7 +158,7 @@
                     class="article-import__fieldset"
                 >
                     <legend>Содержимое статьи</legend>
-                    <div class="article-import__source-actions">
+                    <div v-if="!packageMode" class="article-import__source-actions">
                         <label class="article-import__radio"
                             ><input v-model="mode" type="radio" value="html" /> HTML</label
                         >
@@ -98,6 +180,7 @@
                         >{{ mode === 'html' ? 'HTML статьи' : 'Текст статьи' }}
                         <textarea
                             v-model="source"
+                            :readonly="packageMode"
                             rows="8"
                             :placeholder="
                                 mode === 'html'
@@ -106,17 +189,20 @@
                             "
                         />
                     </label>
-                    <p class="article-import__hint">
+                    <p v-if="!packageMode" class="article-import__hint">
                         Вставьте только статью, без авторских записей и внешней оболочки страницы.
                         HTML до 512 КиБ. В режиме текста строки становятся абзацами.
                     </p>
                 </fieldset>
                 <fieldset
-                    :disabled="locked || working || !!completedUid"
+                    :disabled="locked || working || !!completedUid || packageMode"
                     class="article-import__fieldset"
                 >
                     <legend>Иллюстрации</legend>
-                    <label class="article-import__file article-import__image-picker">
+                    <label
+                        v-if="!packageMode"
+                        class="article-import__file article-import__image-picker"
+                    >
                         <span>Выбрать все изображения</span>
                         <input
                             ref="imagePicker"
@@ -127,14 +213,14 @@
                             @change="selectFiles"
                         />
                     </label>
-                    <p class="article-import__hint">
+                    <p v-if="!packageMode" class="article-import__hint">
                         {{ files.length }} выбрано. JPEG, PNG или WebP, до 48 изображений, 4 МиБ
                         каждое и 64 МиБ исходных файлов всего. Имена в HTML должны точно
                         соответствовать именам файлов (<code>src="image.jpg"</code> или
                         <code>src="media/image.jpg"</code>).
                     </p>
                     <button
-                        v-if="files.length"
+                        v-if="files.length && !packageMode"
                         type="button"
                         class="button button--outline"
                         @click="clearFiles"
@@ -192,6 +278,41 @@
                         </ul>
                     </template>
                 </section>
+                <section v-if="packageUnit" aria-label="Проверка происхождения статьи">
+                    <button
+                        v-if="!attempt && !completedUid"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="working || !validFields"
+                        @click="previewOrigin"
+                    >
+                        Проверить происхождение без сохранения
+                    </button>
+                    <template v-if="originPlan">
+                        <p v-if="originPlan.value.state === 'new'" role="status">
+                            Новый источник. Черновик будет создан только после отдельного
+                            подтверждения.
+                        </p>
+                        <p v-else-if="originPlan.value.state === 'already_imported'" role="status">
+                            Этот точный исходник уже импортирован. Историческая редакция 1; текущая
+                            {{ originPlan.value.current_version }}. Повтор не создаст дубликат.
+                        </p>
+                        <p v-else role="alert">
+                            Этот источник уже связан с другой редакцией или данными. Ничего не будет
+                            заменено автоматически. Для изменения существующей статьи используйте
+                            отдельное авторское редактирование.
+                        </p>
+                        <button
+                            v-if="originPlan.value.state === 'already_imported' && !attempt"
+                            type="button"
+                            class="button button--primary"
+                            :disabled="working"
+                            @click="openKnownOrigin"
+                        >
+                            Открыть найденную статью
+                        </button>
+                    </template>
+                </section>
                 <div
                     v-if="status || working || phase"
                     role="status"
@@ -224,7 +345,7 @@
                 </p>
                 <p v-if="error" class="article-import__errors" role="alert">{{ error }}</p>
             </div>
-            <footer class="article-import__footer">
+            <footer v-if="!packageMode || discoveryReady" class="article-import__footer">
                 <button
                     v-if="(attempt || resumeRecord) && !completedUid"
                     type="button"
@@ -288,8 +409,12 @@ import {
     IMPORT_BODY_LIMIT,
     IMPORT_SLUG,
     prepareArticleImport,
-    verifyImportStatus
+    verifyImportStatus,
+    expectedOriginFingerprint,
+    verifyOriginPlan,
+    verifyOriginOriginal
 } from '@/domain/editor-article-import.mjs';
+import { openNoteKit, loadArticleKitUnit } from '@/domain/private-note-package.mjs';
 
 const props = defineProps({
     open: Boolean,
@@ -320,6 +445,11 @@ const files = shallowRef([]),
     resumeRecord = ref(null),
     status = ref(null),
     completedUid = ref(null);
+const packageMode = ref(false),
+    packageData = shallowRef(null),
+    packageUnit = shallowRef(null),
+    selectedPackageKey = ref(''),
+    originPlan = shallowRef(null);
 const working = ref(false),
     phase = ref(''),
     error = ref(''),
@@ -333,7 +463,9 @@ let owner = null,
 const STORAGE = 'logos.article-import.pending.v1';
 const pointerKey = actor => `${STORAGE}.${actor}`;
 const base = '/api/editor/article-imports';
-const plan = computed(() => prepareArticleImport(source.value, mode.value, files.value));
+const plan = computed(() =>
+    prepareArticleImport(source.value, mode.value, files.value, packageUnit.value?.matches || null)
+);
 const locked = computed(() => !!attempt.value);
 const dirty = computed(
     () =>
@@ -346,19 +478,28 @@ const dirty = computed(
             completedUid.value
         )
 );
+const validFields = computed(
+    () =>
+        props.allowed &&
+        props.actor === owner &&
+        discoveryReady.value &&
+        title.value.trim() &&
+        [...title.value.trim()].length <= 255 &&
+        slug.value.length <= 255 &&
+        IMPORT_SLUG.test(slug.value) &&
+        props.categories.some(c => c.id === categoryId.value) &&
+        plan.value.content &&
+        !plan.value.errors.length
+);
 const canSave = computed(
     () =>
         props.allowed &&
         props.actor === owner &&
         discoveryReady.value &&
         (attempt.value ||
-            (title.value.trim() &&
-                [...title.value.trim()].length <= 255 &&
-                slug.value.length <= 255 &&
-                IMPORT_SLUG.test(slug.value) &&
-                props.categories.some(c => c.id === categoryId.value) &&
-                plan.value.content &&
-                !plan.value.errors.length))
+            (validFields.value &&
+                (!packageMode.value ||
+                    (packageUnit.value && originPlan.value?.value.state === 'new'))))
 );
 const uploadedCount = computed(
     () => status.value?.images.filter(i => i.status === 'uploaded').length || 0
@@ -375,6 +516,13 @@ const nameForKey = key => attempt.value?.payload.images.find(i => i.key === key)
 watch(title, value => {
     if (!slugEdited.value && !locked.value) slug.value = suggestedEditorSlug(value);
 });
+watch(
+    [title, slug, categoryId, packageUnit],
+    () => {
+        if (!locked.value) originPlan.value = null;
+    },
+    { flush: 'sync' }
+);
 
 function readPointer(actor) {
     try {
@@ -416,6 +564,11 @@ function clearForm(clearStored = true) {
     mode.value = 'html';
     slugEdited.value = false;
     files.value = [];
+    packageMode.value = false;
+    packageData.value = null;
+    packageUnit.value = null;
+    selectedPackageKey.value = '';
+    originPlan.value = null;
     if (sourcePicker.value) sourcePicker.value.value = '';
     if (imagePicker.value) imagePicker.value.value = '';
     attempt.value = status.value = completedUid.value = null;
@@ -471,6 +624,7 @@ watch(
         if (!dialog.value) return;
         if (open && props.allowed && props.actor === owner) {
             if (!dirty.value) categoryId.value = props.initialCategory || '';
+            if (packageMode.value) discoveryReady.value = false;
             if (!dialog.value.open) dialog.value.showModal();
             await discover();
             await nextTick();
@@ -568,6 +722,7 @@ function retireActor(token) {
     // Keep only the original owner's pointer, never delete it as a side effect.
     discoveryReady.value = false;
     stop();
+    if (packageMode.value) clearForm(false);
     emit('close');
     emit('actor-changed');
     emit('permission-changed');
@@ -579,12 +734,20 @@ function denied(response, token) {
         return true;
     }
     if (response.status === 401) {
+        if (packageMode.value) {
+            discoveryReady.value = false;
+            clearForm(false);
+        }
         error.value = 'Сеанс истёк. Войдите снова в тот же аккаунт, чтобы продолжить.';
         emit('close');
         emit('session-expired');
         return true;
     }
     if (response.status === 403) {
+        if (packageMode.value) {
+            discoveryReady.value = false;
+            clearForm(false);
+        }
         error.value = 'Недостаточно прав для импорта.';
         emit('close');
         emit('permission-changed');
@@ -598,6 +761,7 @@ const failureText = result =>
             'Импорт или адрес уже занят. Проверьте состояние; новый черновик не создаётся автоматически.',
         import_incomplete: 'Не все изображения загружены. Повторите проверку.',
         import_quota: 'Недостаточно места в медиатеке. Освободите место или отмените импорт.',
+        import_origin_quota: 'Достигнут лимит хранения исходников исследовательских статей.',
         import_invalid: 'Сервер отклонил данные. Проверьте разметку, имена и файлы.',
         import_not_found:
             'Состояние импорта недоступно. Повторите тот же запрос либо выберите «Исправить данные» или «Отменить импорт» для безопасной проверки результата.',
@@ -630,7 +794,7 @@ async function confirmActor(token) {
         response.status !== 200 ||
         p?.uid !== operationActor ||
         p.role !== 'admin' ||
-        !['create', 'write', 'media_write'].every(v => p.permissions?.includes(v))
+        !['read', 'create', 'write', 'media_write'].every(v => p.permissions?.includes(v))
     ) {
         error.value = 'Учётная запись или полномочия изменились. Проверьте состояние импорта.';
         retireActor(token);
@@ -638,9 +802,170 @@ async function confirmActor(token) {
     }
     return true;
 }
+function readLocalPackage(read, apply, errorMessage) {
+    if (working.value || locked.value) return;
+    discoveryReady.value = false;
+    void run(async token => {
+        if (!(await confirmActor(token)) || !current(token)) return;
+        let item,
+            invalid = false;
+        try {
+            item = await read();
+        } catch {
+            invalid = true;
+        }
+        if (!(await confirmActor(token)) || !current(token)) return;
+        discoveryReady.value = true;
+        if (invalid) {
+            error.value = errorMessage;
+            return;
+        }
+        apply(item);
+    });
+}
+function choosePackage(event) {
+    const chosen = [...event.target.files];
+    event.target.value = '';
+    if (!chosen.length || locked.value || completedUid.value) return;
+    readLocalPackage(
+        () => openNoteKit(chosen),
+        kit => {
+            packageData.value = kit;
+            selectedPackageKey.value = '';
+        },
+        'Пакет не прошёл проверку манифеста или файлов. Ничего не загружено.'
+    );
+}
+function selectPackageUnit() {
+    if (!packageData.value || packageUnit.value || !selectedPackageKey.value || locked.value)
+        return;
+    const kit = packageData.value,
+        key = selectedPackageKey.value;
+    readLocalPackage(
+        () => loadArticleKitUnit(kit, key),
+        item => {
+            packageUnit.value = item;
+            title.value = item.title;
+            slugEdited.value = false;
+            slug.value = suggestedEditorSlug(item.title);
+            mode.value = 'html';
+            source.value = item.html;
+            files.value = item.matches.map(m => m.file);
+        },
+        'Исходник, канонический текст или иллюстрации не совпали с манифестом.'
+    );
+}
+function closePackage() {
+    if (working.value || locked.value || completedUid.value) return;
+    if (
+        packageUnit.value &&
+        !window.confirm('Очистить выбранную статью? Исходный пакет останется на компьютере.')
+    )
+        return;
+    const oldPointer = resumeRecord.value,
+        oldStatus = status.value;
+    clearForm(false);
+    resumeRecord.value = oldPointer;
+    status.value = oldStatus;
+}
+async function requestOriginPlan(payload, token) {
+    const packet = { ...payload };
+    delete packet.origin_preview_token;
+    const fingerprint = await expectedOriginFingerprint(packet);
+    const response = await request(base + '/origin-preview', token, 'POST', packet);
+    if (denied(response, token) || !current(token)) return null;
+    if (!(await confirmActor(token)) || !current(token)) return null;
+    if (response.status !== 200 || !verifyOriginPlan(response.body, packet, fingerprint)) {
+        error.value =
+            response.status === 200
+                ? 'Не удалось подтвердить точную квитанцию источника.'
+                : failureText(response);
+        return null;
+    }
+    return { packet, fingerprint, value: response.body };
+}
+async function readOriginReceipt(proof, token) {
+    if (proof.value.state !== 'already_imported') return false;
+    const uid = proof.value.publication_id;
+    const response = await request(
+        base + '/origins/' + encodeURIComponent(uid) + '/original',
+        token
+    );
+    if (denied(response, token) || !current(token)) return false;
+    if (!(await confirmActor(token)) || !current(token)) return false;
+    if (
+        response.status !== 200 ||
+        !verifyOriginOriginal(response.body, proof.packet, proof.fingerprint, uid)
+    ) {
+        error.value = 'Исходная квитанция статьи не подтверждена. Не создавайте другой черновик.';
+        return false;
+    }
+    return current(token);
+}
+async function previewOrigin() {
+    if (!validFields.value || !packageUnit.value || locked.value) return;
+    await run(async token => {
+        originPlan.value = null;
+        if (!(await confirmActor(token)) || !current(token)) return;
+        const payload = await buildImportPayload({
+            uid: resumeRecord.value?.uid || crypto.randomUUID(),
+            title: title.value,
+            slug: slug.value,
+            categoryId: categoryId.value,
+            plan: plan.value
+        });
+        payload.origin = packageUnit.value.origin;
+        const result = await requestOriginPlan(payload, token);
+        if (result && current(token)) originPlan.value = result;
+    });
+}
+async function openKnownOrigin() {
+    if (originPlan.value?.value.state !== 'already_imported' || attempt.value) return;
+    await run(async token => {
+        const prior = originPlan.value;
+        const checked = await requestOriginPlan(prior.packet, token);
+        if (
+            !checked ||
+            checked.value.state !== 'already_imported' ||
+            checked.value.publication_id !== prior.value.publication_id ||
+            (resumeRecord.value && resumeRecord.value.uid !== checked.value.publication_id)
+        ) {
+            if (current(token))
+                error.value =
+                    'Источник или состояние импорта изменились. Проверьте прежнюю квитанцию.';
+            return;
+        }
+        if (!(await readOriginReceipt(checked, token))) return;
+        completedUid.value = checked.value.publication_id;
+        finishCompleted();
+    });
+}
+async function completeOriginAttempt(token, uid) {
+    const payload = attempt.value?.payload || originPlan.value?.packet;
+    if (!payload?.origin) {
+        if (packageMode.value) {
+            error.value = 'Сначала выберите точный исходник и проверьте его происхождение.';
+            return false;
+        }
+        return true;
+    }
+    const checked = await requestOriginPlan(payload, token);
+    if (
+        !checked ||
+        checked.value.state !== 'already_imported' ||
+        checked.value.publication_id !== uid ||
+        !(await readOriginReceipt(checked, token))
+    ) {
+        if (current(token) && !error.value)
+            error.value = 'Сохранение источника не подтверждено. Повторите проверку той же статьи.';
+        return false;
+    }
+    return true;
+}
 async function completed(token, uid) {
     if (status.value?.status !== 'completed' || !current(token)) return false;
     if (!(await confirmActor(token))) return false;
+    if (!(await completeOriginAttempt(token, uid))) return false;
     completedUid.value = uid;
     phase.value = 'Черновик сохранён. Публикация не выполнялась.';
     error.value = '';
@@ -711,7 +1036,8 @@ async function save() {
         if (!(await confirmActor(token)) || !current(token)) return;
         if (!attempt.value) {
             phase.value = 'Проверяем файлы…';
-            const uid = resumeRecord.value?.uid || crypto.randomUUID();
+            const originChecked = originPlan.value;
+            const uid = resumeRecord.value?.uid || originChecked?.packet.uid || crypto.randomUUID();
             const nextPlan = plan.value;
             const payload = await buildImportPayload({
                 uid,
@@ -720,6 +1046,18 @@ async function save() {
                 categoryId: categoryId.value,
                 plan: nextPlan
             });
+            if (packageUnit.value) {
+                payload.origin = packageUnit.value.origin;
+                if (
+                    !originChecked ||
+                    originChecked.value.state !== 'new' ||
+                    (await expectedOriginFingerprint(payload)) !== originChecked.fingerprint
+                ) {
+                    error.value = 'Сначала подтвердите происхождение точной статьи.';
+                    return;
+                }
+                payload.origin_preview_token = originChecked.value.preview_token;
+            }
             const fingerprint = await importFingerprint(payload);
             if (!current(token)) return;
             if (resumeRecord.value && resumeRecord.value.fingerprint !== fingerprint) {
@@ -751,6 +1089,27 @@ async function save() {
             response = await request(path, token);
             if (denied(response, token) || !current(token)) return;
             if (!absent(response) && !acceptStatus(response, uid, keys, token)) return;
+            if (absent(response) && a.payload.origin) {
+                const prior = await requestOriginPlan(a.payload, token);
+                if (!prior) return;
+                if (prior.value.state === 'already_imported') {
+                    if (
+                        prior.value.publication_id !== uid ||
+                        !(await readOriginReceipt(prior, token))
+                    ) {
+                        if (current(token) && !error.value)
+                            error.value = 'Найдена другая квитанция; новый черновик не создаётся.';
+                        return;
+                    }
+                    completedUid.value = uid;
+                    finishCompleted();
+                    return;
+                }
+                if (prior.value.state !== 'new') {
+                    error.value = 'Источник уже связан с другой редакцией; ничего не заменено.';
+                    return;
+                }
+            }
         }
         if (
             !response ||
@@ -809,6 +1168,20 @@ async function checkResume() {
         const uid = resumeRecord.value.uid;
         phase.value = 'Проверяем состояние импорта…';
         const result = await request(routeFor(uid), token);
+        if (denied(result, token) || !current(token)) return;
+        if (absent(result) && packageMode.value && originPlan.value?.packet) {
+            const prior = await requestOriginPlan(originPlan.value.packet, token);
+            if (
+                prior?.value.state === 'already_imported' &&
+                prior.value.publication_id === uid &&
+                (await readOriginReceipt(prior, token))
+            ) {
+                completedUid.value = uid;
+                phase.value = 'Найдена точная долговременная квитанция. Откройте статью.';
+            } else if (current(token) && !error.value)
+                error.value = 'Старая квитанция не подтверждена; прежний идентификатор сохранён.';
+            return;
+        }
         if (acceptStatus(result, uid, null, token)) {
             if (!(await completed(token, uid)))
                 phase.value = 'Выберите прежний текст и файлы, чтобы продолжить.';
@@ -830,6 +1203,32 @@ async function terminateImport(token, uid, keepFields) {
     }
     if (!(await confirmActor(token)) || !current(token)) return;
     if (result.body.status === 'draft_exists') {
+        const payload = attempt.value?.payload || originPlan.value?.packet;
+        if (payload?.origin) {
+            const checked = await requestOriginPlan(payload, token);
+            if (!checked || !current(token)) return;
+            if (checked.value.state === 'already_imported') {
+                if (
+                    checked.value.publication_id !== uid ||
+                    !(await readOriginReceipt(checked, token))
+                )
+                    return;
+            } else {
+                clearPointer();
+                attempt.value = status.value = completedUid.value = null;
+                originPlan.value = null;
+                error.value =
+                    'Черновик с прежним идентификатором существует, но точный источник не подтверждён. Прежний черновик не изменён. Проверьте источник и адрес заново.';
+                return;
+            }
+        } else if (packageMode.value) {
+            // A legacy UID alone proves only that an own draft exists, not
+            // that the selected package has been imported.
+            phase.value = 'Найден прежний черновик; происхождение пакета не подтверждено.';
+            error.value =
+                'Выберите точную статью и проверьте источник либо откройте прежний черновик отдельно после отмены выбора пакета.';
+            return;
+        }
         completedUid.value = uid;
         phase.value = 'Черновик уже сохранён. Откройте его, чтобы не создавать дубликат.';
         error.value = '';

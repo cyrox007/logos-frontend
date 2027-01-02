@@ -145,7 +145,7 @@ export function plainImportHtml(source) {
         .join('');
 }
 
-export function prepareArticleImport(source, mode, files) {
+export function prepareArticleImport(source, mode, files, preparedMatches = null) {
     const empty = { content: '', matches: [], errors: [], summary: null };
     if (typeof source !== 'string' || !source.trim())
         return { ...empty, errors: ['Добавьте текст статьи.'] };
@@ -160,12 +160,33 @@ export function prepareArticleImport(source, mode, files) {
         if (domShape(template.content).join('|') !== expectedShape.join('|'))
             throw Error('Исправьте вложенность HTML: браузер автоматически меняет его структуру.');
         const images = [...template.content.querySelectorAll('img')];
+        const preparedKeys = new Set();
         const names = images.map(image => {
             for (const attr of image.attributes)
                 if (!['src', 'alt', 'data-logos-import-image', 'loading'].includes(attr.name))
                     throw Error('У изображения есть неподдерживаемый атрибут: ' + attr.name);
             if (image.hasAttribute('loading') && image.getAttribute('loading') !== 'lazy')
                 throw Error('У изображения недопустимый атрибут loading.');
+            if (preparedMatches) {
+                // A verified offline package already has L07 keys. Keep the
+                // exact canonical source, not a second serialization.
+                const src = image.getAttribute('src') || '';
+                const key = src.match(
+                    /^\/api\/editor\/import-media\/([a-z0-9][a-z0-9_-]{0,63})$/
+                )?.[1];
+                const item = preparedMatches.find(match => match.key === key);
+                if (
+                    !item ||
+                    preparedKeys.has(key) ||
+                    image.hasAttribute('data-logos-import-image') ||
+                    !image.hasAttribute('alt') ||
+                    image.getAttribute('alt') !== item.alt ||
+                    importFileName(item.name) !== item.name
+                )
+                    throw Error('Ключ или ALT изображения не совпадает с подготовленным пакетом.');
+                preparedKeys.add(key);
+                return key;
+            }
             const sourceName = image.hasAttribute('src')
                 ? importImageReference(image.getAttribute('src'))
                 : null;
@@ -186,7 +207,25 @@ export function prepareArticleImport(source, mode, files) {
                 throw Error('ALT изображения превышает 300 символов или недопустим.');
             return sourceName || marker;
         });
-        const { matches, errors } = matchImportFiles(names, files);
+        const { matches, errors } = preparedMatches
+            ? {
+                  matches: names.map(key => preparedMatches.find(match => match.key === key)),
+                  errors: []
+              }
+            : matchImportFiles(names, files);
+        if (
+            preparedMatches &&
+            (preparedKeys.size !== preparedMatches.length ||
+                preparedMatches.length > IMPORT_IMAGE_LIMIT ||
+                matches.some(
+                    item =>
+                        !IMPORT_MIMES.includes(item.file.type) ||
+                        item.file.size < 1 ||
+                        item.file.size > IMPORT_FILE_LIMIT
+                ) ||
+                matches.reduce((sum, item) => sum + item.file.size, 0) > IMPORT_TOTAL_LIMIT)
+        )
+            throw Error('Сопоставление или размер изображений пакета не подтверждены.');
         // Existing editor validator accepts only canonical media UUIDs. Use
         // temporary UUIDs purely for source validation, then replace exact tags
         // with generated server import keys. Never display/resolve these UUIDs.
@@ -207,12 +246,13 @@ export function prepareArticleImport(source, mode, files) {
             /<img data-logos-editor-image="([0-9a-f-]+)" alt="([^"<>]*)">/g,
             (tag, uid, alt) => {
                 if (uid !== temporaryUuid(count)) throw Error('Нарушен порядок изображений.');
-                const key = importKey(count++);
+                const key = preparedMatches ? matches[count++].key : importKey(count++);
                 return `<img src="/api/editor/import-media/${key}" alt="${alt}">`;
             }
         );
         if (count !== images.length || encoder.encode(html).length > IMPORT_BODY_LIMIT)
             throw Error('Проверьте изображения и лимит 512 КиБ.');
+        if (preparedMatches) html = source;
         const ids = [...template.content.querySelectorAll('[id]')].map(e => e.id);
         if (new Set(ids).size !== ids.length) errors.push('HTML содержит повторяющиеся якоря.');
         for (const link of template.content.querySelectorAll('a[href^="#"]'))
@@ -288,14 +328,11 @@ export async function buildImportPayload({ uid, title, slug, categoryId, plan })
     )
         throw Error('Проверьте заголовок, адрес, рубрику и файлы.');
     const images = [];
-    for (const { key, name, file } of plan.matches)
-        images.push({
-            key,
-            name,
-            mime_type: file.type,
-            size_bytes: file.size,
-            sha256: await importDigest(await file.arrayBuffer())
-        });
+    for (const { key, name, file, sha256: expected } of plan.matches) {
+        const sha256 = await importDigest(await file.arrayBuffer());
+        if (expected && sha256 !== expected) throw Error('Исходные байты изображения изменились.');
+        images.push({ key, name, mime_type: file.type, size_bytes: file.size, sha256 });
+    }
     return {
         uid,
         slug,
@@ -344,5 +381,75 @@ export function verifyImportStatus(value, uid, keys = null) {
                 item => item.status === 'uploaded' && uuidPattern.test(item.asset_id)
             ) &&
             new Set(value.images.map(item => item.asset_id)).size === value.images.length)
+    );
+}
+
+/** Strict confirmation for the new durable origin preview, not any 2xx. */
+export async function expectedOriginFingerprint(payload) {
+    const stable = { ...payload };
+    delete stable.uid;
+    delete stable.origin_preview_token;
+    return importFingerprint(stable);
+}
+export function verifyOriginPlan(value, payload, fingerprint) {
+    const src = payload.origin;
+    if (
+        !value ||
+        !src ||
+        !['new', 'already_imported', 'origin_conflict'].includes(value.state) ||
+        value.request_fingerprint !== fingerprint ||
+        !shaPattern.test(value.preview_token || '') ||
+        value.source_sha256 !== src.source_sha256 ||
+        value.canonical_sha256 !== src.canonical_sha256 ||
+        value.source_revision !== src.source_revision ||
+        value.source_format !== src.format ||
+        value.original_size !== encoder.encode(src.original).length ||
+        value.policy_version !== (src.format === 'markdown' ? 2 : 1)
+    )
+        return false;
+    const noPublication = ['new'].includes(value.state) || value.reason === 'current_owner_changed';
+    if (noPublication)
+        return (
+            (value.state === 'new' ? value.reason === null : value.state === 'origin_conflict') &&
+            [
+                'publication_id',
+                'target_version',
+                'current_version',
+                'current_state_version',
+                'published_version',
+                'archived'
+            ].every(k => value[k] === null)
+        );
+    return (
+        uuidPattern.test(value.publication_id || '') &&
+        value.target_version === 1 &&
+        Number.isSafeInteger(value.current_version) &&
+        value.current_version >= 1 &&
+        Number.isSafeInteger(value.current_state_version) &&
+        value.current_state_version >= 0 &&
+        (value.published_version === null ||
+            (Number.isSafeInteger(value.published_version) &&
+                value.published_version >= 1 &&
+                value.published_version <= value.current_version)) &&
+        typeof value.archived === 'boolean' &&
+        (value.state === 'already_imported'
+            ? value.reason === null
+            : value.state === 'origin_conflict' && value.reason === 'different_revision_or_payload')
+    );
+}
+export function verifyOriginOriginal(value, payload, fingerprint, publicationId) {
+    const src = payload.origin;
+    return (
+        value &&
+        src &&
+        value.publication_id === publicationId &&
+        value.target_version === 1 &&
+        value.request_fingerprint === fingerprint &&
+        value.original === src.original &&
+        value.original_size === encoder.encode(src.original).length &&
+        value.source_sha256 === src.source_sha256 &&
+        value.canonical_sha256 === src.canonical_sha256 &&
+        value.source_revision === src.source_revision &&
+        value.source_format === src.format
     );
 }
