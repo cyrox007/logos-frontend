@@ -5,7 +5,8 @@
         <template v-else>
             <p>
                 Локальный исходник сохраняется в личной мастерской. Ничего не публикуется. DOCX, ZIP
-                и иллюстрации напрямую сюда пока не загружаются.
+                и иллюстрации напрямую сюда пока не загружаются. DOCX без иллюстраций доступен в
+                подготовленном пакете.
             </p>
             <p v-if="error" role="alert">{{ error }}</p>
             <p v-if="notice" role="status">{{ notice }}</p>
@@ -183,13 +184,18 @@
                     оригинала; ничего не сохранено.
                 </p>
                 <p v-else>Эта точная редакция уже импортирована. Новых записей не будет.</p>
-                <section v-if="plan.conversion" aria-label="Преобразование Markdown">
+                <section
+                    v-if="plan.conversion"
+                    :aria-label="
+                        format === 'docx' ? 'Преобразование DOCX' : 'Преобразование Markdown'
+                    "
+                >
                     <p>
-                        Преобразование: заголовки — {{ plan.conversion.counts.headings }}; таблицы —
-                        {{ plan.conversion.counts.tables }}; сноски —
-                        {{ plan.conversion.counts.footnotes }}; ссылки на сноски —
-                        {{ plan.conversion.counts.footnote_refs }}; другие ссылки —
-                        {{ plan.conversion.counts.links }}.
+                        Преобразование: заголовки — {{ plan.conversion.counts.headings || 0 }};
+                        таблицы — {{ plan.conversion.counts.tables || 0 }}; сноски —
+                        {{ plan.conversion.counts.footnotes || 0 }}; ссылки на сноски —
+                        {{ plan.conversion.counts.footnote_refs || 0 }}; другие ссылки —
+                        {{ plan.conversion.counts.links || 0 }}.
                     </p>
                     <p v-if="plan.conversion.heading_shift">
                         Уровни заголовков сдвинуты на один: h1 → h2. Относительная иерархия
@@ -198,8 +204,13 @@
                     <p>Каноническая структура заметки (инертный HTML):</p>
                     <pre class="note-import__preview">{{ plan.conversion.html }}</pre>
                 </section>
-                <p>Исходник (текст без выполнения HTML):</p>
-                <pre class="note-import__preview">{{ raw }}</pre>
+                <p v-if="format === 'docx'">
+                    Бинарный DOCX сохранится без изменений только после подтверждения.
+                </p>
+                <template v-else
+                    ><p>Исходник (текст без выполнения HTML):</p>
+                    <pre class="note-import__preview">{{ raw }}</pre>
+                </template>
                 <button
                     v-if="plan.state === 'new' || plan.state === 'update'"
                     type="button"
@@ -257,7 +268,11 @@
                     :disabled="busy"
                     @click="download(receipt)"
                 >
-                    Скачать исходный UTF-8
+                    {{
+                        receipt.source_format === 'docx'
+                            ? 'Скачать исходный DOCX'
+                            : 'Скачать исходный UTF-8'
+                    }}
                 </button>
                 <button
                     type="button"
@@ -300,7 +315,11 @@
                         :disabled="busy"
                         @click="download(item)"
                     >
-                        Скачать исходный UTF-8
+                        {{
+                            item.source_format === 'docx'
+                                ? 'Скачать исходный DOCX'
+                                : 'Скачать исходный UTF-8'
+                        }}
                     </button>
                 </li>
             </ul>
@@ -320,6 +339,12 @@
 import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount } from 'vue';
 import { openNoteKit, loadNoteKitUnit } from '@/domain/private-note-package.mjs';
 import { canonicalUUID, snapshotVersion } from '@/domain/editor-private-snapshot.mjs';
+import {
+    boundedDocxBytes,
+    DOCX_MIME,
+    DOCX_SOURCE_LIMIT,
+    importFingerprint
+} from '@/domain/editor-article-import.mjs';
 import { prepareEditorHtml } from '@/domain/editor-html.mjs';
 const props = defineProps({
     actor: { type: String, required: true },
@@ -368,7 +393,13 @@ const dirty = computed(
     () =>
         !!pending.value ||
         (!receipt.value &&
-            !!(raw.value || documentKey.value || title.value || provenanceDetail.value))
+            !!(
+                packageUnit.value ||
+                raw.value ||
+                documentKey.value ||
+                title.value ||
+                provenanceDetail.value
+            ))
 );
 watch(dirty, v => emit('dirty', v), { flush: 'sync' });
 watch(busy, v => emit('working', v), { flush: 'sync' });
@@ -380,10 +411,10 @@ const key = (value, limit) =>
 const hash = v => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
 const validInput = computed(
     () =>
-        !!raw.value.trim() &&
+        (format.value === 'docx' ? !!packageUnit.value?.docxFile : !!raw.value.trim()) &&
         hash(sourceSha.value) &&
         originalSize.value > 0 &&
-        originalSize.value <= 131072 &&
+        originalSize.value <= (format.value === 'docx' ? DOCX_SOURCE_LIMIT : 131072) &&
         key(documentKey.value, 160) &&
         key(tabKey.value, 160) &&
         key(logicalRole.value, 80) &&
@@ -594,6 +625,19 @@ async function work(fn) {
     }
 }
 async function call(path, token, signal, body) {
+    const docx = body?.format === 'docx';
+    let encoded = body ? JSON.stringify(body) : undefined;
+    if (docx) {
+        const file = packageUnit.value?.docxFile;
+        if (!file || file.size !== body.original_size || !['/preview', '/commit'].includes(path))
+            throw Error();
+        const meta = new TextEncoder().encode(encoded);
+        if (meta.byteLength > 49152) throw Error();
+        const size = new ArrayBuffer(4);
+        new DataView(size).setUint32(0, meta.byteLength, false);
+        encoded = new Blob([size, meta, file]);
+        path = '/docx-' + path.slice(1);
+    }
     const response = await fetch(base + path, {
         method: body ? 'POST' : 'GET',
         credentials: 'same-origin',
@@ -602,9 +646,15 @@ async function call(path, token, signal, body) {
         signal,
         headers: {
             'X-Logos-Research-Actor': props.actor,
-            ...(body ? { 'Content-Type': 'application/json' } : {})
+            ...(body
+                ? {
+                      'Content-Type': docx
+                          ? 'application/vnd.logos.note-docx+octet-stream'
+                          : 'application/json'
+                  }
+                : {})
         },
-        ...(body ? { body: JSON.stringify(body) } : {})
+        ...(body ? { body: encoded } : {})
     });
     const data = await response.json().catch(() => null);
     own(token);
@@ -660,7 +710,13 @@ function payload() {
         source_revision: sourceRevision.value,
         source_sha256: sourceSha.value,
         format: format.value,
-        original: raw.value,
+        ...(format.value === 'docx'
+            ? {
+                  original_size: originalSize.value,
+                  canonical_sha256: packageUnit.value.canonicalSha,
+                  conversion_sha256: packageUnit.value.conversionSha
+              }
+            : { original: raw.value }),
         title: title.value,
         provenance_kind: provenanceKind.value,
         provenance_detail: provenanceDetail.value
@@ -679,6 +735,37 @@ const conversionKeys = [
     'quotes'
 ];
 function validConversion(value, withHtml = false) {
+    if (value?.parser === 'logos-offline-docx/1') {
+        const keys = [
+            'headings',
+            'paragraphs',
+            'tables',
+            'table_cells',
+            'footnotes',
+            'footnote_refs',
+            'native_note_markers',
+            'links',
+            'lists',
+            'tabs',
+            'bookmarks'
+        ];
+        return (
+            value.policy_version === 3 &&
+            hash(value.sha256) &&
+            hash(value.conversion_sha256) &&
+            [0, 1].includes(value.heading_shift) &&
+            value.counts &&
+            typeof value.counts === 'object' &&
+            !Array.isArray(value.counts) &&
+            Object.entries(value.counts).every(
+                ([key, count]) =>
+                    keys.includes(key) && Number.isSafeInteger(count) && count >= 0 && count <= 8000
+            ) &&
+            (!withHtml ||
+                (typeof value.html === 'string' &&
+                    new TextEncoder().encode(value.html).byteLength <= 131072))
+        );
+    }
     return (
         value &&
         value.parser === 'markdown-it-py/4.4.0+mdit-py-plugins/0.8.0' &&
@@ -699,11 +786,21 @@ function validConversion(value, withHtml = false) {
     );
 }
 async function verifyConversion(value, token, signal) {
-    if (value.format !== 'markdown') return;
+    if (!['markdown', 'docx'].includes(value.format)) return;
     if (
         !validConversion(value.conversion, true) ||
         (await sha(new TextEncoder().encode(value.conversion.html))) !== value.conversion.sha256 ||
         prepareEditorHtml(value.conversion.html, { allowImages: false }).changed
+    )
+        throw Error();
+    if (
+        value.format === 'docx' &&
+        (!packageUnit.value ||
+            value.conversion.sha256 !== packageUnit.value.canonicalSha ||
+            value.conversion.conversion_sha256 !== packageUnit.value.conversionSha ||
+            (await importFingerprint(value.conversion.counts)) !==
+                (await importFingerprint(packageUnit.value.native.counts)) ||
+            value.conversion.heading_shift !== packageUnit.value.native.heading_shift)
     )
         throw Error();
     await verify(token, signal);
@@ -748,9 +845,25 @@ function previewError(result) {
                 ? ' Строка ' + value.line + '.'
                 : ''
         } Ничего не сохранено.`;
+    if (result.status === 422 && value?.code === 'import_docx_unsupported')
+        return 'DOCX содержит неподдерживаемую структуру или иллюстрации; ничего не сохранено.';
     return result.status === 422
         ? 'Формат, исходник или ключи не прошли проверку. Никаких записей не создано.'
         : 'Предпросмотр не подтверждён.';
+}
+const attemptSize = attempt =>
+    attempt.format === 'docx'
+        ? attempt.original_size
+        : new TextEncoder().encode(attempt.original).byteLength;
+function matchesDocx(value, attempt) {
+    return (
+        value.policy_version === 3 &&
+        value.conversion?.parser === 'logos-offline-docx/1' &&
+        validConversion(value.conversion) &&
+        (!attempt ||
+            (value.conversion.sha256 === attempt.canonical_sha256 &&
+                value.conversion.conversion_sha256 === attempt.conversion_sha256))
+    );
 }
 function validReceipt(value, attempt = null, expectedNote = null) {
     return (
@@ -759,22 +872,26 @@ function validReceipt(value, attempt = null, expectedNote = null) {
         canonicalUUID(value.note_id) &&
         key(value.source_revision, 160) &&
         hash(value.source_sha256) &&
-        ['text', 'html', 'markdown'].includes(value.source_format) &&
+        ['text', 'html', 'markdown', 'docx'].includes(value.source_format) &&
         Number.isInteger(value.original_size) &&
         value.original_size > 0 &&
-        value.original_size <= 131072 &&
+        value.original_size <= (value.source_format === 'docx' ? DOCX_SOURCE_LIMIT : 131072) &&
         snapshotVersion(value.target_version) &&
         snapshotVersion(value.current_version) &&
         value.current_version >= value.target_version &&
         ['active', 'archived', 'trashed'].includes(value.current_status) &&
         (value.source_format === 'markdown'
-            ? value.policy_version === 2 && validConversion(value.conversion)
+            ? value.policy_version === 2 &&
+              value.conversion?.policy_version === 2 &&
+              validConversion(value.conversion)
+            : value.source_format === 'docx'
+            ? matchesDocx(value, attempt)
             : value.policy_version === 1) &&
         (!attempt ||
             (value.source_revision === attempt.source_revision &&
                 value.source_sha256 === attempt.source_sha256 &&
                 value.source_format === attempt.format &&
-                value.original_size === new TextEncoder().encode(attempt.original).byteLength)) &&
+                value.original_size === attemptSize(attempt))) &&
         (!expectedNote || value.note_id === expectedNote)
     );
 }
@@ -786,10 +903,14 @@ function validPlan(value, attempt) {
         ) &&
         hash(value.preview_token) &&
         value.source_sha256 === attempt.source_sha256 &&
-        value.original_size === new TextEncoder().encode(attempt.original).byteLength &&
+        value.original_size === attemptSize(attempt) &&
         value.format === attempt.format &&
         (attempt.format === 'markdown'
-            ? value.policy_version === 2 && validConversion(value.conversion, true)
+            ? value.policy_version === 2 &&
+              value.conversion?.policy_version === 2 &&
+              validConversion(value.conversion, true)
+            : attempt.format === 'docx'
+            ? matchesDocx(value, attempt) && validConversion(value.conversion, true)
             : value.policy_version === 1) &&
         (value.state === 'new'
             ? value.note_id === null &&
@@ -847,7 +968,7 @@ function useExisting() {
         )
             throw Error();
         if (
-            prepared.format === 'markdown' &&
+            ['markdown', 'docx'].includes(prepared.format) &&
             result.data.conversion.sha256 !== plan.value.conversion.sha256
         )
             throw Error();
@@ -889,7 +1010,7 @@ function submit() {
         if (
             ![200, 201].includes(result.status) ||
             !validReceipt(result.data, attempt.body) ||
-            (attempt.body.format === 'markdown' &&
+            (['markdown', 'docx'].includes(attempt.body.format) &&
                 result.data.conversion.sha256 !== attempt.convertedSha)
         )
             throw Error();
@@ -954,6 +1075,37 @@ function openNote(item) {
 function download(item) {
     void work(async (token, signal) => {
         await verify(token, signal);
+        if (item.source_format === 'docx') {
+            const response = await fetch(base + '/' + item.receipt_id + '/docx-original', {
+                credentials: 'same-origin',
+                cache: 'no-store',
+                redirect: 'error',
+                signal,
+                headers: { 'X-Logos-Research-Actor': props.actor }
+            });
+            own(token);
+            if (response.status === 401) {
+                clearPrivate();
+                emit('session-expired');
+                throw Error();
+            }
+            if (
+                response.status !== 200 ||
+                response.headers.get('X-Logos-Source-Sha256') !== item.source_sha256
+            )
+                throw Error();
+            const blob = await boundedDocxBytes(response, item.original_size);
+            if ((await sha(await blob.arrayBuffer())) !== item.source_sha256) throw Error();
+            await verify(token, signal);
+            own(token);
+            const url = URL.createObjectURL(new Blob([blob], { type: DOCX_MIME }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'original-' + item.receipt_id + '.docx';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            return;
+        }
         const result = await call('/' + item.receipt_id + '/original', token, signal);
         const data = result.data;
         if (
