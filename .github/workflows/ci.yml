@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master, feat/editor-draft-workspace, feature/editor-category-form, feat/configurable-editor-entry, fix/compact-editor-list-first, feature/visual-html-editor]
+    branches: [master, feat/editor-draft-workspace, feature/editor-category-form, feat/configurable-editor-entry, fix/compact-editor-list-first, feature/visual-html-editor, 'feat/author-workshop-*']
   workflow_dispatch:
 
 permissions:
