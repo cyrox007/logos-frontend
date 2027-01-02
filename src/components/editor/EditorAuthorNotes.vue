@@ -741,7 +741,8 @@ function unload(event) {
 }
 onMounted(() => {
     window.addEventListener('beforeunload', unload);
-    void list();
+    if (canonicalUUID(route.query.note)) void open(route.query.note);
+    else void list();
 });
 onBeforeUnmount(() => {
     alive = false;
