@@ -103,6 +103,10 @@ jobs:
       - name: Проверить настраиваемый вход редактора в реальном Chromium
         run: python scripts/smoke-editor-entry.py --dist dist --editor ${{ matrix.editor }} --port 19473
 
+      - name: Проверить запоминание устройства и перезапуск браузера
+        if: matrix.editor == '1'
+        run: python scripts/smoke-remember-device.py --dist dist --port 19473
+
       - name: Проверить конкурентное редактирование информационных страниц (R01)
         if: matrix.editor == '1'
         run: python scripts/smoke-settings-race.py --dist dist --port 19473
