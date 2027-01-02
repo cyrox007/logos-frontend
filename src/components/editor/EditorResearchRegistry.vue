@@ -78,7 +78,7 @@
             <div class="research__actions">
                 <button
                     class="button button--outline"
-                    :disabled="busy || pending || linkWorking"
+                    :disabled="busy || pending || linkWorking || methodWorking"
                     @click="close"
                 >
                     К списку
@@ -206,6 +206,16 @@
                     </button>
                 </div>
             </form>
+            <EditorResearchMethodology
+                v-if="current"
+                :key="current.id"
+                :actor="actor"
+                :research-id="current.id"
+                :permissions="permissions"
+                :editable="canWrite && current.status !== 'archived' && !changed && !pending"
+                @session-expired="$emit('session-expired')"
+                @working="methodWorking = $event"
+            />
             <EditorResearchLinks
                 v-if="current"
                 :key="current.id"
@@ -256,6 +266,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import EditorResearchLinks from '@/components/editor/EditorResearchLinks.vue';
+import EditorResearchMethodology from '@/components/editor/EditorResearchMethodology.vue';
 import {
     canonicalUUID,
     snapshotVersion,
@@ -345,8 +356,14 @@ const changed = computed(
             JSON.stringify(current.value ? fields(current.value) : blank())
 );
 const linkWorking = ref(false);
+const methodWorking = ref(false);
 const dirty = computed(
-    () => changed.value || !!pending.value || linkWorking.value || (busy.value && !!form.value)
+    () =>
+        changed.value ||
+        !!pending.value ||
+        linkWorking.value ||
+        methodWorking.value ||
+        (busy.value && !!form.value)
 );
 watch(dirty, v => emit('dirty', v));
 const controller = new AbortController();
@@ -494,6 +511,7 @@ function confirmLeave() {
     return (
         !pending.value &&
         !linkWorking.value &&
+        !methodWorking.value &&
         (!changed.value || window.confirm('Отменить несохранённые изменения исследования?'))
     );
 }

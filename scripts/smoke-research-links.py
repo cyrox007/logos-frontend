@@ -35,6 +35,7 @@ def check(browser,origin,width):
         if path==API+'/'+rid and req.method=='GET':reply(research);return
         if path==API+'/'+rid+'/link-options':reply({'items':[targets[parse_qs(parsed.query)['kind'][0]]],'before':None});return
         if path==API+'/'+rid+'/links' and req.method=='GET':reply(state);return
+        if path==API+'/'+rid+'/methodology' and req.method=='GET':reply({'research_id':rid,'version':0,'items':[],'last_change':None});return
         if path==API+'/'+rid+'/links' and req.method=='PUT':
             value=req.post_data_json;writes.append(value)
             if value['expected_version']!=state['version']:reply({},409);return

@@ -45,6 +45,7 @@ def check(browser,origin,width):
             reply(row,200 if len(requests)>1 else 201);return
         if path==API+'/'+row['id'] and req.method=='GET':reply(row);return
         if path==API+'/'+row['id']+'/links' and req.method=='GET':reply({'research_id':row['id'],'version':0,'items':[],'last_change':None});return
+        if path==API+'/'+row['id']+'/methodology' and req.method=='GET':reply({'research_id':row['id'],'version':0,'items':[],'last_change':None});return
         if path==API+'/'+row['id'] and req.method=='PUT':
             value=req.post_data_json
             if value['expected_version']!=row['version']:reply({'detail':'Conflict'},409);return
@@ -77,6 +78,9 @@ def check(browser,origin,width):
         expect(p.get_by_text('Версия 2',exact=True)).to_be_visible();p.get_by_text('История версий',exact=True).click();p.get_by_role('button',name='Версия 1 · Создание').click();expect(p.locator('.research__snapshot')).to_contain_text('Исходная мысль');assert p.locator('.research__snapshot script').count()==0
         p.get_by_role('button',name='В архив',exact=True).click();expect(p.get_by_role('button',name='Восстановить',exact=True)).to_be_visible();assert not p.locator('.research > details').evaluate('(el)=>el.open');p.get_by_role('button',name='Восстановить',exact=True).click();expect(p.get_by_text('Версия 4',exact=True)).to_be_visible();p.get_by_role('button',name='К списку',exact=True).click();expect(p.get_by_role('button',name='Личное исследование',exact=False)).to_be_visible()
         p.reload();expect(p.get_by_role('button',name='Личное исследование',exact=False)).to_be_visible();p.get_by_role('button',name='Личное исследование',exact=False).click();expect(p.get_by_label('Следующий шаг')).to_have_value('Новая правка')
+        # New methodology panel performs an additional actor verification on mount;
+        # wait for its completed state before exercising the stale-form write.
+        expect(p.locator('.research-methodology').get_by_text('Редакции ещё не закреплены.',exact=True)).to_be_visible()
         actor=other;p.get_by_label('Следующий шаг').fill('Старая форма');p.get_by_role('button',name='Сохранить',exact=True).click();expect(p.get_by_role('heading',name='Исследования',exact=True)).not_to_be_visible();assert p.get_by_text('Старая форма',exact=True).count()==0;assert row['next_action']=='Новая правка'
         assert not errors and not external,(errors,external)
         print(f'M02 HTTPS Chromium {width}: private form, replay, history, archive/restore, reload, stale actor PASS')
