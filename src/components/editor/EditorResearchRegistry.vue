@@ -4,6 +4,13 @@
         <p v-if="notice" role="status">{{ notice }}</p>
         <p v-if="error" role="alert" class="research__error">{{ error }}</p>
         <template v-if="!form">
+            <EditorPrivateSearch
+                v-if="!route.query.research"
+                :actor="actor"
+                :role="role"
+                :permissions="permissions"
+                @session-expired="$emit('session-expired')"
+            />
             <div class="research__actions">
                 <button
                     v-if="canCreate"
@@ -321,6 +328,7 @@
                 <EditorResearchClaims
                     v-if="current"
                     :key="'claims:' + current.id"
+                    :focus-id="canonicalUUID(route.query.claim) ? route.query.claim : ''"
                     :actor="actor"
                     :research-id="current.id"
                     :editable="canWrite && current.status !== 'archived' && !changed && !pending"
@@ -339,6 +347,7 @@
                 <EditorResearchSources
                     v-if="current"
                     :key="'sources:' + current.id"
+                    :focus-id="canonicalUUID(route.query.witness) ? route.query.witness : ''"
                     :actor="actor"
                     :research-id="current.id"
                     :editable="canWrite && current.status !== 'archived' && !changed && !pending"
@@ -425,6 +434,7 @@ import {
     workspaceRoute,
     sameWorkspaceResearch
 } from '@/domain/editor-workspace.mjs';
+import EditorPrivateSearch from '@/components/editor/EditorPrivateSearch.vue';
 import EditorResearchClaims from '@/components/editor/EditorResearchClaims.vue';
 import EditorResearchSources from '@/components/editor/EditorResearchSources.vue';
 import EditorResearchLinks from '@/components/editor/EditorResearchLinks.vue';

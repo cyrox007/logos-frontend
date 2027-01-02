@@ -21,6 +21,10 @@ export function workspaceRoute(query, research, pane) {
     const result = { ...query, section: 'research' };
     delete result.research;
     delete result.pane;
+    delete result.claim;
+    delete result.witness;
+    delete result.note;
+    delete result.source;
     if (canonicalUUID(research)) {
         result.research = research;
         result.pane = Object.prototype.hasOwnProperty.call(workspacePanes, pane)

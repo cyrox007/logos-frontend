@@ -46,7 +46,7 @@
                 Загрузить актуальные поля
             </button>
         </div>
-        <details :open="!researchId" @toggle="openPanel">
+        <details :open="!researchId || !!focusId" @toggle="openPanel">
             <summary>{{ researchId ? 'Источники исследования' : 'Каталог источников' }}</summary>
             <button
                 type="button"
@@ -316,11 +316,12 @@
 </template>
 <script setup>
 import { ref, computed, watch, onBeforeUnmount, onMounted } from 'vue';
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import { useRoute, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import ResearchPrivateAttachments from './ResearchPrivateAttachments.vue';
 const props = defineProps({
     actor: { type: String, required: true },
     researchId: { type: String, default: null },
+    focusId: { type: String, default: '' },
     editable: Boolean,
     canCreate: Boolean
 });
@@ -951,10 +952,62 @@ function unload(e) {
         e.returnValue = '';
     }
 }
+const route = useRoute();
 onMounted(() => {
+    if (props.researchId && uid(props.focusId)) {
+        loaded = true;
+        // Bounded existing witness list; never trust a search result as authority.
+        void (async () => {
+            let found = null;
+            await work(async () => {
+                await page(base, false, sources, sourceBefore, sourceListOk);
+                let before = null;
+                const visited = new Set();
+                for (let i = 0; i < 101; i++) {
+                    const data = await call(
+                        useBase + (before ? '?before=' + encodeURIComponent(before) : '')
+                    );
+                    if (
+                        !Array.isArray(data?.items) ||
+                        !data.items.every(useOk) ||
+                        (data.before !== null && !uid(data.before))
+                    )
+                        throw Error();
+                    if (i === 0) {
+                        uses.value = data.items;
+                        useBefore.value = data.before;
+                    }
+                    found = data.items.find(row => row.id === props.focusId);
+                    if (found) {
+                        if (!uses.value.some(item => item.id === found.id))
+                            uses.value = [found, ...uses.value];
+                        return;
+                    }
+                    if (!uid(data.before) || visited.has(data.before)) throw Error();
+                    before = data.before;
+                    visited.add(before);
+                }
+                throw Error();
+            });
+            if (alive && found) editUse(found);
+        })();
+    }
     if (!props.researchId) {
         window.addEventListener('beforeunload', unload);
-        if (!loaded) void refresh();
+        if (uid(route.query.source)) {
+            loaded = true;
+            const id = route.query.source;
+            void work(async () => {
+                await page(base, false, sources, sourceBefore, sourceListOk);
+                const row = await call(base + '/' + id);
+                if (!sourceOk(row) || row.id !== id || row.scope !== 'research_private')
+                    throw Error();
+                if (!sources.value.some(source => source.id === id))
+                    sources.value = [row, ...sources.value];
+                selected.value = id;
+                currentSource.value = row;
+            });
+        } else if (!loaded) void refresh();
     }
 });
 onBeforeUnmount(() => {

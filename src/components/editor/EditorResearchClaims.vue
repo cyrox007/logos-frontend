@@ -1,7 +1,7 @@
 <template>
     <section class="research-claims" aria-labelledby="research-claims-title">
         <h3 id="research-claims-title">Вопросы, гипотезы и действия</h3>
-        <details @toggle="opened">
+        <details :open="!!focusId" @toggle="opened">
             <summary>Рабочий план и проверки</summary>
             <p>Связываем исходную редакцию заметки; её текст и публикации не меняются.</p>
             <p v-if="error" role="alert">{{ error }}</p>
@@ -357,10 +357,11 @@
     </section>
 </template>
 <script setup>
-import { computed, ref, watch, onBeforeUnmount } from 'vue';
+import { computed, ref, watch, onBeforeUnmount, onMounted } from 'vue';
 const props = defineProps({
     actor: { type: String, required: true },
     researchId: { type: String, required: true },
+    focusId: { type: String, default: '' },
     editable: Boolean
 });
 const emit = defineEmits(['dirty', 'working', 'session-expired']);
@@ -917,6 +918,23 @@ function readHistory(v) {
         snapshot.value = row;
     });
 }
+onMounted(() => {
+    if (uid(props.focusId)) {
+        loaded = true;
+        void (async () => {
+            let row = null;
+            await work(async () => {
+                await page(base, false, items, before, valid);
+                const value = await call(base + '/' + props.focusId);
+                if (!valid(value) || value.id !== props.focusId) throw Error();
+                row = value;
+                if (!items.value.some(item => item.id === row.id))
+                    items.value = [row, ...items.value];
+            });
+            if (alive && row) edit(row);
+        })();
+    }
+});
 onBeforeUnmount(() => {
     alive = false;
     controller.abort();
