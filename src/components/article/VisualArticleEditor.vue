@@ -336,6 +336,7 @@ const props = defineProps({
     readonly: Boolean,
     blockEnabled: Boolean,
     mediaEnabled: Boolean,
+    allowImages: { type: Boolean, default: true },
     noteEnabled: Boolean,
     invalidSource: Boolean,
     existingTools: { type: Array, default: () => [] }
@@ -513,7 +514,7 @@ function resetHistory() {
     updateHistory();
 }
 function parsedSource(value) {
-    const result = prepareEditorHtml(value);
+    const result = prepareEditorHtml(value, { allowImages: props.allowImages });
     const canonical = serializeEditor(result.fragment).source;
     return {
         fragment: result.fragment,
@@ -688,7 +689,10 @@ function protectedRange() {
     );
 }
 function normalizeNative() {
-    if (!editorNeedsNormalization(surface.value)) {
+    if (
+        !editorNeedsNormalization(surface.value) &&
+        (props.allowImages || !surface.value.querySelector('img'))
+    ) {
         decorateEditor(surface.value);
         return;
     }
@@ -698,7 +702,10 @@ function normalizeNative() {
     for (const node of copy.querySelectorAll('[contenteditable]'))
         node.removeAttribute('contenteditable');
     for (const img of copy.querySelectorAll('img[src]')) img.removeAttribute('src');
-    const result = prepareEditorHtml(copy.innerHTML, { paste: true });
+    const result = prepareEditorHtml(copy.innerHTML, {
+        paste: true,
+        allowImages: props.allowImages
+    });
     const inlineOnly = [...result.fragment.childNodes].every(
         node =>
             node.nodeType === Node.TEXT_NODE ||
@@ -765,7 +772,7 @@ function paste(event) {
     const html = event.clipboardData?.getData('text/html'),
         plain = event.clipboardData?.getData('text/plain') || '';
     const raw = html || escapeBlockText(plain).replace(/\r?\n/g, '<br>');
-    const { fragment } = prepareEditorHtml(raw, { paste: true });
+    const { fragment } = prepareEditorHtml(raw, { paste: true, allowImages: props.allowImages });
     const box = document.createElement('div');
     box.append(fragment);
     command('insertHTML', serializeEditor(box).source);
@@ -854,7 +861,7 @@ function toggleSource() {
 function sourceChanged(event) {
     if (props.readonly) return;
     const value = event.target.value;
-    const { fragment, changed } = prepareEditorHtml(value);
+    const { fragment, changed } = prepareEditorHtml(value, { allowImages: props.allowImages });
     const canonical = serializeEditor(fragment).source;
     const invalid =
         changed || (value !== canonical && translateEditorOffset(value, canonical, 0) === null);

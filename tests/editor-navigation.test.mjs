@@ -22,15 +22,16 @@ test('Navigation uses actual backend role permissions, never a role name guess',
     assert.deepEqual(keys(roles.admin), [
         'materials',
         'research',
+        'notes',
         'media',
         'users',
         'settings',
         'audit'
     ]);
-    assert.deepEqual(keys(roles.chief), ['materials', 'research', 'media']);
-    assert.deepEqual(keys(roles.editor), ['materials', 'research', 'media']);
-    assert.deepEqual(keys(roles.author), ['materials', 'research']);
-    assert.deepEqual(keys(roles.corrector), ['materials', 'research', 'media']);
+    assert.deepEqual(keys(roles.chief), ['materials', 'research', 'notes', 'media']);
+    assert.deepEqual(keys(roles.editor), ['materials', 'research', 'notes', 'media']);
+    assert.deepEqual(keys(roles.author), ['materials', 'research', 'notes']);
+    assert.deepEqual(keys(roles.corrector), ['materials', 'research', 'notes', 'media']);
     assert.deepEqual(keys(undefined), []);
     assert.deepEqual(keys(['users', 'audit']), []);
 });
@@ -65,7 +66,7 @@ test('Named routes preserve configured entry and material filters without raw UR
     });
     assert.deepEqual(
         absent.map(x => x.key),
-        ['materials', 'research', 'media', 'users', 'audit']
+        ['materials', 'research', 'notes', 'media', 'users', 'audit']
     );
     assert.equal(absent.find(x => x.key === 'media').active, true);
 });

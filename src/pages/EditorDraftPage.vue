@@ -142,6 +142,22 @@
             >
                 Повторить проверку полномочий
             </button>
+            <EditorAuthorNotes
+                v-if="
+                    authorized &&
+                    listMode &&
+                    adminSection === 'notes' &&
+                    hasPermission('read') &&
+                    capability?.uid
+                "
+                :key="
+                    capability.uid + ':' + capability.role + ':' + capability.permissions.join(',')
+                "
+                :actor="capability.uid"
+                :permissions="capability.permissions"
+                @session-expired="askForKey"
+                @dirty="researchDirty = $event"
+            />
             <EditorResearchRegistry
                 v-if="
                     authorized &&
@@ -1504,6 +1520,9 @@ import {
     updateDraftImageCaption
 } from '@/domain/editor-blocks.mjs';
 
+const EditorAuthorNotes = defineAsyncComponent(() =>
+    import('@/components/editor/EditorAuthorNotes.vue')
+);
 const EditorResearchRegistry = defineAsyncComponent(() =>
     import('@/components/editor/EditorResearchRegistry.vue')
 );
@@ -1785,9 +1804,13 @@ const pageHeading = computed(() =>
         ? 'Черновик материала'
         : createMode.value
         ? 'Новая статья'
-        : { research: 'Исследования', media: 'Медиатека', users: 'Пользователи', audit: 'Журнал' }[
-              adminSection.value
-          ] || 'Статьи и разделы'
+        : {
+              research: 'Исследования',
+              notes: 'Заметки',
+              media: 'Медиатека',
+              users: 'Пользователи',
+              audit: 'Журнал'
+          }[adminSection.value] || 'Статьи и разделы'
 );
 const creationDirty = computed(
     () =>
