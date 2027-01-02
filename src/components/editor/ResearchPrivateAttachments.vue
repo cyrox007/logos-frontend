@@ -66,7 +66,8 @@ const dirty = computed(() => !!pending.value);
 watch(dirty, v => emit('dirty', v), { flush: 'sync' });
 watch(busy, v => emit('working', v), { flush: 'sync' });
 let alive = true,
-    loaded = false;
+    loaded = false,
+    generation = 0;
 const controller = new AbortController();
 const valid = item =>
     item &&
@@ -77,7 +78,34 @@ const valid = item =>
     item.size_bytes > 0 &&
     item.size_bytes <= 4194304 &&
     /^[0-9a-f]{64}$/.test(item.sha256);
+function invalidate() {
+    generation++;
+    items.value = [];
+    pending.value = null;
+    loaded = false;
+    if (picker.value) picker.value.value = '';
+    emit('session-expired');
+}
+watch(() => [props.actor, props.kind, props.uid], invalidate, { flush: 'sync' });
+async function verifyActor(expected, expectedGeneration) {
+    if (!alive || generation !== expectedGeneration || props.actor !== expected) throw Error();
+    const me = await fetch('/api/editor/me', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: controller.signal
+    });
+    const user = await me.json().catch(() => null);
+    if (!alive || generation !== expectedGeneration || props.actor !== expected) throw Error();
+    if (me.status === 401 || (me.ok && user?.uid !== expected)) {
+        invalidate();
+        throw Error();
+    }
+    if (!me.ok || !user?.permissions?.includes('read')) throw Error();
+}
 async function request(path = '', options = {}) {
+    const expected = props.actor,
+        stamp = generation;
     const response = await fetch(base + path, {
         ...options,
         credentials: 'same-origin',
@@ -90,25 +118,11 @@ async function request(path = '', options = {}) {
     if (!response.ok) {
         const data = await response.json().catch(() => null);
         if (response.status === 401 || data?.code === 'research_actor_mismatch') {
-            items.value = [];
-            emit('session-expired');
+            invalidate();
         }
         throw Error();
     }
-    const me = await fetch('/api/editor/me', {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        redirect: 'error',
-        signal: controller.signal
-    });
-    const user = await me.json().catch(() => null);
-    if (!alive) throw Error();
-    if (me.status === 401 || (me.ok && user?.uid !== props.actor)) {
-        items.value = [];
-        emit('session-expired');
-        throw Error();
-    }
-    if (!me.ok || !user?.permissions?.includes('read')) throw Error();
+    await verifyActor(expected, stamp);
     return response;
 }
 async function work(fn) {
@@ -127,7 +141,10 @@ async function work(fn) {
     }
 }
 async function readList() {
+    const expected = props.actor,
+        stamp = generation;
     const data = await (await request()).json();
+    await verifyActor(expected, stamp);
     if (!Array.isArray(data?.items) || !data.items.every(valid)) throw Error();
     items.value = data.items;
     loaded = true;
@@ -156,6 +173,8 @@ function upload() {
     return work(async () => {
         const attempt = pending.value;
         if (!attempt || !props.editable) return;
+        const expected = props.actor,
+            stamp = generation;
         const data = await (
             await request('/' + attempt.id, {
                 method: 'PUT',
@@ -166,6 +185,7 @@ function upload() {
                 }
             })
         ).json();
+        await verifyActor(expected, stamp);
         if (
             !valid(data) ||
             data.id !== attempt.id ||
@@ -182,6 +202,8 @@ function upload() {
 }
 function download(item) {
     return work(async () => {
+        const expected = props.actor,
+            stamp = generation;
         const response = await request('/' + item.id);
         const bytes = await response.arrayBuffer();
         if (bytes.byteLength !== item.size_bytes) throw Error();
@@ -189,6 +211,7 @@ function download(item) {
             .map(v => v.toString(16).padStart(2, '0'))
             .join('');
         if (hash !== item.sha256 || !alive) throw Error();
+        await verifyActor(expected, stamp);
         const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
         const a = document.createElement('a');
         a.href = url;

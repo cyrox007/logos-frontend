@@ -68,7 +68,7 @@
             </button>
             <div v-if="draft" class="claim-form">
                 <h4>{{ current ? 'Редактирование мысли' : 'Новая мысль' }}</h4>
-                <fieldset :disabled="busy || !!pending || !editable">
+                <fieldset :disabled="busy || !!pending || !editable || parentArchived">
                     <label v-if="!current"
                         >Исходная собственная заметка
                         <select
@@ -178,12 +178,8 @@
                         <select aria-label="Выбрать свидетельство" v-model="selectedUse">
                             <option value="">Не выбрано</option>
                             <option v-for="use in options" :key="use.id" :value="use.id">
-                                {{ use.source_snapshot.description }} · v{{ use.version }} ·
-                                {{
-                                    use.verification === 'verified'
-                                        ? 'проверено'
-                                        : 'не подтверждено'
-                                }}
+                                {{ describeUse(use) }} · v{{ use.version }} ·
+                                {{ verifications[use.verification] }}
                             </option>
                         </select>
                     </label>
@@ -250,7 +246,34 @@
                 >
                     Проверить и повторить запрос мысли
                 </button>
-                <div v-if="conflict" role="alert">
+                <div v-if="parentArchived" role="alert">
+                    Исследование переведено в архив. Ввод сохранён. Из архива нельзя сохранять
+                    мысли.
+                    <label
+                        >Ваш несохранённый ввод<textarea
+                            readonly
+                            :value="JSON.stringify(values(draft), null, 2)"
+                            rows="5"
+                        />
+                    </label>
+                    <button
+                        type="button"
+                        class="button button--outline"
+                        :disabled="busy"
+                        @click="checkParent"
+                    >
+                        Проверить состояние исследования
+                    </button>
+                    <button
+                        type="button"
+                        class="button button--outline"
+                        :disabled="busy"
+                        @click="close"
+                    >
+                        Закрыть мысль без сохранения
+                    </button>
+                </div>
+                <div v-if="conflict && !parentArchived" role="alert">
                     Версия изменилась. Ввод сохранён. Откройте актуальные поля и явно подтвердите
                     новую основу.
                     <button
@@ -321,6 +344,12 @@
                             Исходная заметка v{{ snapshot.note_version }} · свидетельств
                             {{ snapshot.evidence.length }}
                         </p>
+                        <ul>
+                            <li v-for="ref in snapshot.evidence" :key="ref.use_id">
+                                {{ evidenceLabel(ref) }} · версия {{ ref.use_version }} ·
+                                {{ purposes[ref.purpose] }}
+                            </li>
+                        </ul>
                     </div>
                 </details>
             </div>
@@ -387,6 +416,8 @@ const items = ref([]),
     historyBefore = ref(null),
     snapshot = ref(null),
     conflict = ref(false),
+    parentArchived = ref(false),
+    pinnedUses = ref({}),
     serverConflict = ref(null);
 const blank = () => ({
     kind: 'question',
@@ -461,6 +492,7 @@ const canSave = computed(
     () =>
         !!draft.value &&
         !conflict.value &&
+        !parentArchived.value &&
         (!!current.value ||
             (!!origin.value &&
                 origin.value.id === noteId.value &&
@@ -565,7 +597,11 @@ const useOk = u =>
     uid(u.id) &&
     u.research_id === props.researchId &&
     version(u.version) &&
-    typeof u.source_snapshot?.description === 'string';
+    typeof u.source_snapshot?.description === 'string' &&
+    u.locator &&
+    typeof u.locator.type === 'string' &&
+    ['quote', 'paraphrase', 'observation'].includes(u.mode) &&
+    !!verifications[u.verification];
 function loadNotes(more = false) {
     return work(() => page(noteBase, more, notes, notesBefore, noteOk));
 }
@@ -584,6 +620,8 @@ function reset() {
     historyBefore.value = null;
     snapshot.value = null;
     conflict.value = false;
+    parentArchived.value = false;
+    pinnedUses.value = {};
     serverConflict.value = null;
 }
 function leave() {
@@ -609,7 +647,10 @@ function edit(item) {
     draft.value = fields(item);
     noteId.value = item.note_id;
     noteVersion.value = item.note_version;
-    void loadUses();
+    void work(async () => {
+        await page(useBase, false, uses, usesBefore, useOk);
+        await loadPinned(item.evidence);
+    });
 }
 function chooseNote() {
     const result = notes.value.find(n => n.id === noteId.value);
@@ -634,11 +675,69 @@ function readOrigin() {
         origin.value = result;
     });
 }
+const locatorNames = {
+    scripture: 'Писание',
+    page: 'Страница',
+    episode: 'Эпизод',
+    manga: 'Манга',
+    game: 'Игра',
+    web: 'Веб',
+    other: 'Другое'
+};
+const locatorFields = {
+    book: 'книга',
+    chapter: 'глава',
+    verse_start: 'стих с',
+    verse_end: 'стих по',
+    translation: 'перевод',
+    volume: 'том',
+    page: 'страница',
+    paragraph: 'параграф',
+    section: 'раздел',
+    season: 'сезон',
+    episode: 'серия',
+    timecode: 'время',
+    quest: 'квест',
+    dialogue: 'диалог',
+    string_id: 'ID строки',
+    localization: 'локализация',
+    branch: 'ветка',
+    language: 'язык',
+    edition: 'редакция',
+    url: 'URL',
+    accessed_on: 'дата доступа',
+    detail: 'локатор'
+};
+const useModes = { quote: 'Цитата', paraphrase: 'Пересказ', observation: 'Наблюдение' };
+function describeUse(use) {
+    const { type, ...fields } = use.locator;
+    const locator = Object.entries(fields)
+        .map(([key, value]) => (locatorFields[key] || key) + ': ' + value)
+        .join(', ');
+    return [
+        use.source_snapshot.description,
+        useModes[use.mode],
+        locatorNames[type] || type,
+        locator
+    ]
+        .filter(Boolean)
+        .join(' · ');
+}
+const refKey = ref => ref.use_id + ':' + ref.use_version;
+async function loadPinned(refs) {
+    for (const ref of refs) {
+        const key = refKey(ref);
+        if (pinnedUses.value[key]) continue;
+        const row = await call(useBase + '/' + ref.use_id + '/history/' + ref.use_version);
+        if (!useOk(row) || row.id !== ref.use_id || row.version !== ref.use_version) throw Error();
+        pinnedUses.value = { ...pinnedUses.value, [key]: row };
+    }
+}
 function evidenceLabel(ref) {
-    return (
-        uses.value.find(u => u.id === ref.use_id)?.source_snapshot.description ||
-        'Ранее закреплённое свидетельство'
-    );
+    const exact =
+        pinnedUses.value[refKey(ref)] ||
+        uses.value.find(u => u.id === ref.use_id && u.version === ref.use_version);
+    return exact ? describeUse(exact) : 'Ранее закреплённое свидетельство (локатор не загружен)';
 }
 function removeRef(id) {
     draft.value.evidence = draft.value.evidence.filter(r => r.use_id !== id);
@@ -646,7 +745,9 @@ function removeRef(id) {
 function addRef() {
     const e = options.value.find(u => u.id === selectedUse.value);
     if (!e || draft.value.evidence.length >= 20) return;
-    draft.value.evidence.push({ use_id: e.id, use_version: e.version, purpose: purpose.value });
+    const ref = { use_id: e.id, use_version: e.version, purpose: purpose.value };
+    pinnedUses.value = { ...pinnedUses.value, [refKey(ref)]: e };
+    draft.value.evidence.push(ref);
     selectedUse.value = '';
 }
 function save() {
@@ -692,14 +793,32 @@ function submit() {
         try {
             row = await call(a.path, a.method, a.body);
         } catch (e) {
-            if (e.status === 409 && a.expected) {
-                row = await call(a.path + '/history/' + (a.expected + 1));
-                if (!matches(row, a) && valid(row) && row.id === a.id) {
+            if (e.status === 409) {
+                if (a.expected) {
+                    try {
+                        row = await call(a.path + '/history/' + (a.expected + 1));
+                    } catch (historyError) {
+                        if (historyError.status !== 404) throw historyError;
+                    }
+                    if (matches(row, a)) {
+                        // Exact historical commit proves the lost acknowledgement.
+                    } else if (await detectArchived()) {
+                        pending.value = null;
+                        return;
+                    } else if (valid(row) && row.id === a.id && row.version === a.expected + 1) {
+                        pending.value = null;
+                        conflict.value = true;
+                        throw Error();
+                    } else throw Error();
+                } else {
+                    if (await detectArchived()) {
+                        pending.value = null;
+                        return;
+                    }
                     pending.value = null;
-                    conflict.value = true;
-                    throw Error();
+                    throw e;
                 }
-            } else if ([403, 404, 422].includes(e.status) || (e.status === 409 && !a.expected)) {
+            } else if ([403, 404, 422].includes(e.status)) {
                 pending.value = null;
                 throw e;
             } else throw e;
@@ -715,7 +834,34 @@ function submit() {
         historyRows.value = [];
         historyBefore.value = null;
         snapshot.value = null;
+        await loadPinned(row.evidence);
         notice.value = 'Мысль сохранена.';
+    });
+}
+async function detectArchived() {
+    const parent = await call('/api/editor/researches/' + props.researchId);
+    if (!parent || parent.id !== props.researchId || typeof parent.status !== 'string')
+        throw Error();
+    parentArchived.value = parent.status === 'archived';
+    return parentArchived.value;
+}
+function checkParent() {
+    return work(async () => {
+        if (await detectArchived()) return;
+        // Remain locked until the current claim was revalidated after recovery.
+        parentArchived.value = true;
+        if (current.value) {
+            const row = await call(base + '/' + current.value.id);
+            if (!valid(row) || row.id !== current.value.id || row.version < current.value.version)
+                throw Error();
+            if (row.version > current.value.version) {
+                serverConflict.value = row;
+                conflict.value = true;
+                await loadPinned(row.evidence);
+            }
+        }
+        parentArchived.value = false;
+        notice.value = 'Исследование снова доступно. Проверьте ввод перед сохранением.';
     });
 }
 function loadConflict() {
@@ -724,6 +870,7 @@ function loadConflict() {
         if (!valid(row) || row.id !== current.value.id || row.version <= current.value.version)
             throw Error();
         serverConflict.value = row;
+        await loadPinned(row.evidence);
     });
 }
 function rebase() {
@@ -766,6 +913,7 @@ function readHistory(v) {
     return work(async () => {
         const row = await call(base + '/' + current.value.id + '/history/' + v);
         if (!valid(row) || row.id !== current.value.id || row.version !== v) throw Error();
+        await loadPinned(row.evidence);
         snapshot.value = row;
     });
 }
