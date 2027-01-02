@@ -50,7 +50,7 @@ def check(browser,origin,width):
         reply({},404)
     ctx.route('**/*',intercept);p=ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)));dialogs=[];p.on('dialog',lambda d:(dialogs.append(d.type),d.dismiss()))
     try:
-        p.goto(origin+ENTRY+'?section=research');p.get_by_role('button',name=research['title'],exact=False).click();panel=p.locator('.research-links');expect(panel.get_by_role('heading',name='Связанные материалы')).to_be_visible();expect(panel.get_by_text('Связей пока нет.',exact=True)).to_be_visible();panel.get_by_text('Добавить связь',exact=True).click()
+        p.goto(origin+ENTRY+'?section=research');p.get_by_role('button',name=research['title'],exact=False).click();p.get_by_role('tab',name='Материалы и заметки',exact=True).click();panel=p.locator('.research-links');expect(panel.get_by_role('heading',name='Связанные материалы')).to_be_visible();expect(panel.get_by_text('Связей пока нет.',exact=True)).to_be_visible();panel.get_by_text('Добавить связь',exact=True).click()
         def select(kind,role,locator):
             panel.get_by_label('Тип материала').select_option(kind);panel.get_by_label('Существующий материал').select_option(targets[kind]['id']);panel.get_by_label('Назначение связи').select_option(role);panel.get_by_label('Глава / часть / локатор (личная пометка)').fill(locator)
         select('work','primary','Приватная глава')

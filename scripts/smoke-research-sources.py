@@ -59,7 +59,7 @@ def check(browser,origin,width):
         reply({},404)
     ctx.route('**/*',intercept);p=ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)));dialogs=[];p.on('dialog',lambda d:(dialogs.append(d.type),d.dismiss()))
     try:
-        p.goto(origin+ENTRY+'?section=research');p.get_by_role('button',name=research['title'],exact=False).click();panel=p.locator('.research-sources');expect(panel.get_by_role('heading',name='Источники и проверка свидетельств')).to_be_visible();panel.get_by_text('Источники исследования',exact=True).click()
+        p.goto(origin+ENTRY+'?section=research');p.get_by_role('button',name=research['title'],exact=False).click();p.get_by_role('tab',name='Источники',exact=True).click();panel=p.locator('.research-sources');expect(panel.get_by_role('heading',name='Источники и проверка свидетельств')).to_be_visible();panel.get_by_text('Источники исследования',exact=True).click()
         panel.get_by_role('button',name='Создать личный источник').click();panel.get_by_label('Название / описание').fill('Личный источник');panel.get_by_label('Вид источника').select_option('game')
         p.get_by_role('button',name='К списку',exact=True).click();assert dialogs
         expect(panel.get_by_label('Название / описание')).to_have_value('Личный источник')
