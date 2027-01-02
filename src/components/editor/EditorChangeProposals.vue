@@ -108,6 +108,10 @@
             </div>
             <div v-if="detail" class="proposal-comparison">
                 <h4>{{ detail.title }} · {{ labels[detail.state] }}</h4>
+                <p>
+                    Состояние статьи: {{ articleStates[detail.current.status] }} · версия состояния
+                    {{ detail.current.state_version }}
+                </p>
                 <p v-if="detail.state === 'conflict'" role="alert">
                     Статья изменилась после исходной редакции. Старое предложение сохранено;
                     применять его нельзя. Сверьте три редакции, затем создайте новое предложение на
@@ -194,6 +198,13 @@ const props = defineProps({
     available: Boolean
 });
 const emit = defineEmits(['active', 'saved', 'conflict', 'session-expired']);
+const articleStates = {
+    draft: 'Черновик',
+    published: 'На сайте',
+    withdrawn: 'Снята с публикации',
+    pending: 'Запланирована',
+    archived: 'В архиве'
+};
 const labels = {
     pending: 'Ожидает решения',
     conflict: 'Расхождение версий',
@@ -350,7 +361,8 @@ async function checked(row, id) {
         row.current.state_version < 0 ||
         !['draft', 'published', 'withdrawn', 'pending', 'archived'].includes(row.current.status) ||
         (row.current.published_version !== null &&
-            (!version(row.current.published_version) ||
+            (!Number.isSafeInteger(row.current.published_version) ||
+                row.current.published_version < 0 ||
                 row.current.published_version > row.current.version)) ||
         (row.current.category_id !== null && !uid(row.current.category_id)) ||
         (row.current.metadata !== null &&

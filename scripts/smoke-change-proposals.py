@@ -45,7 +45,7 @@ def check(browser,origin,width):
             b=req.post_data_json;writes.append((endpoint,b))
             if row['state']=='accepted':
                 assert row['decision_uid']==b['uid'];reply(detail(row));return
-            if b['expected_version']!=draft['version'] or (b['action']=='accept' and row['base_version']!=draft['version']):
+            if b['expected_version']!=draft['version'] or b['expected_state_version']!=draft['state_version'] or (b['action']=='accept' and row['base_version']!=draft['version']):
                 reply({'code':'draft_version_conflict','current_version':draft['version']},409);return
             if b['action']=='accept':
                 draft.update(**row['proposed'],version=draft['version']+1);revs[draft['version']]=dict(draft)
@@ -75,6 +75,9 @@ def check(browser,origin,width):
         panel.get_by_role('button',name='Создать согласованное предложение').click();expect(panel.locator('#proposal-editor-body')).to_contain_text('Ручная редакция, не терять')
         merged=manual+'<p>Согласованное дополнение</p>';fill(merged);panel.get_by_role('button',name='Сохранить предложение').click();expect(panel.get_by_text('Предложение сохранено. Состояние: Ожидает решения.',exact=True)).to_be_visible()
         assert draft['version']==2
+        if width==360:
+            draft.update(state_version=1,status='published',published_version=2)
+            panel.get_by_role('button',name='Применить к черновику').click();expect(panel.get_by_text('Статья изменилась. Старое предложение сохранено.',exact=True)).to_be_visible();expect(panel.get_by_text('Состояние статьи: На сайте · версия состояния 1')).to_be_visible();assert draft['version']==2
         panel.get_by_role('button',name='Применить к черновику').click()
         if width==390:
             expect(panel.get_by_role('button',name='Проверить и повторить действие')).to_be_visible();panel.get_by_role('button',name='Проверить и повторить действие').click();expect(panel.get_by_text('Предложение принято в черновик.',exact=True)).to_be_visible();assert writes[-1]==writes[-2]
