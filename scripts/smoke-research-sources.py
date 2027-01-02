@@ -14,7 +14,7 @@ ENTRY='/staff-logos';API='/api/editor/researches';SOURCES='/api/editor/research-
 PNG=b64decode('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGM0T+VhIAUwkaR6VMOohiGlAQA1iQDIATBIwgAAAABJRU5ErkJggg==')
 
 def check(browser,origin,width):
-    owner,other,rid,nid=str(uuid4()),str(uuid4()),str(uuid4()),str(uuid4());actor=owner;errors=[];external=[];writes=[];damage=width==390;source=None;use=None;files={}
+    owner,other,rid,nid=str(uuid4()),str(uuid4()),str(uuid4()),str(uuid4());actor=owner;errors=[];external=[];writes=[];damage=width==390;source=None;use=None;files={};source_history={};use_history={}
     research={'id':rid,'title':'M06 fixture','initial_intent':'Замысел','subject':'','motivation':'','overview':'','next_action':'','readiness':'','type_id':None,'priority':None,'status':'idea','previous_status':None,'version':1,'created_at':public_smoke.STAMP,'updated_at':public_smoke.STAMP}
     ctx=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True,accept_downloads=True)
     def intercept(route):
@@ -41,15 +41,23 @@ def check(browser,origin,width):
                 if damage:damage=False;reply({},201);return
                 reply(source,201);return
             assert writes[0]==value;reply(source);return
+        if source and path.startswith(SOURCES+'/'+source['id']+'/history/'):
+            reply(source_history[int(path.rsplit('/',1)[1])]);return
         if source and path==SOURCES+'/'+source['id']:
             if req.method=='PUT':
-                value=req.post_data_json;assert value.pop('expected_version')==source['version'];source={**source,**value,'version':source['version']+1}
+                value=req.post_data_json;expected=value.pop('expected_version');
+                if expected!=source['version']:reply({},409);return
+                source={**source,**value,'version':source['version']+1};source_history[source['version']]=dict(source)
             reply(source);return
         if path==API+'/'+rid+'/sources':
             if req.method=='GET':reply({'items':[use] if use else [],'before':None});return
             value=req.post_data_json;use={**value,'research_id':rid,'id':value['uid'],'source_snapshot':dict(source),'version':1};del use['uid'];reply(use,201);return
+        if use and path.startswith(API+'/'+rid+'/sources/'+use['id']+'/history/'):
+            reply(use_history[int(path.rsplit('/',1)[1])]);return
         if use and path==API+'/'+rid+'/sources/'+use['id']:
-            value=req.post_data_json;assert value.pop('expected_version')==use['version'];use={**use,**value,'version':use['version']+1};reply(use);return
+            value=req.post_data_json;expected=value.pop('expected_version');
+            if expected!=use['version']:reply({},409);return
+            use={**use,**value,'version':use['version']+1};use_history[use['version']]=dict(use);reply(use);return
         if path.startswith('/api/editor/research-media/'):
             parts=path.split('/');parent='/'.join(parts[:6]);key=parts[6] if len(parts)>6 else None
             if key is None:reply({'items':[v for (path_,_),v in files.items() if path_==parent]});return
@@ -71,11 +79,19 @@ def check(browser,origin,width):
         panel.get_by_role('button',name='Добавить свидетельство').click();panel.get_by_label('Тип локатора').select_option('game');panel.get_by_label('ID строки').fill('R42');panel.get_by_label('Проверка',exact=True).select_option('pending');panel.get_by_label('Связанная собственная заметка (необязательно)').select_option(nid);panel.get_by_role('button',name='Сохранить свидетельство').click()
         panel.get_by_role('button',name='Открыть свидетельство').click();panel.get_by_label('Проверка',exact=True).select_option('verified');panel.get_by_label('Комментарий к проверке').fill('Проверено вручную');panel.get_by_role('button',name='Сохранить свидетельство').click();expect(panel.get_by_text('Личный источник · версия 1 · Проверено',exact=False)).to_be_visible()
         panel.get_by_role('button',name='Редактировать источник').click();panel.get_by_label('Издание',exact=True).fill('Издание 2');panel.get_by_role('button',name='Сохранить источник').click();expect(panel.get_by_role('heading',name='Личный источник · версия 2')).to_be_visible();assert use['source_version']==1 and use['source_snapshot']['edition']==''
+        panel.get_by_role('button',name='Редактировать источник').click();panel.get_by_label('Издание',exact=True).fill('Мой ввод');source={**source,'edition':'Конкурент','version':3};source_history[3]=dict(source)
+        panel.get_by_role('button',name='Сохранить источник').click();expect(panel.get_by_text('Запись изменена. Актуальная версия 3. Ваш ввод сохранён.')).to_be_visible();expect(panel.get_by_label('Издание',exact=True)).to_have_value('Мой ввод');expect(panel.get_by_role('button',name='Проверить и повторить запрос')).to_have_count(0)
+        panel.get_by_role('button',name='Продолжить с моим вводом').click();panel.get_by_role('button',name='Сохранить источник').click();expect(panel.get_by_role('heading',name='Личный источник · версия 4')).to_be_visible()
+        panel.get_by_role('button',name='Открыть свидетельство').click();panel.get_by_label('Комментарий к проверке').fill('Мой комментарий');use={**use,'verification_note':'Конкурент','version':3};use_history[3]=dict(use)
+        panel.get_by_role('button',name='Сохранить свидетельство').click();expect(panel.get_by_text('Запись изменена. Актуальная версия 3. Ваш ввод сохранён.')).to_be_visible();expect(panel.get_by_label('Комментарий к проверке')).to_have_value('Мой комментарий')
+        panel.get_by_role('button',name='Продолжить с моим вводом').click();panel.get_by_role('button',name='Сохранить свидетельство').click();expect(panel.get_by_role('button',name='Открыть свидетельство')).to_be_enabled();assert use['version']==4 and use['verification_note']=='Мой комментарий'
         filepanel=panel.locator('.private-files').first;filepanel.get_by_text('Приватные вложения',exact=True).click();expect(filepanel.locator('input[type=file]')).to_be_enabled();filepanel.locator('input[type=file]').set_input_files({'name':'test.png','mimeType':'image/png','buffer':PNG});filepanel.get_by_role('button',name='Сохранить вложение').click();expect(filepanel.get_by_role('button',name='Скачать test.png')).to_be_visible()
         with p.expect_download() as downloaded:filepanel.get_by_role('button',name='Скачать test.png').click()
         assert downloaded.value.suggested_filename=='test.png'
         assert p.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
-        actor=other;filepanel.get_by_role('button',name='Обновить вложения').click();expect(panel).not_to_be_visible()
+        downloads=[];p.on('download',lambda d:downloads.append(d.suggested_filename))
+        p.evaluate("()=>{const f=window.fetch;window.fetch=async(...args)=>{const r=await f(...args);if(String(args[0]).includes('/research-media/source/')&&String(args[0]).split('/').length===7){const read=r.arrayBuffer.bind(r);r.arrayBuffer=async()=>{window.bodyStarted=true;await new Promise(resolve=>window.releaseBody=resolve);return read()}}return r}}")
+        filepanel.get_by_role('button',name='Скачать test.png').click();p.wait_for_function('window.bodyStarted===true');actor=other;p.evaluate('window.releaseBody()');expect(panel).not_to_be_visible();assert not downloads
         assert not errors and not external,(errors,external)
         print(f'M06 HTTPS Chromium {width}: dirty, exact replay, typed evidence/version pin, private upload+SHA download, actor isolation PASS')
     finally:ctx.close()
