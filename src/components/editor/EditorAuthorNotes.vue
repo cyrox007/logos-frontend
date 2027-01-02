@@ -178,7 +178,7 @@
                     Обновить с сервера
                 </button>
             </div>
-            <details v-if="current" @toggle="historyOpen">
+            <details v-if="current" :key="current.id + ':' + current.version" @toggle="historyOpen">
                 <summary>Исходная запись и история</summary>
                 <ul class="author-notes__list">
                     <li v-for="entry in revisions" :key="entry.version">
@@ -218,6 +218,14 @@ import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import VisualArticleEditor from '@/components/article/VisualArticleEditor.vue';
 import { prepareEditorHtml } from '@/domain/editor-html.mjs';
+import {
+    canonicalUUID,
+    snapshotVersion,
+    snapshotTime,
+    validNoteSnapshot,
+    noteMutationMatches,
+    sameNoteFields
+} from '@/domain/editor-private-snapshot.mjs';
 const props = defineProps({
     actor: { type: String, required: true },
     permissions: { type: Array, required: true }
@@ -403,6 +411,21 @@ function list(more = false) {
         const q = new URLSearchParams({ status: filter.value });
         if (more && before.value) q.set('before', before.value);
         const data = await call('?' + q);
+        if (
+            !Array.isArray(data?.items) ||
+            !(data.before === null || typeof data.before === 'string') ||
+            !data.items.every(
+                r =>
+                    canonicalUUID(r.id) &&
+                    typeof r.title === 'string' &&
+                    snapshotVersion(r.version) &&
+                    snapshotTime(r.updated_at) &&
+                    Object.prototype.hasOwnProperty.call(states, r.status) &&
+                    (r.provenance_kind === null ||
+                        Object.prototype.hasOwnProperty.call(provenance, r.provenance_kind))
+            )
+        )
+            throw new Error('invalid list');
         rows.value = more
             ? [...rows.value, ...data.items.filter(r => !rows.value.some(x => x.id === r.id))]
             : data.items;
@@ -419,6 +442,7 @@ function start(format) {
     nextTick(() => textInput.value?.focus());
 }
 function apply(row, preserve = false) {
+    if (!validNoteSnapshot(row)) throw new Error('invalid note snapshot');
     const draft = preserve ? form.value : fields(row);
     current.value = row;
     form.value = draft;
@@ -428,7 +452,15 @@ function apply(row, preserve = false) {
     resetHistory();
 }
 function open(id) {
-    return work(async () => apply(await call('/' + id)));
+    return work(async () => {
+        const row = await call('/' + id);
+        if (
+            !validNoteSnapshot(row, id) ||
+            (current.value?.id === id && row.version < current.value.version)
+        )
+            throw new Error('invalid snapshot');
+        apply(row);
+    });
 }
 function confirmLeave() {
     return (
@@ -493,15 +525,37 @@ function submit() {
     return work(async () => {
         const attempt = pending.value;
         if (!attempt) return;
+        const changedDuring = () =>
+            JSON.stringify(form.value) !== JSON.stringify(attempt.sent) || sourceInvalid.value;
+        const confirm = async row => {
+            if (attempt.method === 'POST') {
+                const { uid, ...expected } = attempt.body;
+                if (!validNoteSnapshot(row, uid)) throw new Error('invalid create acknowledgement');
+                const original = row.version === 1 ? row : await call('/' + uid + '/history/1');
+                if (
+                    !validNoteSnapshot(original, uid) ||
+                    original.version !== 1 ||
+                    original.status !== 'active' ||
+                    !sameNoteFields(original, expected) ||
+                    row.created_at !== original.created_at ||
+                    row.content_format !== original.content_format ||
+                    changedDuring()
+                )
+                    throw new Error('unconfirmed original');
+                apply(row);
+                notice.value =
+                    row.version === 1
+                        ? 'Заметка сохранена.'
+                        : 'Заметка уже создана; исходная запись подтверждена в истории.';
+            } else {
+                if (!noteMutationMatches(row, current.value, attempt.body))
+                    throw new Error('invalid change acknowledgement');
+                apply(row, attempt.body.operation === 'revise' && changedDuring());
+                notice.value = 'Заметка сохранена.';
+            }
+        };
         try {
-            const row = await call(attempt.path, attempt.method, attempt.body);
-            const preserve =
-                attempt.method === 'PUT' &&
-                attempt.body.operation === 'revise' &&
-                (JSON.stringify(form.value) !== JSON.stringify(attempt.sent) ||
-                    sourceInvalid.value);
-            apply(row, preserve);
-            notice.value = 'Заметка сохранена.';
+            await confirm(await call(attempt.path, attempt.method, attempt.body));
         } catch (f) {
             if (
                 f instanceof Denied &&
@@ -510,31 +564,13 @@ function submit() {
                 attempt.method === 'PUT'
             ) {
                 const row = await call(attempt.path);
-                const op = attempt.body.operation,
-                    expected = attempt.body.fields;
-                const matches =
-                    row.version === attempt.body.expected_version + 1 &&
-                    (op === 'revise'
-                        ? Object.keys(expected).every(k =>
-                              k === 'observed_at'
-                                  ? row[k] === null || expected[k] === null
-                                      ? row[k] === expected[k]
-                                      : new Date(row[k]).toISOString() ===
-                                        new Date(expected[k]).toISOString()
-                                  : row[k] === expected[k]
-                          )
-                        : op === 'archive'
-                        ? row.status === 'archived'
-                        : op === 'trash'
-                        ? row.status === 'trashed'
-                        : row.status === current.value.previous_status);
-                if (matches) {
-                    apply(
-                        row,
-                        op === 'revise' &&
-                            (JSON.stringify(form.value) !== JSON.stringify(attempt.sent) ||
-                                sourceInvalid.value)
-                    );
+                if (
+                    !validNoteSnapshot(row, current.value.id) ||
+                    row.version < current.value.version
+                )
+                    throw new Error('invalid reconciliation');
+                if (noteMutationMatches(row, current.value, attempt.body)) {
+                    await confirm(row);
                     notice.value = 'Сохранение подтверждено.';
                     return;
                 }
@@ -562,7 +598,10 @@ function historyOpen(event) {
 }
 function viewRevision(version) {
     return work(async () => {
-        snapshot.value = await call('/' + current.value.id + '/history/' + version);
+        const row = await call('/' + current.value.id + '/history/' + version);
+        if (!validNoteSnapshot(row, current.value.id) || row.version !== version)
+            throw new Error('invalid revision');
+        snapshot.value = row;
     });
 }
 onBeforeRouteLeave(confirmLeave);

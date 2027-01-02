@@ -18,11 +18,11 @@ API='/api/editor/researches'
 
 
 def check(browser,origin,width):
-    owner=str(uuid4());other=str(uuid4());actor=owner;row=None;revisions=[];requests=[];errors=[];external=[];lost=width==390
+    owner=str(uuid4());other=str(uuid4());actor=owner;row=None;revisions=[];requests=[];errors=[];external=[];lost=width==390;damaged=width==360;stale=width==390
     permissions=['read','write','create']
     ctx=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
     def intercept(route):
-        nonlocal row,lost
+        nonlocal row,lost,damaged,stale
         req=route.request;path=urlsplit(req.url).path
         if not req.url.startswith(origin+'/'):external.append(req.resource_type);route.abort();return
         if not path.startswith('/api/editor/'):route.continue_();return
@@ -34,22 +34,27 @@ def check(browser,origin,width):
         assert req.headers.get('x-logos-research-actor')==owner
         if actor!=owner:reply({'code':'research_actor_mismatch'},409);return
         if path==API+'/types':reply({'items':[],'next_before':None});return
-        if path==API and req.method=='GET':reply({'items':[row] if row else [],'before':None});return
+        if path==API and req.method=='GET':reply({'items':[{**row,'label':row['title'] or row['initial_intent'][:120]}] if row else [],'before':None});return
         if path==API and req.method=='POST':
             value=req.post_data_json;requests.append(value)
             if row is None:
                 row={**value,'id':value['uid'],'version':1,'previous_status':None,'created_at':public_smoke.STAMP,'updated_at':public_smoke.STAMP};revisions.append(dict(row,operation='create'))
                 if lost:lost=False;route.abort();return
+                if damaged:damaged=False;reply({},201);return
             else:assert requests[0]==value
             reply(row,200 if len(requests)>1 else 201);return
         if path==API+'/'+row['id'] and req.method=='GET':reply(row);return
         if path==API+'/'+row['id'] and req.method=='PUT':
-            value=req.post_data_json;assert value['expected_version']==row['version'];op=value['operation']
+            value=req.post_data_json
+            if value['expected_version']!=row['version']:reply({'detail':'Conflict'},409);return
+            previous=dict(row);op=value['operation']
             if op=='revise':assert 'initial_intent' not in value['fields'];row.update(value['fields'])
             elif op=='archive':row.update(previous_status=row['status'],status='archived')
             elif op=='restore':row.update(status=row['previous_status'],previous_status=None)
             else:raise AssertionError(op)
-            row['version']+=1;revisions.append(dict(row,operation=op));reply(row);return
+            row['version']+=1;revisions.append(dict(row,operation=op))
+            if stale and op=='revise':stale=False;reply(previous);return
+            reply(row);return
         if path==API+'/'+row['id']+'/history':reply({'items':[{'version':r['version'],'operation':r['operation'],'created_at':r['created_at']} for r in reversed(revisions)],'before':None});return
         if path.startswith(API+'/'+row['id']+'/history/'):
             version=int(path.rsplit('/',1)[1]);reply(revisions[version-1]);return
@@ -57,13 +62,19 @@ def check(browser,origin,width):
     ctx.route('**/*',intercept);p=ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.on('dialog',lambda d:d.accept())
     try:
         p.goto(origin+ENTRY);p.get_by_role('button',name='Исследования',exact=True).click();expect(p.get_by_role('heading',name='Исследования',exact=True)).to_be_visible();p.get_by_role('button',name='Новое исследование').click()
-        p.get_by_label('Название',exact=True).fill('Личное исследование');p.get_by_label('Первоначальный замысел').fill('Исходная мысль');p.get_by_label('Обзор',exact=True).fill('<script>private only</script>');p.get_by_label('Ручной приоритет (0–100)').fill('71');p.get_by_label('Состояние',exact=True).select_option('researching');p.get_by_role('button',name='Сохранить',exact=True).click()
-        if width==390:
-            expect(p.get_by_role('button',name='Проверить и повторить запрос')).to_be_visible();p.get_by_role('button',name='Проверить и повторить запрос').click();assert len(requests)==2 and requests[0]==requests[1]
+        expect(p.get_by_role('button',name='Сохранить',exact=True)).to_be_disabled();
+        if width!=360:p.get_by_label('Название (необязательно)',exact=True).fill('Личное исследование');
+        p.get_by_label('Первоначальный замысел').fill('Исходная мысль');p.get_by_label('Обзор',exact=True).fill('<script>private only</script>');p.get_by_label('Ручной приоритет (0–100)').fill('71');p.get_by_label('Состояние',exact=True).select_option('researching');p.get_by_role('button',name='Сохранить',exact=True).click()
+        if width in (360,390):
+            expect(p.get_by_role('button',name='Проверить и повторить запрос')).to_be_visible();expect(p.get_by_label('Первоначальный замысел')).to_have_value('Исходная мысль');expect(p.get_by_text('Исследование сохранено.',exact=True)).to_have_count(0);p.get_by_role('button',name='Проверить и повторить запрос').click();assert len(requests)==2 and requests[0]==requests[1]
         expect(p.get_by_text('Исследование сохранено.',exact=True)).to_be_visible();expect(p.get_by_label('Первоначальный замысел')).to_have_attribute('readonly','');expect(p.get_by_label('Обзор',exact=True)).to_have_value('<script>private only</script>')
         assert p.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
-        p.get_by_label('Следующий шаг').fill('Новая правка');p.get_by_role('button',name='Сохранить',exact=True).click();expect(p.get_by_text('Версия 2',exact=True)).to_be_visible();p.get_by_text('История версий',exact=True).click();p.get_by_role('button',name='Версия 1 · Создание').click();expect(p.locator('.research__snapshot')).to_contain_text('Исходная мысль');assert p.locator('.research__snapshot script').count()==0
-        p.get_by_role('button',name='В архив',exact=True).click();expect(p.get_by_role('button',name='Восстановить',exact=True)).to_be_visible();p.get_by_role('button',name='Восстановить',exact=True).click();expect(p.get_by_text('Версия 4',exact=True)).to_be_visible();p.get_by_role('button',name='К списку',exact=True).click();expect(p.get_by_role('button',name='Личное исследование',exact=False)).to_be_visible()
+        if width==360:p.get_by_label('Название (необязательно)',exact=True).fill('Личное исследование')
+        p.get_by_label('Следующий шаг').fill('Новая правка');p.get_by_role('button',name='Сохранить',exact=True).click();
+        if width==390:
+            expect(p.get_by_role('button',name='Проверить и повторить запрос')).to_be_visible();expect(p.get_by_text('Версия 1',exact=True)).to_be_visible();expect(p.get_by_label('Следующий шаг')).to_have_value('Новая правка');expect(p.get_by_text('Исследование сохранено.',exact=True)).to_have_count(0);p.get_by_role('button',name='Проверить и повторить запрос').click()
+        expect(p.get_by_text('Версия 2',exact=True)).to_be_visible();p.get_by_text('История версий',exact=True).click();p.get_by_role('button',name='Версия 1 · Создание').click();expect(p.locator('.research__snapshot')).to_contain_text('Исходная мысль');assert p.locator('.research__snapshot script').count()==0
+        p.get_by_role('button',name='В архив',exact=True).click();expect(p.get_by_role('button',name='Восстановить',exact=True)).to_be_visible();assert not p.locator('.research details').evaluate('(el)=>el.open');p.get_by_role('button',name='Восстановить',exact=True).click();expect(p.get_by_text('Версия 4',exact=True)).to_be_visible();p.get_by_role('button',name='К списку',exact=True).click();expect(p.get_by_role('button',name='Личное исследование',exact=False)).to_be_visible()
         p.reload();expect(p.get_by_role('button',name='Личное исследование',exact=False)).to_be_visible();p.get_by_role('button',name='Личное исследование',exact=False).click();expect(p.get_by_label('Следующий шаг')).to_have_value('Новая правка')
         actor=other;p.get_by_label('Следующий шаг').fill('Старая форма');p.get_by_role('button',name='Сохранить',exact=True).click();expect(p.get_by_role('heading',name='Исследования',exact=True)).not_to_be_visible();assert p.get_by_text('Старая форма',exact=True).count()==0;assert row['next_action']=='Новая правка'
         assert not errors and not external,(errors,external)

@@ -50,7 +50,9 @@
             <ul class="research__list">
                 <li v-for="row in rows" :key="row.id">
                     <button class="research__item" :disabled="busy" @click="open(row.id)">
-                        <strong>{{ row.title }}</strong>
+                        <strong>{{
+                            row.title.trim() || row.label.trim() || 'Без названия'
+                        }}</strong>
                         <span
                             >{{ states[row.status] }} ·
                             {{
@@ -82,7 +84,9 @@
             </div>
             <form @submit.prevent="save">
                 <fieldset :disabled="!editable || busy || !!pending">
-                    <label>Название <input v-model="form.title" required maxlength="255" /></label>
+                    <label
+                        >Название (необязательно) <input v-model="form.title" maxlength="255"
+                    /></label>
                     <label
                         >Первоначальный замысел
                         <textarea
@@ -165,7 +169,7 @@
                         v-if="editable && !pending"
                         type="submit"
                         class="button button--primary"
-                        :disabled="busy || !changed || !form.title.trim()"
+                        :disabled="busy || !changed || !hasIdentity"
                     >
                         Сохранить
                     </button>
@@ -198,7 +202,7 @@
                     </button>
                 </div>
             </form>
-            <details v-if="current" @toggle="historyOpen">
+            <details v-if="current" :key="current.id + ':' + current.version" @toggle="historyOpen">
                 <summary>История версий</summary>
                 <ul class="research__list">
                     <li v-for="item in revisions" :key="item.version">
@@ -238,6 +242,14 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import {
+    canonicalUUID,
+    snapshotVersion,
+    snapshotTime,
+    validResearchSnapshot,
+    researchMutationMatches,
+    sameSnapshotFields
+} from '@/domain/editor-private-snapshot.mjs';
 const props = defineProps({
     actor: { type: String, required: true },
     permissions: { type: Array, required: true }
@@ -306,8 +318,12 @@ const editable = computed(() =>
 );
 const normalized = () => ({
     ...form.value,
+    title: form.value.title.trim() ? form.value.title : '',
     priority: form.value.priority === '' ? null : form.value.priority
 });
+const hasIdentity = computed(
+    () => !!(form.value?.title?.trim() || form.value?.initial_intent?.trim())
+);
 const changed = computed(
     () =>
         !!form.value &&
@@ -391,6 +407,22 @@ function loadList(more = false) {
         if (filterPriority.value !== '') query.set('priority', String(filterPriority.value));
         if (more && before.value) query.set('before', before.value);
         const result = await call('?' + query.toString());
+        if (
+            !Array.isArray(result?.items) ||
+            !(result.before === null || typeof result.before === 'string') ||
+            !result.items.every(
+                r =>
+                    canonicalUUID(r.id) &&
+                    typeof r.title === 'string' &&
+                    typeof r.label === 'string' &&
+                    Object.prototype.hasOwnProperty.call(states, r.status) &&
+                    snapshotVersion(r.version) &&
+                    snapshotTime(r.updated_at) &&
+                    (r.priority === null ||
+                        (Number.isInteger(r.priority) && r.priority >= 0 && r.priority <= 100))
+            )
+        )
+            throw new Error('invalid list');
         rows.value = more
             ? [...rows.value, ...result.items.filter(r => !rows.value.some(x => x.id === r.id))]
             : result.items;
@@ -413,9 +445,11 @@ function clearHistory() {
     historyBefore.value = null;
     snapshot.value = null;
 }
-function apply(row) {
+function apply(row, preserve = false) {
+    if (!validResearchSnapshot(row)) throw new Error('invalid snapshot');
+    const draft = preserve ? form.value : fields(row);
     current.value = row;
-    form.value = fields(row);
+    form.value = draft;
     pending.value = null;
     clearHistory();
 }
@@ -429,7 +463,13 @@ function start() {
 }
 function open(id) {
     return work(async () => {
-        apply(await call('/' + id));
+        const row = await call('/' + id);
+        if (
+            !validResearchSnapshot(row, id) ||
+            (current.value?.id === id && row.version < current.value.version)
+        )
+            throw new Error('invalid snapshot');
+        apply(row);
         await typesPage();
     });
 }
@@ -451,16 +491,24 @@ function reload() {
     void open(current.value.id);
 }
 function save() {
-    if (!editable.value || !changed.value || pending.value || busy.value) return;
+    if (!editable.value || !changed.value || !hasIdentity.value || pending.value || busy.value)
+        return;
     const values = normalized();
     if (current.value) {
         delete values.initial_intent;
         pending.value = {
             path: '/' + current.value.id,
             method: 'PUT',
-            body: { operation: 'revise', expected_version: current.value.version, fields: values }
+            body: { operation: 'revise', expected_version: current.value.version, fields: values },
+            sent: { ...form.value }
         };
-    } else pending.value = { path: '', method: 'POST', body: { ...values, uid: creationUid } };
+    } else
+        pending.value = {
+            path: '',
+            method: 'POST',
+            body: { ...values, uid: creationUid },
+            sent: { ...form.value }
+        };
     void submitPending();
 }
 function lifecycle() {
@@ -471,7 +519,8 @@ function lifecycle() {
         body: {
             operation: current.value.status === 'archived' ? 'restore' : 'archive',
             expected_version: current.value.version
-        }
+        },
+        sent: { ...form.value }
     };
     void submitPending();
 }
@@ -479,12 +528,40 @@ function submitPending() {
     return work(async () => {
         const attempt = pending.value;
         if (!attempt) return;
-        // Same exact creation UID and payload on retry. For an ambiguous update,
-        // reconcile the current row before releasing the frozen request.
+        const changedDuring = () => JSON.stringify(form.value) !== JSON.stringify(attempt.sent);
+        const confirm = async row => {
+            if (attempt.method === 'POST') {
+                const { uid, ...expected } = attempt.body;
+                if (!validResearchSnapshot(row, uid))
+                    throw new Error('invalid create acknowledgement');
+                const original = row.version === 1 ? row : await call('/' + uid + '/history/1');
+                if (
+                    !validResearchSnapshot(original, uid) ||
+                    original.version !== 1 ||
+                    !sameSnapshotFields(original, expected) ||
+                    original.previous_status !== null ||
+                    row.initial_intent !== original.initial_intent ||
+                    row.created_at !== original.created_at ||
+                    changedDuring()
+                )
+                    throw new Error('unconfirmed original');
+                apply(row);
+                notice.value =
+                    row.version === 1
+                        ? 'Исследование сохранено.'
+                        : 'Исследование уже создано; исходная редакция подтверждена в истории.';
+            } else {
+                if (!researchMutationMatches(row, current.value, attempt.body))
+                    throw new Error('invalid change acknowledgement');
+                apply(row, attempt.body.operation === 'revise' && changedDuring());
+                notice.value = 'Исследование сохранено.';
+            }
+        };
         try {
-            apply(await call(attempt.path, attempt.method, attempt.body));
-            notice.value = 'Исследование сохранено.';
+            await confirm(await call(attempt.path, attempt.method, attempt.body));
         } catch (f) {
+            // A 2xx with a malformed/stale body is still uncertain, never a
+            // success or permission to replace local data. Exact retry first.
             if (
                 f instanceof Denied &&
                 f.status === 409 &&
@@ -492,17 +569,13 @@ function submitPending() {
                 attempt.method === 'PUT'
             ) {
                 const row = await call(attempt.path);
-                const op = attempt.body.operation;
-                const wanted = attempt.body.fields;
-                const matches =
-                    row.version === attempt.body.expected_version + 1 &&
-                    (op === 'revise'
-                        ? Object.keys(wanted).every(k => row[k] === wanted[k])
-                        : op === 'archive'
-                        ? row.status === 'archived'
-                        : row.status === current.value.previous_status);
-                if (matches) {
-                    apply(row);
+                if (
+                    !validResearchSnapshot(row, current.value.id) ||
+                    row.version < current.value.version
+                )
+                    throw new Error('invalid reconciliation');
+                if (researchMutationMatches(row, current.value, attempt.body)) {
+                    await confirm(row);
                     notice.value = 'Сохранение подтверждено.';
                     return;
                 }
@@ -530,7 +603,10 @@ function historyOpen(event) {
 }
 function openRevision(version) {
     return work(async () => {
-        snapshot.value = await call('/' + current.value.id + '/history/' + version);
+        const row = await call('/' + current.value.id + '/history/' + version);
+        if (!validResearchSnapshot(row, current.value.id) || row.version !== version)
+            throw new Error('invalid revision');
+        snapshot.value = row;
     });
 }
 onBeforeRouteLeave(confirmLeave);

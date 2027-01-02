@@ -34,19 +34,21 @@ def check(browser,origin,width):
             value=req.post_data_json;creates.append(value)
             if row is None:
                 row={**value,'id':value['uid'],'status':'active','previous_status':None,'version':1,'created_at':public_smoke.STAMP,'updated_at':public_smoke.STAMP};history.append(dict(row,operation='create'))
-                if lost:lost=False;route.abort();return
+                if lost:lost=False;reply({},201);return
             else:assert creates[0]==value
             reply(row,200 if len(creates)>1 else 201);return
         if path==API+'/'+row['id'] and req.method=='GET':reply(row);return
         if path==API+'/'+row['id'] and req.method=='PUT':
-            value=req.post_data_json;updates.append(value);assert value['expected_version']==row['version'];op=value['operation']
+            value=req.post_data_json;updates.append(value)
+            if value['expected_version']!=row['version']:reply({'detail':'Conflict'},409);return
+            prior=dict(row);op=value['operation']
             if op=='revise':row.update(value['fields'])
             elif op=='archive':row.update(previous_status='active',status='archived')
             elif op=='trash':row.update(previous_status=row['status'],status='trashed')
             elif op=='restore':row.update(status=row['previous_status'],previous_status='active' if row['previous_status']=='archived' else None)
             else:raise AssertionError(op)
             row['version']+=1;history.append(dict(row,operation=op))
-            if late and op=='revise':late=False;p.get_by_label('Текст заметки').fill('Поздняя ручная правка')
+            if late and op=='revise':late=False;p.get_by_label('Текст заметки').fill('Поздняя ручная правка');reply(prior);return
             reply(row);return
         if path==API+'/'+row['id']+'/history':reply({'items':[{'version':r['version'],'operation':r['operation'],'created_at':r['created_at']} for r in reversed(history)],'before':None});return
         if path.startswith(API+'/'+row['id']+'/history/'):reply(history[int(path.rsplit('/',1)[1])-1]);return
@@ -60,12 +62,14 @@ def check(browser,origin,width):
         else:p.get_by_label('Текст заметки').fill('Первоначальная мысль')
         p.get_by_text('Происхождение записи',exact=True).click();p.get_by_label('Тип происхождения').select_option('dictation');p.get_by_label('Источник и обстоятельства (необязательно)').fill('Исходная диктовка');p.get_by_role('button',name='Сохранить исходную запись').click()
         if width==360:
-            expect(p.get_by_role('button',name='Проверить и повторить запрос')).to_be_visible();p.get_by_role('button',name='Проверить и повторить запрос').click();assert len(creates)==2 and creates[0]==creates[1]
+            expect(p.get_by_role('button',name='Проверить и повторить запрос')).to_be_visible();expect(p.get_by_label('Текст заметки')).to_have_value('Первоначальная мысль');expect(p.get_by_text('Заметка сохранена.',exact=True)).to_have_count(0);p.get_by_role('button',name='Проверить и повторить запрос').click();assert len(creates)==2 and creates[0]==creates[1]
         expect(p.get_by_text('Версия 1',exact=True)).to_be_visible();assert row['title']=='';assert p.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
         if rich:p.locator('#editor-body').fill('Новая редакция HTML')
         else:p.get_by_label('Текст заметки').fill('Ручная расшифровка')
+        if width==390:
+            expect(p.get_by_role('button',name='Проверить и повторить запрос')).to_be_visible(timeout=12000);expect(p.get_by_text('Версия 1',exact=True)).to_be_visible();expect(p.get_by_label('Текст заметки')).to_have_value('Поздняя ручная правка');expect(p.get_by_text('Заметка сохранена.',exact=True)).to_have_count(0);p.get_by_role('button',name='Проверить и повторить запрос').click()
         expect(p.get_by_text('Версия 3' if width==390 else 'Версия 2',exact=True)).to_be_visible(timeout=14000)
-        if width==390:expect(p.get_by_label('Текст заметки')).to_have_value('Поздняя ручная правка');assert len(updates)==2 and updates[0]['expected_version']==1 and updates[1]['expected_version']==2
+        if width==390:expect(p.get_by_label('Текст заметки')).to_have_value('Поздняя ручная правка');assert len(updates)==3 and updates[0]==updates[1] and updates[2]['expected_version']==2
         p.get_by_text('Исходная запись и история',exact=True).click();p.get_by_role('button',name='Версия 1 · Исходная запись').click();expect(p.locator('.author-notes__snapshot')).to_contain_text('Первоначальная');assert p.locator('#editor-body').count()==(1 if rich else 0)
         p.get_by_role('button',name='В архив',exact=True).click();expect(p.get_by_role('button',name='Восстановить',exact=True)).to_be_visible();p.get_by_role('button',name='В корзину',exact=True).click();expect(p.get_by_role('button',name='В корзину',exact=True)).to_have_count(0);p.get_by_role('button',name='Восстановить',exact=True).click();expect(p.get_by_role('button',name='В корзину',exact=True)).to_be_visible();p.get_by_role('button',name='Восстановить',exact=True).click();expect(p.get_by_role('button',name='В архив',exact=True)).to_be_visible();assert row['status']=='active'
         if width==390:
