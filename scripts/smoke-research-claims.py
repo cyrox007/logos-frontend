@@ -52,7 +52,7 @@ def check(browser,origin,width):
         reply({},404)
     ctx.route('**/*',intercept);p=ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)));dialogs=[];p.on('dialog',lambda d:(dialogs.append(d.type),d.dismiss()))
     try:
-        p.goto(origin+ENTRY+'?section=research');p.get_by_role('button',name='M07 fixture',exact=False).click();panel=p.locator('.research-claims')
+        p.goto(origin+ENTRY+'?section=research');p.get_by_role('button',name='M07 fixture',exact=False).click();p.get_by_role('tab',name='Мысли',exact=True).click();panel=p.locator('.research-claims')
         panel.get_by_text('Рабочий план и проверки',exact=True).click();panel.get_by_role('button',name='Добавить мысль из заметки').click()
         panel.get_by_label('Исходная собственная заметка').select_option(nid);panel.get_by_label('Редакция исходной заметки').fill('1');panel.get_by_role('button',name='Показать исходную запись').click();expect(panel.locator('.claim-origin')).to_contain_text('Первоначальная мысль')
         panel.get_by_label('Вид мысли').select_option('hypothesis');panel.get_by_label('Краткое название (необязательно)').fill('Проверить гипотезу');panel.get_by_label('Состояние мысли').select_option('in_progress');panel.get_by_label('Проверка мысли').select_option('partial');panel.get_by_label('Ручной приоритет (0–100, необязательно)').fill('70');panel.get_by_label('Порядок в плане').fill('10');panel.get_by_label('Результат / ход проверки').fill('Частичный результат');panel.get_by_label('Выбрать свидетельство').select_option(useid);panel.get_by_role('button',name='Закрепить редакцию').click()

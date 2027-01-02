@@ -15,6 +15,7 @@
                 :disabled="
                     busy ||
                     researchDirty ||
+                    researchWorking ||
                     importDialog?.working ||
                     mayLoseDraft ||
                     creationDirty ||
@@ -191,6 +192,24 @@
                 :permissions="capability.permissions"
                 @session-expired="askForKey"
                 @dirty="researchDirty = $event"
+            />
+            <EditorResearchSources
+                v-if="
+                    authorized &&
+                    listMode &&
+                    adminSection === 'sources' &&
+                    hasPermission('read') &&
+                    capability?.uid
+                "
+                :key="
+                    capability.uid + ':' + capability.role + ':' + capability.permissions.join(',')
+                "
+                :actor="capability.uid"
+                :editable="hasPermission('write')"
+                :can-create="hasPermission('write') && hasPermission('create')"
+                @session-expired="askForKey"
+                @dirty="researchDirty = $event"
+                @working="researchWorking = $event"
             />
             <EditorMediaPanel
                 v-if="
@@ -1538,6 +1557,9 @@ import {
     updateDraftImageCaption
 } from '@/domain/editor-blocks.mjs';
 
+const EditorResearchSources = defineAsyncComponent(() =>
+    import('@/components/editor/EditorResearchSources.vue')
+);
 const EditorMethodology = defineAsyncComponent(() =>
     import('@/components/editor/EditorMethodology.vue')
 );
@@ -1772,7 +1794,8 @@ const publicationNotice = ref('');
 const needsLogin = ref(false);
 const authorized = ref(false);
 const capability = ref(null);
-const researchDirty = ref(false);
+const researchDirty = ref(false),
+    researchWorking = ref(false);
 watch(
     [
         authorized,
@@ -1829,6 +1852,7 @@ const pageHeading = computed(() =>
               research: 'Исследования',
               notes: 'Заметки',
               methodology: 'Методология',
+              sources: 'Источники',
               media: 'Медиатека',
               users: 'Пользователи',
               audit: 'Журнал'
