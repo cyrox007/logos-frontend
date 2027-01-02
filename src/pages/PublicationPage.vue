@@ -98,7 +98,12 @@
                                             slug: collection.previous.slug
                                         }
                                     }"
-                                    >← Предыдущая: {{ collection.previous.title }}</router-link
+                                    >← Предыдущая:
+                                    {{
+                                        collection.previous.spoiler_warning
+                                            ? 'предупреждение о спойлерах'
+                                            : collection.previous.title
+                                    }}</router-link
                                 >
                             </p>
                             <p v-if="collection.next">
@@ -110,7 +115,13 @@
                                             slug: collection.next.slug
                                         }
                                     }"
-                                    >Следующая: {{ collection.next.title }} →</router-link
+                                    >Следующая:
+                                    {{
+                                        collection.next.spoiler_warning
+                                            ? 'предупреждение о спойлерах'
+                                            : collection.next.title
+                                    }}
+                                    →</router-link
                                 >
                             </p>
                         </section>
