@@ -1303,35 +1303,49 @@
                     action-label="Повторить предпросмотр"
                     @action="loadPreview"
                 />
-                <article v-else-if="preview" class="article-sheet" aria-labelledby="preview-title">
-                    <h3 id="preview-title">{{ preview.title }}</h3>
-                    <p v-if="preview.metadata?.authors?.length">
-                        Авторы: {{ preview.metadata.authors.map(author => author.name).join(', ') }}
-                    </p>
-                    <p v-if="preview.metadata?.abstract">{{ preview.metadata.abstract }}</p>
-                    <p v-if="preview.metadata?.keywords?.length">
-                        {{ preview.metadata.keywords.join(', ') }}
-                    </p>
+                <article
+                    v-else-if="preview"
+                    class="article-sheet preview-sheet"
+                    aria-labelledby="preview-title"
+                >
+                    <header class="article-sheet__header preview-sheet__header">
+                        <h3 id="preview-title">{{ preview.title }}</h3>
+                        <p v-if="preview.metadata?.authors?.length" class="article-sheet__metadata">
+                            Авторы:
+                            {{ preview.metadata.authors.map(author => author.name).join(', ') }}
+                        </p>
+                        <p v-if="preview.metadata?.abstract" class="article-sheet__lead">
+                            {{ preview.metadata.abstract }}
+                        </p>
+                        <p
+                            v-if="preview.metadata?.keywords?.length"
+                            class="article-sheet__metadata"
+                        >
+                            {{ preview.metadata.keywords.join(', ') }}
+                        </p>
+                    </header>
                     <ArticleSources :items="preview.metadata?.bibliography || []" />
-                    <details v-if="previewSections.length" class="preview-outline">
-                        <summary>Оглавление предпросмотра</summary>
-                        <nav aria-label="Разделы предпросмотра">
-                            <ul>
-                                <li v-for="section in previewSections" :key="section.id">
-                                    <button
-                                        type="button"
-                                        :class="{
-                                            'preview-outline__subsection': section.level === 3
-                                        }"
-                                        @click="previewContent?.goToSection(section.id)"
-                                    >
-                                        {{ section.title }}
-                                    </button>
-                                </li>
-                            </ul>
-                        </nav>
-                    </details>
-                    <ArticleContent ref="previewContent" :html="preview.html" />
+                    <div class="article-sheet__reading preview-sheet__reading">
+                        <details v-if="previewSections.length" class="preview-outline">
+                            <summary>Оглавление предпросмотра</summary>
+                            <nav aria-label="Разделы предпросмотра">
+                                <ul>
+                                    <li v-for="section in previewSections" :key="section.id">
+                                        <button
+                                            type="button"
+                                            :class="{
+                                                'preview-outline__subsection': section.level === 3
+                                            }"
+                                            @click="previewContent?.goToSection(section.id)"
+                                        >
+                                            {{ section.title }}
+                                        </button>
+                                    </li>
+                                </ul>
+                            </nav>
+                        </details>
+                        <ArticleContent ref="previewContent" :html="preview.html" />
+                    </div>
                 </article>
             </section>
 
@@ -3996,18 +4010,62 @@ onBeforeUnmount(() => {
 .draft-history {
     margin-top: 18px;
 }
+.draft-preview {
+    gap: 12px;
+}
+.draft-preview > .preview-sheet {
+    margin-top: 6px;
+}
+.preview-sheet .preview-sheet__header {
+    display: grid;
+    gap: 10px;
+    padding: clamp(14px, 2.6vw, 28px);
+}
+.preview-sheet .preview-sheet__header > #preview-title {
+    margin: 0;
+    color: var(--color-text);
+    font-family: var(--font-display);
+    font-size: clamp(23px, 2.6vw, 34px);
+    font-weight: 700;
+    line-height: 1.18;
+    overflow-wrap: anywhere;
+}
+.preview-sheet__header > p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.preview-sheet .preview-sheet__reading {
+    padding: clamp(12px, 2.6vw, 28px);
+}
+.preview-sheet .preview-sheet__reading :deep(.article-sheet__content) {
+    margin-inline: auto;
+}
 .preview-outline {
-    margin-bottom: 18px;
+    max-width: 720px;
+    margin: 0 auto 20px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-accent-soft);
+    color: var(--color-accent-dark);
+    overflow-wrap: anywhere;
 }
 .preview-outline summary {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 12px;
     cursor: pointer;
+    font-size: 15px;
+    line-height: 1.4;
     font-weight: 700;
 }
+.preview-outline[open] summary {
+    border-bottom: 1px solid var(--color-border);
+}
 .preview-outline ul {
-    max-height: 16rem;
+    max-height: min(16rem, 45vh);
     overflow: auto;
-    padding: 4px;
-    margin: 8px 0 0;
+    padding: 4px 8px;
+    margin: 0;
     list-style: none;
 }
 .preview-outline button {
@@ -4020,6 +4078,13 @@ onBeforeUnmount(() => {
     font: inherit;
     text-align: start;
     overflow-wrap: anywhere;
+}
+.preview-outline button:hover {
+    text-decoration: underline;
+}
+.preview-outline :is(summary, button):focus-visible {
+    outline: 2px solid var(--color-accent-dark);
+    outline-offset: -3px;
 }
 .preview-outline .preview-outline__subsection {
     padding-inline-start: 24px;
