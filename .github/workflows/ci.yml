@@ -184,3 +184,7 @@ jobs:
         with:
           name: article-import-synthetic-screenshots
           path: article-import-screenshots
+
+      - name: Проверить персональные разрешения внешнего помощника
+        if: matrix.editor == '1'
+        run: python scripts/smoke-external-editor-grants.py --dist dist --port 19473
