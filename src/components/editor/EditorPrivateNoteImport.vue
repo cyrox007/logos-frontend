@@ -1,6 +1,6 @@
 <template>
     <details class="note-import" :open="expanded" @toggle="toggle">
-        <summary>Импорт исходной заметки (TXT / HTML)</summary>
+        <summary>Импорт исходной заметки (TXT / HTML / Markdown)</summary>
         <p v-if="!visible" role="status">Проверяем редакторскую сессию…</p>
         <template v-else>
             <p>
@@ -14,7 +14,7 @@
                 <label
                     >Файл UTF-8 (до 128 КиБ)<input
                         type="file"
-                        accept=".txt,.html,.htm,text/plain,text/html"
+                        accept=".txt,.html,.htm,.md,.markdown,text/plain,text/html,text/markdown"
                         @change="choose"
                 /></label>
                 <p v-if="fileName">
@@ -93,6 +93,21 @@
                     оригинала; ничего не сохранено.
                 </p>
                 <p v-else>Эта точная редакция уже импортирована. Новых записей не будет.</p>
+                <section v-if="plan.conversion" aria-label="Преобразование Markdown">
+                    <p>
+                        Преобразование: заголовки — {{ plan.conversion.counts.headings }}; таблицы —
+                        {{ plan.conversion.counts.tables }}; сноски —
+                        {{ plan.conversion.counts.footnotes }}; ссылки на сноски —
+                        {{ plan.conversion.counts.footnote_refs }}; другие ссылки —
+                        {{ plan.conversion.counts.links }}.
+                    </p>
+                    <p v-if="plan.conversion.heading_shift">
+                        Уровни заголовков сдвинуты на один: h1 → h2. Относительная иерархия
+                        сохранена.
+                    </p>
+                    <p>Каноническая структура заметки (инертный HTML):</p>
+                    <pre class="note-import__preview">{{ plan.conversion.html }}</pre>
+                </section>
                 <p>Исходник (текст без выполнения HTML):</p>
                 <pre class="note-import__preview">{{ raw }}</pre>
                 <button
@@ -214,6 +229,7 @@
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { canonicalUUID, snapshotVersion } from '@/domain/editor-private-snapshot.mjs';
+import { prepareEditorHtml } from '@/domain/editor-html.mjs';
 const props = defineProps({
     actor: { type: String, required: true },
     role: { type: String, required: true },
@@ -432,8 +448,8 @@ function choose(event) {
     invalidate();
     void work(async (token, signal) => {
         await verify(token, signal);
-        if (file.size < 1 || file.size > 131072 || !/\.(txt|html?)$/i.test(file.name))
-            throw { safe: 'Выберите TXT или HTML в UTF-8 до 128 КиБ.' };
+        if (file.size < 1 || file.size > 131072 || !/\.(txt|html?|md|markdown)$/i.test(file.name))
+            throw { safe: 'Выберите TXT, HTML или Markdown в UTF-8 до 128 КиБ.' };
         const bytes = await file.arrayBuffer();
         const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
         const checksum = await sha(bytes);
@@ -445,7 +461,11 @@ function choose(event) {
         fileName.value = file.name;
         sourceSha.value = checksum;
         originalSize.value = bytes.byteLength;
-        format.value = /\.html?$/i.test(file.name) ? 'html' : 'text';
+        format.value = /\.html?$/i.test(file.name)
+            ? 'html'
+            : /\.(md|markdown)$/i.test(file.name)
+            ? 'markdown'
+            : 'text';
         sourceRevision.value = provider.value === 'local' ? checksum : '';
     });
 }
@@ -465,6 +485,92 @@ function payload() {
         provenance_detail: provenanceDetail.value
     };
 }
+const conversionKeys = [
+    'headings',
+    'tables',
+    'table_cells',
+    'footnotes',
+    'footnote_refs',
+    'links',
+    'code_blocks',
+    'paragraphs',
+    'lists',
+    'quotes'
+];
+function validConversion(value, withHtml = false) {
+    return (
+        value &&
+        value.parser === 'markdown-it-py/4.4.0+mdit-py-plugins/0.8.0' &&
+        value.policy_version === 2 &&
+        hash(value.sha256) &&
+        [0, 1].includes(value.heading_shift) &&
+        value.counts &&
+        Object.keys(value.counts).length === conversionKeys.length &&
+        conversionKeys.every(
+            key =>
+                Number.isInteger(value.counts[key]) &&
+                value.counts[key] >= 0 &&
+                value.counts[key] <= 8000
+        ) &&
+        (!withHtml ||
+            (typeof value.html === 'string' &&
+                new TextEncoder().encode(value.html).byteLength <= 131072))
+    );
+}
+async function verifyConversion(value, token, signal) {
+    if (value.format !== 'markdown') return;
+    if (
+        !validConversion(value.conversion, true) ||
+        (await sha(new TextEncoder().encode(value.conversion.html))) !== value.conversion.sha256 ||
+        prepareEditorHtml(value.conversion.html, { allowImages: false }).changed
+    )
+        throw Error();
+    await verify(token, signal);
+    own(token);
+}
+const diagnostics = {
+    size: 'Размер или длина строк превышают допустимый предел.',
+    depth: 'Слишком глубокая вложенность.',
+    parse: 'Не удалось разобрать структуру.',
+    duplicate_reference: 'Повторное определение ссылки.',
+    unused_reference: 'Есть неиспользуемое определение ссылки.',
+    unused_footnote: 'Есть сноска без ссылки на неё.',
+    duplicate_or_unsupported_footnote: 'Повторное или неподдерживаемое определение сноски.',
+    heading_depth: 'Иерархия заголовков не помещается в поддерживаемые уровни.',
+    heading_anchor: 'Некорректный или повторный идентификатор заголовка.',
+    footnote_limit: 'Слишком много сносок или ссылок.',
+    footnote_location: 'Сноска в неподдерживаемом месте.',
+    table_shape: 'В строке таблицы отсутствует или имеется лишняя ячейка.',
+    table_limit: 'Слишком большая таблица.',
+    link_attributes: 'Неподдерживаемые атрибуты ссылки или слишком много ссылок.',
+    unresolved_reference: 'Не удалось разрешить ссылку или сноску.',
+    unsafe_link: 'Ссылка не соответствует безопасному формату Logos.',
+    image: 'Иллюстрации будут поддерживаться отдельным этапом.',
+    raw_html: 'В Markdown обнаружен сырой HTML. Выберите канонический HTML отдельно.',
+    unsupported_inline: 'Неподдерживаемая строчная конструкция.',
+    unsupported_block: 'Неподдерживаемый блок.',
+    unsupported_attributes: 'Атрибуты списка или таблицы нельзя сохранить без изменений.',
+    fence_language: 'Разметка языка блока кода пока не поддерживается.',
+    converted_size: 'Преобразованная заметка слишком велика.',
+    canonical: 'Результат не соответствует безопасному HTML заметки.',
+    structure: 'Структура не сохранена без потерь.'
+};
+function previewError(result) {
+    const value = result.data;
+    if (
+        result.status === 422 &&
+        value?.code === 'markdown_unsupported' &&
+        Object.prototype.hasOwnProperty.call(diagnostics, value.reason)
+    )
+        return `${diagnostics[value.reason]}${
+            Number.isInteger(value.line) && value.line >= 1 && value.line <= 4096
+                ? ' Строка ' + value.line + '.'
+                : ''
+        } Ничего не сохранено.`;
+    return result.status === 422
+        ? 'Формат, исходник или ключи не прошли проверку. Никаких записей не создано.'
+        : 'Предпросмотр не подтверждён.';
+}
 function validReceipt(value, attempt = null, expectedNote = null) {
     return (
         value &&
@@ -472,7 +578,7 @@ function validReceipt(value, attempt = null, expectedNote = null) {
         canonicalUUID(value.note_id) &&
         key(value.source_revision, 160) &&
         hash(value.source_sha256) &&
-        ['text', 'html'].includes(value.source_format) &&
+        ['text', 'html', 'markdown'].includes(value.source_format) &&
         Number.isInteger(value.original_size) &&
         value.original_size > 0 &&
         value.original_size <= 131072 &&
@@ -480,7 +586,9 @@ function validReceipt(value, attempt = null, expectedNote = null) {
         snapshotVersion(value.current_version) &&
         value.current_version >= value.target_version &&
         ['active', 'archived', 'trashed'].includes(value.current_status) &&
-        value.policy_version === 1 &&
+        (value.source_format === 'markdown'
+            ? value.policy_version === 2 && validConversion(value.conversion)
+            : value.policy_version === 1) &&
         (!attempt ||
             (value.source_revision === attempt.source_revision &&
                 value.source_sha256 === attempt.source_sha256 &&
@@ -499,7 +607,9 @@ function validPlan(value, attempt) {
         value.source_sha256 === attempt.source_sha256 &&
         value.original_size === new TextEncoder().encode(attempt.original).byteLength &&
         value.format === attempt.format &&
-        value.policy_version === 1 &&
+        (attempt.format === 'markdown'
+            ? value.policy_version === 2 && validConversion(value.conversion, true)
+            : value.policy_version === 1) &&
         (value.state === 'new'
             ? value.note_id === null &&
               value.applied_version === null &&
@@ -529,12 +639,8 @@ function preview() {
         const attempt = payload();
         const result = await call('/preview', token, signal, attempt);
         if (result.status !== 200 || !validPlan(result.data, attempt))
-            throw {
-                safe:
-                    result.status === 422
-                        ? 'Формат, исходник или ключи не прошли проверку. Никаких записей не создано.'
-                        : 'Предпросмотр не подтверждён.'
-            };
+            throw { safe: previewError(result) };
+        await verifyConversion(result.data, token, signal);
         prepared = attempt;
         plan.value = result.data;
     });
@@ -549,6 +655,11 @@ function useExisting() {
             !validReceipt(result.data, prepared, plan.value.note_id) ||
             result.data.receipt_id !== plan.value.receipt.receipt_id ||
             result.data.target_version !== plan.value.receipt.target_version
+        )
+            throw Error();
+        if (
+            prepared.format === 'markdown' &&
+            result.data.conversion.sha256 !== plan.value.conversion.sha256
         )
             throw Error();
         receipt.value = result.data;
@@ -567,7 +678,8 @@ function commit() {
         body: { ...prepared, preview_token: plan.value.preview_token },
         target: plan.value.note_id || prepared.uid,
         status: plan.value.state,
-        baseVersion: plan.value.current_version
+        baseVersion: plan.value.current_version,
+        convertedSha: plan.value.conversion?.sha256 || null
     };
     void submit();
 }
@@ -585,7 +697,12 @@ function submit() {
                 safe: 'Сохранение отклонено: проверьте состояние, идентичность и лимиты. Исходник остался в форме.'
             };
         }
-        if (![200, 201].includes(result.status) || !validReceipt(result.data, attempt.body))
+        if (
+            ![200, 201].includes(result.status) ||
+            !validReceipt(result.data, attempt.body) ||
+            (attempt.body.format === 'markdown' &&
+                result.data.conversion.sha256 !== attempt.convertedSha)
+        )
             throw Error();
         if (result.data.note_id !== attempt.target) {
             if (result.status !== 200 || attempt.status !== 'new') throw Error();
@@ -601,6 +718,7 @@ function submit() {
                 check.data.receipt.target_version !== result.data.target_version
             )
                 throw Error();
+            await verifyConversion(check.data, token, signal);
         }
         if (attempt.status === 'new' && result.data.target_version !== 1) throw Error();
         if (

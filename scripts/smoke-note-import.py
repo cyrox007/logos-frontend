@@ -43,7 +43,7 @@ def check(browser,origin,width):
         reply({},404)
     ctx.route('**/*',intercept);p=ctx.new_page();p.on('pageerror',lambda e:error.append(str(e)));p.on('dialog',lambda d:(dialogs.append(d.type),d.accept() if approve else d.dismiss()))
     try:
-        p.goto(origin+ENTRY+'?section=notes');panel=p.locator('.note-import');panel.get_by_text('Импорт исходной заметки (TXT / HTML)',exact=True).click();expect(panel.locator('input[type=file]')).to_be_enabled()
+        p.goto(origin+ENTRY+'?section=notes');panel=p.locator('.note-import');panel.get_by_text('Импорт исходной заметки (TXT / HTML / Markdown)',exact=True).click();expect(panel.locator('input[type=file]')).to_be_enabled()
         def prepare(content):
             panel.locator('input[type=file]').set_input_files({'name':name,'mimeType':'text/html' if name.endswith('html') else 'text/plain','buffer':content});expect(panel.get_by_text(name,exact=False)).to_be_visible();panel.get_by_label('Постоянный ключ документа').fill(document);panel.get_by_role('button',name='Проверить без сохранения').click()
         prepare(data);expect(panel.get_by_text('Будет создана одна новая личная заметка.',exact=True)).to_be_visible();assert not writes and previews[-1]['source_sha256']==digest and previews[-1]['original'].encode()==data
