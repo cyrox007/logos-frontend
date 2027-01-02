@@ -78,7 +78,7 @@
             <div class="research__actions">
                 <button
                     class="button button--outline"
-                    :disabled="busy || pending || linkWorking"
+                    :disabled="busy || pending || linkWorking || methodWorking"
                     @click="close"
                 >
                     К списку
@@ -206,6 +206,17 @@
                     </button>
                 </div>
             </form>
+            <EditorResearchMethodology
+                v-if="current"
+                :key="current.id"
+                :actor="actor"
+                :research-id="current.id"
+                :permissions="permissions"
+                :role="role"
+                :editable="canWrite && current.status !== 'archived' && !changed && !pending"
+                @session-expired="$emit('session-expired')"
+                @working="methodWorking = $event"
+            />
             <EditorResearchLinks
                 v-if="current"
                 :key="current.id"
@@ -257,6 +268,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import EditorResearchLinks from '@/components/editor/EditorResearchLinks.vue';
+import EditorResearchMethodology from '@/components/editor/EditorResearchMethodology.vue';
 import {
     canonicalUUID,
     snapshotVersion,
@@ -267,6 +279,7 @@ import {
 } from '@/domain/editor-private-snapshot.mjs';
 const props = defineProps({
     actor: { type: String, required: true },
+    role: { type: String, required: true },
     permissions: { type: Array, required: true }
 });
 const emit = defineEmits(['session-expired', 'dirty']);
@@ -347,12 +360,14 @@ const changed = computed(
 );
 const linkWorking = ref(false),
     linkDirty = ref(false);
+const methodWorking = ref(false);
 const dirty = computed(
     () =>
         changed.value ||
         linkDirty.value ||
         !!pending.value ||
         linkWorking.value ||
+        methodWorking.value ||
         (busy.value && !!form.value)
 );
 watch(dirty, v => emit('dirty', v), { flush: 'sync' });
@@ -501,6 +516,7 @@ function confirmLeave() {
     return (
         !pending.value &&
         !linkWorking.value &&
+        !methodWorking.value &&
         (!(changed.value || linkDirty.value) ||
             window.confirm('Отменить несохранённые изменения исследования?'))
     );

@@ -142,6 +142,23 @@
             >
                 Повторить проверку полномочий
             </button>
+            <EditorMethodology
+                v-if="
+                    authorized &&
+                    listMode &&
+                    adminSection === 'methodology' &&
+                    hasPermission('read') &&
+                    capability?.uid
+                "
+                :key="
+                    capability.uid + ':' + capability.role + ':' + capability.permissions.join(',')
+                "
+                :actor="capability.uid"
+                :role="capability.role"
+                :permissions="capability.permissions"
+                @session-expired="askForKey"
+                @dirty="researchDirty = $event"
+            />
             <EditorAuthorNotes
                 v-if="
                     authorized &&
@@ -170,6 +187,7 @@
                     capability.uid + ':' + capability.role + ':' + capability.permissions.join(',')
                 "
                 :actor="capability.uid"
+                :role="capability.role"
                 :permissions="capability.permissions"
                 @session-expired="askForKey"
                 @dirty="researchDirty = $event"
@@ -1520,6 +1538,9 @@ import {
     updateDraftImageCaption
 } from '@/domain/editor-blocks.mjs';
 
+const EditorMethodology = defineAsyncComponent(() =>
+    import('@/components/editor/EditorMethodology.vue')
+);
 const EditorAuthorNotes = defineAsyncComponent(() =>
     import('@/components/editor/EditorAuthorNotes.vue')
 );
@@ -1807,6 +1828,7 @@ const pageHeading = computed(() =>
         : {
               research: 'Исследования',
               notes: 'Заметки',
+              methodology: 'Методология',
               media: 'Медиатека',
               users: 'Пользователи',
               audit: 'Журнал'
