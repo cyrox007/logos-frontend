@@ -127,6 +127,126 @@ def run_toc(origin, released, screenshots, chromium):
         finally:browser.close()
 
 
+def run_bookmark_motion(origin, released, screenshots, chromium):
+    released.set()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(**({'executable_path': chromium} if chromium else {}))
+        try:
+            for width, motion in ((320, 'no-preference'), (390, 'no-preference'), (390, 'reduce'), (1280, 'no-preference'), (1280, 'reduce')):
+                mobile = width <= 950
+                ctx = browser.new_context(viewport={'width': width, 'height': 850}, ignore_https_errors=True, has_touch=mobile, reduced_motion=motion)
+                errors, external = [], []
+                def allow(route):
+                    if route.request.url.startswith(origin + '/'):route.continue_()
+                    else:external.append(route.request.url);route.abort()
+                ctx.route('**/*', allow)
+                page=ctx.new_page();page.on('pageerror',lambda e: errors.append(str(e)))
+                try:
+                    page.goto(origin+TOC_PATH,wait_until='domcontentloaded')
+                    root=page.locator('.article-sheet__content');expect(root).to_be_visible()
+                    toggle=page.get_by_role('button',name='Закладки',exact=False);expect(toggle).to_be_visible()
+                    panel=page.locator('#article-bookmarks');wrap=page.locator('.reader-tools__panel-wrap')
+                    # Fail on the old bare v-show implementation while reporting its actual computed style.
+                    if not wrap.count():
+                        toggle.click();expect(panel).to_be_visible()
+                        old=panel.evaluate('e=>({display:getComputedStyle(e).display,transition:getComputedStyle(e).transitionDuration})')
+                        raise AssertionError(f'Bookmark panel switched display immediately: {old}')
+                    expect(panel).to_have_attribute('inert','')
+                    expect(panel).to_have_attribute('aria-hidden','true')
+                    expect(panel).not_to_be_visible()
+                    if not mobile:
+                        assert wrap.evaluate('e=>e.getBoundingClientRect().height')<=1
+                    page.evaluate("""() => {
+                      window.bookmarkMotion=[];
+                      const wrap=document.querySelector('.reader-tools__panel-wrap');
+                      for(const event of ['transitionrun','transitionend','transitioncancel'])
+                        wrap.addEventListener(event,e=>{if(e.target===wrap)window.bookmarkMotion.push([event,e.propertyName]);});
+                    }""")
+                    property_name='transform' if mobile else 'grid-template-rows'
+                    page.wait_for_function('Array.from(document.querySelectorAll(".article-sheet__content img")).every(i=>i.complete && i.naturalWidth>0)')
+                    # Wait for the existing route entrance animation, which can temporarily
+                    # establish a containing block for fixed controls. Measure the settled page.
+                    page.wait_for_function('getComputedStyle(document.querySelector(".article-page__layout")).transform==="none"')
+                    page.evaluate('window.scrollTo({top:0,behavior:"instant"})')
+                    toggle.evaluate('e=>e.focus({preventScroll:true})')
+                    expect(toggle).to_be_focused()
+                    geometry=page.evaluate("""() => {
+                      const b=document.querySelector('.article-sheet__content').getBoundingClientRect();
+                      const t=document.querySelector('.reader-tools__toggle').getBoundingClientRect();
+                      return {scroll:scrollY, article:[b.left,b.width],toggle:[t.left,t.top,t.right,t.bottom]};
+                    }""")
+                    page.keyboard.press('Enter')
+                    expect(toggle).to_have_attribute('aria-expanded','true')
+                    expect(panel).not_to_have_attribute('inert','')
+                    expect(panel).not_to_have_attribute('aria-hidden','true')
+                    expect(panel).to_be_visible()
+                    if motion=='reduce':
+                        assert wrap.evaluate("e=>getComputedStyle(e).transitionProperty==='none'")
+                    else:
+                        page.wait_for_function('p=>window.bookmarkMotion.some(x=>x[0]==="transitionrun"&&x[1]===p)',arg=property_name)
+                        page.wait_for_function('p=>window.bookmarkMotion.some(x=>x[0]==="transitionend"&&x[1]===p)',arg=property_name)
+                    assert wrap.evaluate('e=>Number(getComputedStyle(e).opacity)')==1
+                    if mobile:
+                        # Both existing toggles remain reachable and the panel never covers them.
+                        assert page.evaluate("""() => {
+                          const p=document.querySelector('#article-bookmarks').getBoundingClientRect(),
+                          b=document.querySelector('.reader-tools__toggle').getBoundingClientRect(),
+                          t=document.querySelector('.article-aside__toc-toggle').getBoundingClientRect();
+                          return p.bottom<=Math.min(b.top,t.top)+1 && p.left>=0 && p.right<=innerWidth+1 && b.right<=t.left && document.documentElement.scrollWidth<=innerWidth+1;
+                        }""")
+                    else:
+                        assert wrap.evaluate('e=>e.getBoundingClientRect().height')>40
+                    assert page.evaluate('scrollY')==geometry['scroll'],(geometry,page.evaluate('scrollY'))
+                    assert root.evaluate('e=>{let b=e.getBoundingClientRect();return [b.left,b.width]}')==geometry['article']
+                    if screenshots:page.screenshot(path=str(screenshots/f'bookmarks-motion-{width}-{motion}-open.png'))
+                    # Keyboard reaches first action; Escape restores toggle immediately, removes
+                    # the outgoing panel from tab order while the visual close completes.
+                    page.keyboard.press('Tab');expect(panel.get_by_role('button',name='Поставить закладку',exact=False)).to_be_focused()
+                    page.evaluate('window.bookmarkMotion=[]')
+                    page.keyboard.press('Escape');expect(toggle).to_be_focused();expect(toggle).to_have_attribute('aria-expanded','false')
+                    expect(panel).to_have_attribute('inert','');expect(panel).to_have_attribute('aria-hidden','true')
+                    if motion!='reduce':
+                        page.wait_for_function('p=>window.bookmarkMotion.some(x=>x[0]==="transitionrun"&&x[1]===p)',arg=property_name)
+                        page.wait_for_function('p=>window.bookmarkMotion.some(x=>x[0]==="transitionend"&&x[1]===p)',arg=property_name)
+                    expect(panel).not_to_be_visible()
+                    if not mobile:assert wrap.evaluate('e=>e.getBoundingClientRect().height')<=1
+                    assert page.evaluate('scrollY')==geometry['scroll'],(geometry,page.evaluate('scrollY'))
+                    # Rapid open-close-open while motion is in flight must settle open
+                    # rather than replaying a stale transition callback or losing focus.
+                    page.evaluate("""async() => {
+                      let t=document.querySelector('.reader-tools__toggle');
+                      t.click();await new Promise(r=>setTimeout(r,45));
+                      t.click();await new Promise(r=>setTimeout(r,45));t.click();
+                    }""")
+                    expect(toggle).to_have_attribute('aria-expanded','true')
+                    expect(panel).not_to_have_attribute('inert','')
+                    page.wait_for_function('Number(getComputedStyle(document.querySelector(".reader-tools__panel-wrap")).opacity)===1')
+                    expect(panel).to_be_visible()
+                    # Outside content tap closes; no overlay/backdrop extra space and no
+                    # bookmark mutation. Focus returns to the toggle on background tap.
+                    panel.get_by_role('button',name='Поставить закладку',exact=False).focus()
+                    heading=page.locator('.article-sheet__header h1')
+                    if mobile:heading.tap()
+                    else:heading.click()
+                    expect(toggle).to_have_attribute('aria-expanded','false');expect(panel).not_to_be_visible()
+                    expect(toggle).to_be_focused()
+                    if mobile:
+                        toggle.tap();expect(panel).to_be_visible()
+                        toc=page.locator('.article-aside__toc-toggle');nav=page.locator('#article-contents-nav')
+                        toc.tap();expect(toc).to_have_attribute('aria-expanded','true')
+                        expect(panel).to_have_attribute('inert','');expect(panel).not_to_be_visible()
+                        expect(nav).to_be_visible();expect(nav.locator('[aria-current="location"]')).to_be_focused()
+                        toggle.tap();expect(panel).to_be_visible();expect(nav).not_to_be_visible()
+                        expect(nav).to_have_attribute('inert','')
+                        assert page.evaluate('document.elementFromPoint(document.querySelector(".reader-tools__toggle").getBoundingClientRect().left+8,document.querySelector(".reader-tools__toggle").getBoundingClientRect().top+8).closest(".reader-tools__toggle")!==null')
+                        toggle.focus();page.keyboard.press('Escape');expect(panel).not_to_be_visible();expect(toggle).to_be_focused()
+                    assert not [c for c in ctx.cookies() if c['name']==COOKIE]
+                    assert not errors and not external,(errors,external)
+                    print(f'PASS bookmarks motion {width} {motion}: open/close actual transition, rapid reversal, outside/Escape, focus, scroll, no mutation or TOC collision',flush=True)
+                finally:ctx.close()
+        finally:browser.close()
+
+
 def run(origin, observed, released, screenshots, chromium):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(**({'executable_path': chromium} if chromium else {}))
@@ -233,6 +353,7 @@ def main():
     parser.add_argument('--screenshots', type=Path)
     parser.add_argument('--chromium')
     parser.add_argument('--toc-only', action='store_true')
+    parser.add_argument('--bookmark-motion-only', action='store_true')
     args = parser.parse_args()
     if args.screenshots: args.screenshots.mkdir(parents=True, exist_ok=True)
     origin = f'https://127.0.0.1:{args.port}'
@@ -261,8 +382,9 @@ def main():
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); tls.load_cert_chain(cert,key); server.socket = tls.wrap_socket(server.socket,server_side=True)
             thread=Thread(target=server.serve_forever); thread.start()
             try:
-                if not args.toc_only: run(origin, observed, released, args.screenshots, args.chromium)
-                run_toc(origin, released, args.screenshots, args.chromium)
+                if not args.toc_only and not args.bookmark_motion_only: run(origin, observed, released, args.screenshots, args.chromium)
+                if not args.bookmark_motion_only:run_toc(origin, released, args.screenshots, args.chromium)
+                if not args.toc_only:run_bookmark_motion(origin, released, args.screenshots, args.chromium)
             finally: released.set(); server.shutdown(); thread.join()
 
 if __name__ == '__main__': main()

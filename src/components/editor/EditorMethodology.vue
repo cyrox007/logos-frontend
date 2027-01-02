@@ -113,36 +113,87 @@
                                 v-model="bodyModel"
                                 rows="8"
                                 maxlength="32768"
-                            /></label
-                        ><label
-                            >Проверочные пункты (по одному на строку)<textarea
-                                v-model="checklistModel"
-                                rows="6"
-                            /></label
-                        ><label
-                            >Направление
-                            <select
-                                v-model="directionModel"
-                                aria-label="Направление"
-                                @change="chooseDirection"
+                            />
+                        </label>
+                        <div class="methodology-checklist">
+                            <p>Проверочные пункты (каждый пункт может содержать несколько строк)</p>
+                            <div v-for="(item, index) in form.checklist" :key="index">
+                                <label
+                                    >Проверочный пункт {{ index + 1 }}
+                                    <textarea
+                                        :value="item"
+                                        :aria-label="'Проверочный пункт ' + (index + 1)"
+                                        maxlength="500"
+                                        rows="2"
+                                        @input="changeChecklist(index, $event.target.value)"
+                                    />
+                                </label>
+                                <button
+                                    type="button"
+                                    class="button button--outline"
+                                    @click="removeChecklist(index)"
+                                    :aria-label="'Удалить проверочный пункт ' + (index + 1)"
+                                >
+                                    Удалить пункт
+                                </button>
+                            </div>
+                            <button
+                                type="button"
+                                class="button button--outline"
+                                :disabled="form.checklist.length >= 50"
+                                @click="addChecklist"
                             >
-                                <option :value="null">Без направления</option>
+                                Добавить проверочный пункт
+                            </button>
+                        </div>
+                        <label
+                            >Направление
+                            <select v-model="directionChoice" aria-label="Направление">
+                                <option value="">Без направления</option>
                                 <option
                                     v-if="
                                         form.direction_id &&
-                                        !directions.some(d => d.id === form.direction_id)
+                                        !directions.some(
+                                            d =>
+                                                d.id === form.direction_id &&
+                                                d.version === form.direction_version
+                                        )
                                     "
-                                    :value="form.direction_id"
+                                    :value="directionChoice"
                                 >
-                                    Закреплённое направление
+                                    {{ pinnedDirectionName }} · закреплённая v{{
+                                        form.direction_version
+                                    }}
                                 </option>
-                                <option v-for="d in directions" :key="d.id" :value="d.id">
-                                    {{ d.label }}
+                                <option
+                                    v-for="d in directions"
+                                    :key="d.id + ':' + d.version"
+                                    :value="d.id + ':' + d.version"
+                                >
+                                    {{ d.label }} · v{{ d.version }}
                                 </option>
                             </select></label
                         >
+                        >
                         <p v-if="form.direction_id">
                             Редакция направления: {{ form.direction_version }}
+                        </p>
+                        <p
+                            v-if="
+                                form.direction_id &&
+                                current?.direction_reference &&
+                                form.direction_id === current.direction_id
+                            "
+                        >
+                            Текущая редакция: {{ current.direction_reference.current_name }} · v{{
+                                current.direction_reference.current_version
+                            }}
+                            ·
+                            {{
+                                current.direction_reference.current_status === 'archived'
+                                    ? 'архив'
+                                    : 'активна'
+                            }}. Закрепление меняется только явным выбором версии.
                         </p>
                         <button
                             v-if="directionBefore"
@@ -212,6 +263,10 @@
                 </button>
                 <div v-if="snapshot" class="methodology__snapshot">
                     <h3>{{ snapshot.name || snapshot.title }} · v{{ snapshot.version }}</h3>
+                    <p v-if="snapshot.direction_reference">
+                        Закреплённое направление: {{ snapshot.direction_reference.pinned_name }} ·
+                        v{{ snapshot.direction_reference.pinned_version }}
+                    </p>
                     <pre>{{ snapshot.description || snapshot.body }}</pre>
                     <ul v-if="snapshot.checklist">
                         <li v-for="(item, index) in snapshot.checklist" :key="index">{{ item }}</li>
@@ -235,6 +290,7 @@ import {
 } from '@/domain/editor-methodology.mjs';
 const props = defineProps({
     actor: { type: String, required: true },
+    role: { type: String, required: true },
     permissions: { type: Array, required: true }
 });
 const emit = defineEmits(['session-expired', 'dirty']);
@@ -263,25 +319,19 @@ const blank = kind =>
               kind: 'general',
               title: '',
               body: '',
-              checklistText: '',
+              checklist: [],
               direction_id: null,
               direction_version: null
           };
 function viewFields(row) {
     const out = Object.fromEntries(entryFields[category.value].map(k => [k, row[k]]));
-    if (category.value === 'methodology') {
-        out.checklistText = out.checklist.join('\n');
-        delete out.checklist;
-    }
+    if (category.value === 'methodology') out.checklist = [...out.checklist];
     return out;
 }
 function payload() {
-    const out = { ...form.value };
-    if (category.value === 'methodology') {
-        out.checklist = out.checklistText.split(/\r?\n/).filter(t => t.trim());
-        delete out.checklistText;
-    }
-    return out;
+    return category.value === 'methodology'
+        ? { ...form.value, checklist: [...form.value.checklist] }
+        : { ...form.value };
 }
 const editable = computed(() =>
     current.value
@@ -301,9 +351,36 @@ const nameModel = guarded('name'),
     descriptionModel = guarded('description'),
     kindModel = guarded('kind'),
     titleModel = guarded('title'),
-    bodyModel = guarded('body'),
-    checklistModel = guarded('checklistText'),
-    directionModel = guarded('direction_id');
+    bodyModel = guarded('body');
+function addChecklist() {
+    if (!formLocked.value && form.value.checklist.length < 50) form.value.checklist.push('');
+}
+function changeChecklist(index, value) {
+    if (!formLocked.value && index >= 0 && index < form.value.checklist.length)
+        form.value.checklist[index] = value;
+}
+function removeChecklist(index) {
+    if (!formLocked.value) form.value.checklist.splice(index, 1);
+}
+const directionChoice = computed({
+    get: () =>
+        form.value?.direction_id
+            ? form.value.direction_id + ':' + form.value.direction_version
+            : '',
+    set: value => {
+        if (formLocked.value || value === directionChoice.value) return;
+        const row = directions.value.find(d => d.id + ':' + d.version === value);
+        if (value && !row) return;
+        form.value.direction_id = row?.id ?? null;
+        form.value.direction_version = row?.version ?? null;
+    }
+});
+const pinnedDirectionName = computed(() =>
+    current.value?.direction_id === form.value?.direction_id &&
+    current.value?.direction_version === form.value?.direction_version
+        ? current.value.direction_reference?.pinned_name || 'Закреплённое направление'
+        : 'Закреплённое направление'
+);
 const changed = computed(() => {
     if (!form.value) return false;
     if (current.value) return !sameEntryFields(current.value, payload(), category.value);
@@ -315,15 +392,16 @@ const valid = computed(
         (category.value === 'direction'
             ? !!form.value.name.trim()
             : !!form.value.title.trim() &&
-              (!!form.value.body.trim() || !!form.value.checklistText.trim()) &&
+              (!!form.value.body.trim() || form.value.checklist.some(x => x.trim())) &&
               new TextEncoder().encode(form.value.body).length <= 32768 &&
               payload().checklist.length <= 50 &&
-              payload().checklist.every(x => [...x].length <= 500))
+              payload().checklist.every(x => !!x.trim() && [...x].length <= 500))
 );
 const dirty = computed(() => changed.value || !!pending.value || (busy.value && !!form.value));
 watch(dirty, v => emit('dirty', v));
 let creationUid = null,
-    alive = true;
+    alive = true,
+    generation = 0;
 const controller = new AbortController();
 class Denied extends Error {
     constructor(status, code) {
@@ -333,6 +411,7 @@ class Denied extends Error {
     }
 }
 async function call(path, method = 'GET', body) {
+    const own = generation;
     const response = await fetch(base + path, {
         method,
         credentials: 'same-origin',
@@ -346,9 +425,12 @@ async function call(path, method = 'GET', body) {
         body: body ? JSON.stringify(body) : undefined
     });
     const data = await response.json().catch(() => null);
-    if (!alive) throw new Error('stale');
+    if (!alive || own !== generation) throw new Error('stale');
+    if (response.status === 403) await verifyActor();
     if (!response.ok) throw new Denied(response.status, data?.code);
     if (data === null) throw new Error('invalid response');
+    await verifyActor();
+    if (!alive || own !== generation) throw new Error('stale');
     return data;
 }
 async function verifyActor() {
@@ -364,16 +446,22 @@ async function verifyActor() {
     if (!d || !Array.isArray(d.permissions)) throw new Error('invalid actor');
     if (
         d.uid !== props.actor ||
+        d.role !== props.role ||
         JSON.stringify([...d.permissions].sort()) !== JSON.stringify([...props.permissions].sort())
     )
         throw new Denied(409, 'research_actor_mismatch');
 }
 function fail(f) {
     if (f.status === 401 || f.code === 'research_actor_mismatch') {
+        generation++;
         form.value = null;
         current.value = null;
         pending.value = null;
         rows.value = [];
+        before.value = null;
+        directions.value = [];
+        directionBefore.value = null;
+        creationUid = null;
         resetHistory();
         emit('session-expired');
         return;
@@ -434,11 +522,6 @@ async function directionPage(more = false) {
 function loadDirections(more = false) {
     return work(() => directionPage(more));
 }
-function chooseDirection() {
-    if (formLocked.value) return;
-    form.value.direction_version =
-        directions.value.find(d => d.id === form.value.direction_id)?.version ?? null;
-}
 function start() {
     creationUid = crypto.randomUUID();
     current.value = null;
@@ -493,7 +576,7 @@ function reload() {
 function save() {
     if (!editable.value || busy.value || pending.value || !valid.value || !changed.value) return;
     const content = payload();
-    const sent = { ...form.value };
+    const sent = JSON.parse(JSON.stringify(form.value));
     pending.value = current.value
         ? {
               path: category.value + '/' + current.value.id,
@@ -517,7 +600,7 @@ function transition() {
             operation: current.value.status === 'archived' ? 'restore' : 'archive',
             expected_version: current.value.version
         },
-        sent: { ...form.value }
+        sent: JSON.parse(JSON.stringify(form.value))
     };
     void submit();
 }
@@ -612,6 +695,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
     alive = false;
+    generation++;
     controller.abort();
     window.removeEventListener('beforeunload', unload);
     emit('dirty', false);

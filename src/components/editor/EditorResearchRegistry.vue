@@ -212,6 +212,7 @@
                 :actor="actor"
                 :research-id="current.id"
                 :permissions="permissions"
+                :role="role"
                 :editable="canWrite && current.status !== 'archived' && !changed && !pending"
                 @session-expired="$emit('session-expired')"
                 @working="methodWorking = $event"
@@ -278,6 +279,7 @@ import {
 } from '@/domain/editor-private-snapshot.mjs';
 const props = defineProps({
     actor: { type: String, required: true },
+    role: { type: String, required: true },
     permissions: { type: Array, required: true }
 });
 const emit = defineEmits(['session-expired', 'dirty']);
