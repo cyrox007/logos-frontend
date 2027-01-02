@@ -60,3 +60,187 @@
         padding-top: 28px;
     }
 }
+
+/* Child rubrics are navigation folders, not article cards. Shared by SSR and Vue. */
+.rubric-children {
+    margin: 24px 0;
+}
+.rubric-children h2,
+.publication-list__filter-heading h2 {
+    margin: 0 0 12px;
+    font-size: clamp(24px, 3vw, 32px);
+    line-height: 1.2;
+}
+.rubric-children__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr));
+    gap: 10px;
+    padding: 0;
+    margin: 0;
+    list-style: none;
+}
+.rubric-folder {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    min-height: 64px;
+    padding: 13px 15px;
+    color: var(--color-text);
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+    text-decoration: none;
+}
+.rubric-folder:hover,
+.rubric-folder:focus-visible {
+    border-color: var(--color-accent-dark);
+}
+.rubric-folder__mark {
+    position: relative;
+    flex: 0 0 24px;
+    height: 17px;
+    margin-top: 3px;
+    border: 1.5px solid var(--color-accent-dark);
+    border-radius: 3px;
+}
+.rubric-folder__mark::before {
+    content: '';
+    position: absolute;
+    top: -5px;
+    left: -1.5px;
+    width: 10px;
+    height: 5px;
+    border: 1.5px solid var(--color-accent-dark);
+    border-bottom: 0;
+    border-radius: 3px 4px 0 0;
+}
+.rubric-folder__title {
+    flex: 1 1 auto;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.rubric-folder__arrow {
+    flex: 0 0 auto;
+    color: var(--color-accent-dark);
+}
+
+.publication-list__filter-area {
+    margin: 24px 0 12px;
+}
+.publication-list__filter-heading h2 {
+    margin-bottom: 3px;
+}
+.publication-list__filter-heading p {
+    color: var(--color-text-muted);
+    font-size: 13px;
+}
+.publication-list__filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 12px 0 18px;
+}
+.publication-filter-search {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    flex: 0 1 430px;
+    min-width: 0;
+    max-width: 100%;
+}
+.publication-filter-search .search-field {
+    width: auto;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+.publication-filter-search .search-field input {
+    min-width: 0;
+    width: 100%;
+}
+.publication-filter-search .button,
+.publication-period .button {
+    min-height: 42px;
+    padding: 8px 14px;
+    white-space: normal;
+}
+.publication-period {
+    min-width: 0;
+    max-width: 100%;
+}
+.publication-period summary {
+    width: fit-content;
+    padding: 10px 15px;
+    min-height: 42px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-surface);
+    color: var(--color-accent-dark);
+    font-weight: 600;
+    cursor: pointer;
+}
+.publication-period[open] {
+    flex: 1 0 100%;
+}
+.publication-period__fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+    padding: 12px 0 0;
+}
+.publication-period__fields label {
+    display: grid;
+    gap: 4px;
+    color: var(--color-text);
+    font-size: 13px;
+    font-weight: 600;
+    min-width: 0;
+    flex: 0 1 156px;
+}
+.publication-period__fields input[type='date'] {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    padding: 8px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: inherit;
+    box-sizing: border-box;
+}
+.publication-period__fields .period-reset {
+    border: 0;
+    background: none;
+    cursor: pointer;
+    font: inherit;
+    min-height: 42px;
+    padding: 8px;
+}
+@media (max-width: 620px) {
+    .rubric-children {
+        margin: 16px 0 22px;
+    }
+    .rubric-children__list {
+        grid-template-columns: 1fr;
+    }
+    .rubric-folder {
+        min-height: 52px;
+        padding: 10px 12px;
+    }
+    .publication-list__filter-area {
+        margin: 18px 0 12px;
+    }
+    .publication-filter-search {
+        flex-basis: 100%;
+    }
+    .publication-period__fields label {
+        flex: 1 1 120px;
+    }
+}
+.public-prerender > main > .rubric-children > h2 {
+    margin: 0 0 12px;
+}

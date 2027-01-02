@@ -14,27 +14,74 @@
                 <p v-else>Статьи, исследования и другие материалы по выбранной теме.</p>
             </header>
 
-            <div class="publication-list__toolbar">
-                <div>
+            <section
+                v-if="!error && childRubrics.length"
+                class="rubric-children"
+                aria-labelledby="rubric-children-title"
+            >
+                <h2 id="rubric-children-title">Подрубрики</h2>
+                <ul class="rubric-children__list">
+                    <li v-for="rubric in childRubrics" :key="rubric.id">
+                        <router-link
+                            class="rubric-folder"
+                            :to="{ name: 'category', params: { catName: rubric.slug } }"
+                        >
+                            <span class="rubric-folder__mark" aria-hidden="true"></span>
+                            <span class="rubric-folder__title">{{ rubric.title }}</span>
+                            <span class="rubric-folder__arrow" aria-hidden="true">→</span>
+                        </router-link>
+                    </li>
+                </ul>
+            </section>
+
+            <div v-if="showFilters" class="publication-list__filter-area">
+                <div class="publication-list__filter-heading">
                     <h2>
                         {{
                             $route.name === 'all-materials' ? 'Все материалы' : 'Материалы рубрики'
                         }}
                     </h2>
-                    <p v-if="!isLoading && !error">{{ total }} {{ materialWord(total) }}</p>
+                    <p v-if="!isLoading">{{ total }} {{ materialWord(total) }}</p>
                 </div>
-                <SearchField
-                    v-model="query"
-                    placeholder="Поиск по материалам..."
-                    label="Поиск по материалам"
-                />
+                <div class="publication-list__filters">
+                    <form class="publication-filter-search" @submit.prevent="applySearch">
+                        <SearchField
+                            v-model="query"
+                            placeholder="Поиск по материалам..."
+                            label="Поиск по материалам"
+                        />
+                        <button class="button button--outline" type="submit">Найти</button>
+                    </form>
+                    <details
+                        class="publication-period"
+                        :open="periodOpen"
+                        @toggle="periodOpen = $event.target.open"
+                    >
+                        <summary>Период</summary>
+                        <form class="publication-period__fields" @submit.prevent="applyDates">
+                            <label
+                                >С <input v-model="dateFrom" type="date" :max="dateTo || undefined"
+                            /></label>
+                            <label
+                                >По
+                                <input v-model="dateTo" type="date" :min="dateFrom || undefined"
+                            /></label>
+                            <button class="button button--outline" type="submit">
+                                Применить даты
+                            </button>
+                            <button
+                                v-if="$route.query.from || $route.query.to || dateFrom || dateTo"
+                                class="text-link period-reset"
+                                type="button"
+                                @click="resetDates"
+                            >
+                                Сбросить даты
+                            </button>
+                        </form>
+                    </details>
+                </div>
             </div>
 
-            <form class="publication-list__toolbar" @submit.prevent="applyDates">
-                <label>Опубликовано с <input v-model="dateFrom" type="date" /></label>
-                <label>По <input v-model="dateTo" type="date" /></label>
-                <button class="button button--outline" type="submit">Применить даты</button>
-            </form>
             <Transition name="content-switch" mode="out-in">
                 <LoadingSkeleton
                     v-if="isLoading"
@@ -65,7 +112,15 @@
                     @action="query = ''"
                 />
                 <AsyncState
-                    v-else
+                    v-else-if="hasActiveFilters"
+                    key="filter-empty"
+                    title="Материалы не найдены"
+                    message="Нет материалов за выбранный период или по фильтру."
+                    action-label="Сбросить фильтры"
+                    @action="resetFilters"
+                />
+                <AsyncState
+                    v-else-if="!childRubrics.length"
                     key="empty"
                     title="В рубрике пока нет материалов"
                     message="Опубликованные статьи и исследования появятся здесь."
@@ -119,6 +174,10 @@ export default {
             categoryTitle: '',
             categoryDescription: '',
             articles: [],
+            childRubrics: [],
+            loadedRubric: null,
+            hadDirectArticles: false,
+            periodOpen: Boolean(this.$route.query.from || this.$route.query.to),
             query: String(this.$route.query.q || ''),
             searchTimer: null,
             dateFrom: String(this.$route.query.from || ''),
@@ -130,6 +189,12 @@ export default {
         };
     },
     computed: {
+        hasActiveFilters() {
+            return ['q', 'from', 'to', 'origin'].some(key => Boolean(this.$route.query[key]));
+        },
+        showFilters() {
+            return this.hasActiveFilters || this.hadDirectArticles || this.total > 0;
+        },
         breadcrumbs() {
             return [
                 { label: 'Главная', to: { name: 'home' } },
@@ -146,6 +211,7 @@ export default {
             this.query = String(this.$route.query.q || '');
             this.dateFrom = String(this.$route.query.from || '');
             this.dateTo = String(this.$route.query.to || '');
+            if (this.dateFrom || this.dateTo) this.periodOpen = true;
             this.loadData();
         },
         query(value) {
@@ -166,12 +232,36 @@ export default {
         this.loadGeneration++;
     },
     methods: {
+        applySearch() {
+            clearTimeout(this.searchTimer);
+            this.$router.replace({
+                query: { ...this.$route.query, q: this.query || undefined, page: undefined }
+            });
+        },
         applyDates() {
             this.$router.replace({
                 query: {
                     ...this.$route.query,
                     from: this.dateFrom || undefined,
                     to: this.dateTo || undefined,
+                    page: undefined
+                }
+            });
+        },
+        resetDates() {
+            this.dateFrom = '';
+            this.dateTo = '';
+            this.applyDates();
+        },
+        resetFilters() {
+            clearTimeout(this.searchTimer);
+            this.$router.replace({
+                query: {
+                    ...this.$route.query,
+                    q: undefined,
+                    from: undefined,
+                    to: undefined,
+                    origin: undefined,
                     page: undefined
                 }
             });
@@ -192,6 +282,13 @@ export default {
             this.categoryDescription = '';
             this.articles = [];
             this.total = 0;
+            const key = all ? 'all' : 'category:' + slug;
+            if (key !== this.loadedRubric) {
+                this.childRubrics = [];
+                this.hadDirectArticles = false;
+                this.loadedRubric = key;
+                this.periodOpen = Boolean(this.$route.query.from || this.$route.query.to);
+            }
             if (
                 !Number.isSafeInteger(page) ||
                 page < 1 ||
@@ -236,8 +333,14 @@ export default {
                       ] || 'Все материалы'
                     : category.title;
                 this.categoryDescription = category?.description || '';
+                // Only immediate children of this exact canonical public rubric.
+                this.childRubrics = (categoriesResponse?.data.children || []).filter(
+                    child => child.parent_id === category?.id
+                );
                 this.articles = publicationsResponse.data.items || [];
                 this.total = publicationsResponse.data.pagination?.total ?? this.articles.length;
+                if (!this.hasActiveFilters) this.hadDirectArticles = this.total > 0;
+                else if (this.total > 0) this.hadDirectArticles = true;
                 if (this.page > 1 && (this.page - 1) * this.pageSize >= this.total) {
                     this.error = 'Страница не найдена.';
                     applyErrorSeo(this.error);
