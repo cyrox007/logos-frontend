@@ -73,3 +73,54 @@ export function catalogCategoryOptions(items) {
 export function catalogChildren(options, selected) {
     return options.filter(row => row.parentId === (selected || null));
 }
+
+// Ordered depth-first navigation, not a second article listing. Keep known
+// children with their own parent; missing parent (e.g. filtered category ACL)
+// remains separately identifiable instead of becoming a real root folder.
+export function catalogTreeRows(options, collapsed = [], selected = '') {
+    const byId = new Map(options.map(row => [row.id, row]));
+    const children = new Map();
+    for (const row of options) {
+        const parent = byId.has(row.parentId) ? row.parentId : null;
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(row);
+    }
+    const selectedPath = new Set(
+        catalogBreadcrumb(options, selected)
+            .filter(row => row.id !== selected)
+            .map(row => row.id)
+    );
+    const closed = new Set(collapsed);
+    const visited = new Set();
+    const rows = [];
+    function walk(parent, depth) {
+        for (const row of children.get(parent) || []) {
+            if (visited.has(row.id)) continue;
+            visited.add(row.id);
+            const branch = (children.get(row.id) || []).length > 0;
+            const expanded = branch && (!closed.has(row.id) || selectedPath.has(row.id));
+            rows.push({
+                ...row,
+                depth,
+                branch,
+                expanded,
+                missingParent: row.parentId !== null && !byId.has(row.parentId)
+            });
+            if (expanded) walk(row.id, depth + 1);
+        }
+    }
+    walk(null, 0);
+    return rows;
+}
+export function catalogBreadcrumb(options, selected) {
+    const byId = new Map(options.map(row => [row.id, row]));
+    const seen = new Set();
+    const path = [];
+    let row = byId.get(selected);
+    while (row && !seen.has(row.id)) {
+        seen.add(row.id);
+        path.unshift(row);
+        row = byId.get(row.parentId);
+    }
+    return path;
+}

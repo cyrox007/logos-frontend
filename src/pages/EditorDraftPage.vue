@@ -394,30 +394,115 @@
                 <div class="materials-workspace">
                     <nav aria-label="Рубрики материалов" class="material-rubrics">
                         <h2>Разделы</h2>
-                        <ul>
-                            <li>
+                        <button
+                            class="button button--outline catalog-root"
+                            type="button"
+                            :aria-disabled="busy ? 'true' : null"
+                            :aria-pressed="materialCategory === '' && !allArticles"
+                            @click="filterMaterialCategory('')"
+                        >
+                            <svg
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.7"
+                                width="19"
+                                height="19"
+                                aria-hidden="true"
+                            >
+                                <path
+                                    d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                />
+                            </svg>
+                            Корень каталога
+                        </button>
+                        <button
+                            v-if="capability && !hasPermission('category')"
+                            class="button button--outline catalog-all-articles"
+                            type="button"
+                            :aria-disabled="busy ? 'true' : null"
+                            :aria-pressed="allArticles"
+                            @click="filterAllArticles"
+                        >
+                            Все статьи
+                        </button>
+                        <ul aria-label="Дерево разделов" class="catalog-tree">
+                            <li
+                                v-for="category in treeRows"
+                                :key="category.id"
+                                class="catalog-tree-row"
+                                :data-depth="Math.min(category.depth, 6)"
+                            >
                                 <button
-                                    class="button button--outline"
+                                    v-if="category.branch"
+                                    class="catalog-tree-toggle"
                                     type="button"
-                                    :aria-disabled="busy ? 'true' : null"
-                                    :aria-pressed="materialCategory === ''"
-                                    @click="filterMaterialCategory('')"
+                                    :aria-expanded="category.expanded"
+                                    :disabled="
+                                        busy ||
+                                        (category.id !== materialCategory &&
+                                            categoryPath.some(row => row.id === category.id))
+                                    "
+                                    :aria-label="
+                                        (category.expanded
+                                            ? 'Свернуть раздел '
+                                            : 'Раскрыть раздел ') + category.label
+                                    "
+                                    @click="toggleCatalogBranch(category)"
                                 >
-                                    Все материалы
+                                    <svg
+                                        viewBox="0 0 16 16"
+                                        width="14"
+                                        height="14"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="1.6"
+                                        aria-hidden="true"
+                                    >
+                                        <path
+                                            :d="category.expanded ? 'M4 6l4 4 4-4' : 'm6 4 4 4-4 4'"
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                        />
+                                    </svg>
                                 </button>
-                            </li>
-                            <li v-for="category in categoryOptions" :key="category.id">
+                                <span
+                                    v-else
+                                    class="catalog-tree-placeholder"
+                                    aria-hidden="true"
+                                ></span>
                                 <button
-                                    class="button button--outline"
+                                    class="button button--outline catalog-tree-name"
                                     type="button"
                                     :aria-label="category.label"
-                                    :data-depth="Math.min(category.depth, 3)"
+                                    :title="category.label"
                                     :aria-disabled="busy ? 'true' : null"
-                                    :aria-pressed="materialCategory === category.id"
+                                    :aria-pressed="!allArticles && materialCategory === category.id"
                                     @click="filterMaterialCategory(category.id)"
                                 >
-                                    {{ category.title }}
-                                    <small v-if="!category.visible">(скрыта)</small>
+                                    <svg
+                                        viewBox="0 0 24 24"
+                                        width="17"
+                                        height="17"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="1.7"
+                                        aria-hidden="true"
+                                    >
+                                        <path
+                                            d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
+                                            stroke-linejoin="round"
+                                        />
+                                    </svg>
+                                    <span
+                                        >{{ category.title
+                                        }}<small v-if="!category.visible"> (скрыта)</small
+                                        ><small v-if="category.missingParent">
+                                            (родитель недоступен)</small
+                                        ></span
+                                    >
                                 </button>
                             </li>
                         </ul>
@@ -436,11 +521,28 @@
                     <div class="material-results">
                         <label class="catalog-mobile-category"
                             >Раздел<select
-                                :value="materialCategory"
+                                aria-label="Раздел"
+                                :value="allArticles ? 'all-articles' : materialCategory"
                                 :disabled="busy"
-                                @change="filterMaterialCategory($event.target.value)"
+                                @change="
+                                    $event.target.value === 'all-articles'
+                                        ? filterAllArticles()
+                                        : filterMaterialCategory($event.target.value)
+                                "
                             >
-                                <option value="">Все материалы</option>
+                                <option value="">Корень каталога</option>
+                                <option
+                                    v-if="(capability && !hasPermission('category')) || allArticles"
+                                    value="all-articles"
+                                >
+                                    Все статьи
+                                </option>
+                                <option
+                                    v-if="materialCategory && !activeCategory"
+                                    :value="materialCategory"
+                                >
+                                    Недоступный раздел
+                                </option>
                                 <option
                                     v-for="category in categoryOptions"
                                     :key="category.id"
@@ -450,20 +552,105 @@
                                 </option>
                             </select></label
                         >
-                        <div class="catalog-location">
-                            <strong>{{
-                                activeCategory ? activeCategory.label : 'Все материалы'
-                            }}</strong
-                            ><button
-                                v-if="activeCategory"
+                        <p
+                            v-if="categoriesLoading"
+                            class="catalog-mobile-category-state muted"
+                            role="status"
+                        >
+                            Загружаем рубрики…
+                        </p>
+                        <button
+                            v-else-if="categoriesError"
+                            class="button button--outline catalog-mobile-category-state"
+                            type="button"
+                            @click="loadCategories"
+                        >
+                            Повторить загрузку рубрик
+                        </button>
+                        <nav
+                            v-if="materialCategory || allArticles"
+                            class="catalog-location"
+                            aria-label="Путь в каталоге"
+                        >
+                            <ol class="catalog-breadcrumbs">
+                                <li>
+                                    <button
+                                        v-if="materialCategory || allArticles"
+                                        type="button"
+                                        :disabled="busy"
+                                        @click="filterMaterialCategory('')"
+                                    >
+                                        Корень каталога</button
+                                    ><span v-else aria-current="page">Корень каталога</span>
+                                </li>
+                                <li v-if="allArticles">
+                                    <span aria-hidden="true">›</span
+                                    ><span aria-current="page">Все статьи</span>
+                                </li>
+                                <li v-for="category in categoryPath" :key="category.id">
+                                    <span aria-hidden="true">›</span
+                                    ><button
+                                        v-if="category.id !== materialCategory"
+                                        type="button"
+                                        :disabled="busy"
+                                        @click="filterMaterialCategory(category.id)"
+                                    >
+                                        {{ category.title }}</button
+                                    ><span v-else aria-current="page">{{ category.title }}</span>
+                                </li>
+                                <li v-if="materialCategory && !activeCategory">
+                                    <span aria-hidden="true">›</span
+                                    ><span aria-current="page">Недоступный раздел</span>
+                                </li>
+                            </ol>
+                            <button
+                                v-if="materialCategory"
                                 type="button"
-                                class="button button--outline"
+                                class="button button--outline catalog-up"
+                                aria-label="На уровень выше"
                                 :disabled="busy"
-                                @click="filterMaterialCategory(activeCategory.parentId || '')"
+                                @click="filterMaterialCategory(activeCategory?.parentId || '')"
                             >
-                                На уровень выше
+                                <span aria-hidden="true">↑</span
+                                ><span class="catalog-up-label">На уровень выше</span>
                             </button>
-                        </div>
+                        </nav>
+                        <h2 ref="catalogHeading" tabindex="-1" class="catalog-heading">
+                            {{
+                                allArticles
+                                    ? 'Все статьи'
+                                    : activeCategory
+                                    ? activeCategory.title
+                                    : materialCategory
+                                    ? 'Недоступный раздел'
+                                    : 'Корень каталога'
+                            }}
+                        </h2>
+                        <p class="catalog-description">
+                            {{
+                                allArticles
+                                    ? 'Все доступные вам статьи, включая закрытые для настройки рубрики.'
+                                    : materialCategory
+                                    ? 'Подразделы и статьи только этого раздела.'
+                                    : 'Корневые разделы и статьи без рубрики.'
+                            }}
+                        </p>
+                        <label class="catalog-mobile-status"
+                            >Статус<select
+                                aria-label="Статус материалов"
+                                :value="materialStatus"
+                                :disabled="busy"
+                                @change="filterMaterials($event.target.value)"
+                            >
+                                <option
+                                    v-for="filter in materialFilters"
+                                    :key="filter.value"
+                                    :value="filter.value"
+                                >
+                                    {{ filter.label }}
+                                </option>
+                            </select></label
+                        >
                         <div class="catalog-filters" role="group" aria-label="Статус материалов">
                             <button
                                 v-for="filter in materialFilters"
@@ -485,19 +672,40 @@
                             <li
                                 v-for="folder in childCategories"
                                 :key="folder.id"
-                                class="catalog-row"
+                                class="catalog-row catalog-card catalog-card--folder"
                             >
                                 <button
                                     type="button"
                                     class="catalog-name"
+                                    :aria-label="folder.title"
+                                    :aria-describedby="'folder-type-' + folder.id"
                                     :disabled="busy"
                                     @click="filterMaterialCategory(folder.id)"
                                 >
-                                    <span aria-hidden="true">▰</span> {{ folder.title }}
+                                    <span
+                                        class="catalog-icon catalog-icon--folder"
+                                        aria-hidden="true"
+                                        ><svg
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="1.7"
+                                        >
+                                            <path
+                                                d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
+                                                stroke-linejoin="round"
+                                            /></svg
+                                    ></span>
+                                    <span class="catalog-card-title"
+                                        >{{ folder.title
+                                        }}<small :id="'folder-type-' + folder.id"
+                                            ><span>{{
+                                                folder.visible ? 'Раздел' : 'Скрытый раздел'
+                                            }}</span>
+                                            · открывает вложенный уровень</small
+                                        ></span
+                                    >
                                 </button>
-                                <span class="catalog-badge">{{
-                                    folder.visible ? 'Раздел' : 'Скрытый раздел'
-                                }}</span>
                                 <RouterLink
                                     v-if="hasPermission('category')"
                                     class="button button--outline"
@@ -506,7 +714,7 @@
                                         query: { selected: folder.id }
                                     }"
                                     :aria-label="'Настроить раздел ' + folder.title"
-                                    >Настроить</RouterLink
+                                    >Настроить раздел</RouterLink
                                 >
                             </li>
                         </ul>
@@ -523,38 +731,79 @@
                                 v-for="row in draftRows"
                                 :key="row.publication_id"
                                 tabindex="-1"
-                                class="catalog-row"
+                                class="catalog-row catalog-card catalog-card--article"
                             >
                                 <RouterLink
                                     v-if="materialStatusLabels[row.status]"
                                     class="catalog-name"
+                                    :aria-label="row.title || 'Без названия'"
+                                    :aria-describedby="'article-type-' + row.publication_id"
                                     :to="{
                                         name: 'editor-draft',
                                         params: { uid: row.publication_id },
                                         query: materialQuery
                                     }"
                                 >
-                                    {{ row.title || 'Без названия' }}
-                                </RouterLink>
-                                <RouterLink
-                                    v-if="row.status === 'published'"
-                                    class="button button--outline"
-                                    :to="{
-                                        name: 'publication',
-                                        params: {
-                                            catName: row.category_slug || 'materials',
-                                            slug: row.slug
-                                        }
-                                    }"
-                                >
-                                    Открыть на сайте
+                                    <span
+                                        class="catalog-icon catalog-icon--article"
+                                        aria-hidden="true"
+                                        ><svg
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="1.7"
+                                        >
+                                            <path
+                                                d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 16h7"
+                                                stroke-linejoin="round"
+                                                stroke-linecap="round"
+                                            /></svg
+                                    ></span>
+                                    <span class="catalog-card-title"
+                                        >{{ row.title || 'Без названия'
+                                        }}<small :id="'article-type-' + row.publication_id"
+                                            >Статья · обновлена
+                                            <time :datetime="row.updated_at">{{
+                                                formatDate(row.updated_at)
+                                            }}</time></small
+                                        ></span
+                                    >
                                 </RouterLink>
                                 <span class="catalog-badge" :data-status="row.status">{{
                                     materialStatusLabels[row.status]
                                 }}</span>
-                                <time :datetime="row.updated_at">{{
-                                    formatDate(row.updated_at)
-                                }}</time>
+                                <div class="catalog-card-actions">
+                                    <RouterLink
+                                        class="button button--outline"
+                                        :to="{
+                                            name: 'editor-draft',
+                                            params: { uid: row.publication_id },
+                                            query: materialQuery
+                                        }"
+                                        :aria-label="
+                                            (hasPermission('write')
+                                                ? 'Редактировать статью '
+                                                : 'Открыть статью ') + (row.title || 'Без названия')
+                                        "
+                                        >{{
+                                            hasPermission('write')
+                                                ? 'Редактировать статью'
+                                                : 'Открыть статью'
+                                        }}</RouterLink
+                                    >
+                                    <RouterLink
+                                        v-if="row.status === 'published'"
+                                        class="button button--outline"
+                                        :to="{
+                                            name: 'publication',
+                                            params: {
+                                                catName: row.category_slug || 'materials',
+                                                slug: row.slug
+                                            }
+                                        }"
+                                        >Открыть на сайте</RouterLink
+                                    >
+                                </div>
                             </li>
                         </ul>
                         <button
@@ -1538,7 +1787,9 @@ import { initialDraftPayload, confirmedInitialDraft } from '@/domain/editor-init
 import {
     suggestedEditorSlug,
     catalogCategoryOptions,
-    catalogChildren
+    catalogChildren,
+    catalogTreeRows,
+    catalogBreadcrumb
 } from '@/domain/editor-catalog.mjs';
 import { editorSection } from '@/domain/editor-navigation.mjs';
 import EditorAdministration from '@/components/editor/EditorAdministration.vue';
@@ -1624,14 +1875,21 @@ const materialStatusLabels = {
 const materialStatus = ref(
     materialFilters.some(item => item.value === route.query.status) ? route.query.status : 'all'
 );
+const allArticles = ref(route.query.view === 'all-articles');
 const materialCategory = ref(
-    typeof route.query.category === 'string' && uidPattern.test(route.query.category)
+    !allArticles.value &&
+        typeof route.query.category === 'string' &&
+        uidPattern.test(route.query.category)
         ? route.query.category.toLowerCase()
         : ''
 );
 const materialQuery = computed(() => ({
     ...(materialStatus.value === 'all' ? {} : { status: materialStatus.value }),
-    ...(materialCategory.value ? { category: materialCategory.value } : {})
+    ...(allArticles.value
+        ? { view: 'all-articles' }
+        : materialCategory.value
+        ? { category: materialCategory.value }
+        : {})
 }));
 const emptyMaterials = computed(
     () =>
@@ -1648,6 +1906,8 @@ const emptyMaterials = computed(
 const draftPath = draftListPath + '/' + encodeURIComponent(props.uid);
 const draftRows = ref([]);
 const materialList = ref(null);
+const catalogHeading = ref(null);
+const collapsedCatalogBranches = ref([]);
 const materialPageNotice = ref('');
 const materialPageLoading = ref(false);
 const materialPageFailed = ref(false);
@@ -1871,8 +2131,28 @@ const activeCategory = computed(() =>
     categoryOptions.value.find(row => row.id === materialCategory.value)
 );
 const childCategories = computed(() =>
-    catalogChildren(categoryOptions.value, materialCategory.value)
+    allArticles.value ? [] : catalogChildren(categoryOptions.value, materialCategory.value)
 );
+const categoryPath = computed(() =>
+    catalogBreadcrumb(categoryOptions.value, materialCategory.value)
+);
+const treeRows = computed(() =>
+    catalogTreeRows(categoryOptions.value, collapsedCatalogBranches.value, materialCategory.value)
+);
+function toggleCatalogBranch(category) {
+    if (busy.value || !category.branch) return;
+    const next = new Set(collapsedCatalogBranches.value);
+    if (category.expanded) {
+        // Never fold away the currently selected child and its path.
+        if (
+            categoryPath.value.some(row => row.id === category.id) &&
+            category.id !== materialCategory.value
+        )
+            return;
+        next.add(category.id);
+    } else next.delete(category.id);
+    collapsedCatalogBranches.value = [...next];
+}
 const pageHeading = computed(() =>
     !listMode
         ? 'Черновик материала'
@@ -2526,9 +2806,11 @@ async function openDraft() {
 async function openDraftList(
     before = null,
     status = materialStatus.value,
-    category = materialCategory.value
+    category = materialCategory.value,
+    global = allArticles.value
 ) {
     const query = new URLSearchParams({
+        ...(global ? {} : { scope: 'direct' }),
         status,
         ...(category ? { category_id: category } : {}),
         ...(before === null ? {} : { before })
@@ -2551,6 +2833,7 @@ async function openDraftList(
                 typeof row?.publication_id !== 'string' ||
                 !uidPattern.test(row.publication_id) ||
                 typeof row.title !== 'string' ||
+                (!global && row.category_id !== (category || null)) ||
                 !Number.isSafeInteger(row.version) ||
                 row.version < 0 ||
                 typeof row.updated_at !== 'string' ||
@@ -2579,6 +2862,7 @@ async function openDraftList(
     }
     materialStatus.value = status;
     materialCategory.value = category;
+    allArticles.value = global;
     draftBefore.value = cursor;
     draftListLoaded.value = true;
     needsLogin.value = false;
@@ -2646,6 +2930,7 @@ watch([authorized, capability], ([value, verified]) => {
     categoryRequestGeneration++;
     categoriesLoading.value = false;
     categoryOptions.value = [];
+    collapsedCatalogBranches.value = [];
     categoriesError.value = '';
     if (value && verified) loadCategories();
 });
@@ -2838,15 +3123,58 @@ const loadMoreDrafts = event => {
         if (row) (row.querySelector('a') || row).focus();
     });
 };
-const applyMaterialFilters = (status, category) => {
-    if (status === materialStatus.value && category === materialCategory.value) return;
-    return execute(async () => {
-        await openDraftList(null, status, category);
-        if (authorized.value) await router.replace({ query: materialQuery.value });
-    });
+const applyMaterialFilters = (status, category, global = false) => {
+    if (
+        busy.value ||
+        (status === materialStatus.value &&
+            category === materialCategory.value &&
+            global === allArticles.value)
+    )
+        return;
+    const query = {
+        ...(status === 'all' ? {} : { status }),
+        ...(global ? { view: 'all-articles' } : category ? { category } : {})
+    };
+    return category === materialCategory.value && global === allArticles.value
+        ? router.replace({ query })
+        : router.push({ query });
 };
-const filterMaterials = status => applyMaterialFilters(status, materialCategory.value);
+const filterMaterials = status =>
+    applyMaterialFilters(status, materialCategory.value, allArticles.value);
 const filterMaterialCategory = category => applyMaterialFilters(materialStatus.value, category);
+const filterAllArticles = () => applyMaterialFilters(materialStatus.value, '', true);
+async function syncCatalogRoute(to) {
+    const status = materialFilters.some(item => item.value === to.query.status)
+        ? to.query.status
+        : 'all';
+    const global = to.query.view === 'all-articles';
+    const category =
+        !global && typeof to.query.category === 'string' && uidPattern.test(to.query.category)
+            ? to.query.category.toLowerCase()
+            : '';
+    if (
+        status === materialStatus.value &&
+        category === materialCategory.value &&
+        global === allArticles.value
+    )
+        return true;
+    if (busy.value || !authorized.value) return false;
+    const moved = category !== materialCategory.value || global !== allArticles.value;
+    await execute(() => openDraftList(null, status, category, global));
+    if (
+        !authorized.value ||
+        error.value ||
+        materialStatus.value !== status ||
+        materialCategory.value !== category ||
+        allArticles.value !== global
+    )
+        return false;
+    if (moved) {
+        await nextTick();
+        catalogHeading.value?.focus({ preventScroll: true });
+    }
+    return true;
+}
 async function openConfirmedCreation() {
     if (!confirmedCreation.value) return;
     await router.replace({
@@ -3939,13 +4267,23 @@ onBeforeRouteLeave(
             to.params.uid === confirmedCreation.value) ||
         leaveDraft()
 );
-onBeforeRouteUpdate(
-    (to, from) =>
+onBeforeRouteUpdate(async (to, from) => {
+    const allowed =
         (to.path === from.path &&
             !(from.query.mode === 'create' && to.query.mode !== 'create') &&
             !importOpen.value) ||
-        leaveDraft()
-);
+        leaveDraft();
+    if (!allowed) return false;
+    if (
+        listMode &&
+        to.name === 'editor-drafts' &&
+        to.query.mode !== 'create' &&
+        editorSection(to.query.section, capability.value?.permissions || []) === 'materials' &&
+        draftListLoaded.value
+    )
+        return syncCatalogRoute(to);
+    return true;
+});
 onBeforeUnmount(() => {
     window.clearTimeout(saveToastTimer);
     cancelDesktopQr();
@@ -4162,7 +4500,7 @@ onBeforeUnmount(() => {
 }
 @media (min-width: 760px) {
     .materials-workspace {
-        grid-template-columns: minmax(150px, 220px) minmax(0, 1fr);
+        grid-template-columns: minmax(180px, 250px) minmax(0, 1fr);
     }
 }
 .history-list button,
@@ -4281,10 +4619,47 @@ onBeforeUnmount(() => {
 .catalog-location {
     justify-content: space-between;
     margin-bottom: 8px;
+    min-width: 0;
 }
-.catalog-location strong {
-    font-size: 14px;
+.catalog-breadcrumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    font-size: 13px;
+}
+.catalog-breadcrumbs li {
+    display: flex;
+    gap: 5px;
+    align-items: baseline;
+    min-width: 0;
     overflow-wrap: anywhere;
+}
+.catalog-breadcrumbs button {
+    border: 0;
+    color: var(--color-accent-dark);
+    background: transparent;
+    padding: 4px 0;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+.catalog-breadcrumbs [aria-current='page'] {
+    font-weight: 700;
+}
+.catalog-heading {
+    font-size: 20px;
+    margin: 0 0 4px;
+    overflow-wrap: anywhere;
+}
+.catalog-description {
+    font-size: 13px;
+    color: var(--color-text-muted);
+    margin: 0 0 10px;
 }
 .catalog-filters {
     margin-bottom: 10px;
@@ -4297,43 +4672,128 @@ onBeforeUnmount(() => {
     font-weight: 750;
 }
 .material-rubrics {
-    padding: 8px;
+    padding: 10px;
     border: 1px solid var(--color-border);
     border-radius: 8px;
-    background: #ecebe6;
+    background: #f0efe9;
 }
 .material-rubrics h2 {
-    margin: 0 0 6px;
+    margin: 0 0 8px;
+    font-size: 15px;
 }
-.material-rubrics ul {
-    gap: 3px;
+.material-rubrics .catalog-all-articles {
+    min-height: 34px;
+    margin-bottom: 6px;
+    justify-content: flex-start;
+    font-size: 13px;
+}
+.material-rubrics .catalog-root {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    justify-content: flex-start;
+    margin-bottom: 6px;
+    padding: 7px;
+    min-height: 36px;
+}
+.material-rubrics .catalog-tree {
+    gap: 2px;
     max-height: calc(100vh - 220px);
     overflow-y: auto;
+    overflow-x: hidden;
+    min-height: 120px;
+    border-top: 1px solid var(--color-border);
+    padding-top: 6px;
 }
-.material-rubrics button {
+.catalog-tree-row {
+    display: grid;
+    grid-template-columns: 19px minmax(0, 1fr);
+    align-items: center;
+    min-width: 0;
+    padding-inline-start: calc(var(--tree-depth, 0) * 9px);
+}
+.catalog-tree-row[data-depth='1'] {
+    --tree-depth: 1;
+}
+.catalog-tree-row[data-depth='2'] {
+    --tree-depth: 2;
+}
+.catalog-tree-row[data-depth='3'] {
+    --tree-depth: 3;
+}
+.catalog-tree-row[data-depth='4'] {
+    --tree-depth: 4;
+}
+.catalog-tree-row[data-depth='5'] {
+    --tree-depth: 5;
+}
+.catalog-tree-row[data-depth='6'] {
+    --tree-depth: 6;
+}
+.material-rubrics .catalog-tree-toggle {
+    display: grid;
+    place-items: center;
+    min-height: 30px;
+    width: 19px;
+    border: 0;
+    background: transparent;
+    color: var(--color-text-muted);
+    cursor: pointer;
+    padding: 0;
+}
+.material-rubrics .catalog-tree-name {
+    display: flex;
+    align-items: center;
     justify-content: flex-start;
+    gap: 6px;
     border-color: transparent;
     background: transparent;
-    padding-block: 6px;
+    padding: 6px 5px;
     min-height: 34px;
+    min-width: 0;
+    font-size: 13px;
+}
+.material-rubrics .catalog-tree-name[aria-pressed='true'] {
+    background: var(--color-accent-soft);
+    border-color: var(--color-accent-dark);
+}
+.catalog-tree-name > svg,
+.catalog-root > svg {
+    flex: 0 0 auto;
+}
+.catalog-tree-name > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.material-rubrics .catalog-tree-name small {
+    font-size: 11px;
+    color: var(--color-text-muted);
 }
 .catalog-rows {
     display: grid;
-    gap: 4px;
+    gap: 7px;
     padding: 0;
-    margin: 0 0 6px;
+    margin: 0 0 8px;
     list-style: none;
 }
-.catalog-row {
+.catalog-row.catalog-card {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 6px 10px;
+    gap: 8px 10px;
     align-items: center;
     min-width: 0;
-    border-bottom: 1px solid var(--color-border);
-    padding: 6px 4px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    background: var(--color-surface, #f8f7f3);
+}
+.catalog-card--folder {
+    grid-template-columns: minmax(0, 1fr) auto !important;
 }
 .catalog-row .catalog-name {
+    display: flex;
+    align-items: center;
+    gap: 9px;
     font: inherit;
     font-weight: 650;
     text-align: start;
@@ -4341,18 +4801,48 @@ onBeforeUnmount(() => {
     background: none;
     border: 0;
     text-decoration: none;
-    padding: 5px 0;
+    padding: 0;
     overflow-wrap: anywhere;
     cursor: pointer;
     min-width: 0;
 }
-.catalog-name:hover {
+.catalog-name:hover .catalog-card-title {
     text-decoration: underline;
 }
-.catalog-row time {
+.catalog-icon {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    border-radius: 8px;
+}
+.catalog-icon svg {
+    width: 21px;
+    height: 21px;
+}
+.catalog-icon--folder {
+    background: #f2e8cc;
+    color: #80621d;
+}
+.catalog-icon--article {
+    background: #dcebe1;
+    color: #1d6149;
+}
+.catalog-card-title {
+    display: block;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.catalog-card-title small {
+    display: block;
     font-size: 12px;
+    font-weight: 400;
     color: var(--color-text-muted);
-    grid-column: 1;
+    margin-top: 3px;
+}
+.catalog-card-title time {
+    font: inherit;
 }
 .catalog-badge {
     font-size: 12px;
@@ -4360,7 +4850,7 @@ onBeforeUnmount(() => {
     border-radius: 6px;
     background: #e6e5e0;
     color: #4b5563;
-    white-space: nowrap;
+    white-space: normal;
 }
 .catalog-badge[data-status='published'] {
     background: #dcece0;
@@ -4373,11 +4863,23 @@ onBeforeUnmount(() => {
 .catalog-row .button {
     justify-self: end;
 }
+.catalog-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 5px;
+    min-width: 0;
+}
+.catalog-card-actions .button {
+    white-space: normal;
+}
 .catalog-empty {
-    padding: 14px;
+    padding: 10px 0;
     color: var(--color-text-muted);
 }
-.catalog-mobile-category {
+.catalog-mobile-category,
+.catalog-mobile-category-state,
+.catalog-mobile-status {
     display: none;
 }
 .editor-save-bar {
@@ -4405,6 +4907,34 @@ onBeforeUnmount(() => {
     margin-bottom: 10px;
 }
 @media (max-width: 980px) {
+    .catalog-filters {
+        display: none;
+    }
+    .catalog-mobile-category-state {
+        display: block;
+        margin-bottom: 8px;
+    }
+    .catalog-mobile-status {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 10px;
+    }
+    .catalog-mobile-status select {
+        min-height: 44px;
+        min-width: 0;
+    }
+    .catalog-up {
+        min-width: 44px;
+        min-height: 44px;
+    }
+    .catalog-up-label {
+        display: none;
+    }
+    .catalog-location {
+        gap: 4px;
+    }
     .catalog-mobile-category {
         display: grid;
         gap: 4px;
@@ -4416,29 +4946,30 @@ onBeforeUnmount(() => {
     .catalog-panel .materials-workspace {
         grid-template-columns: minmax(0, 1fr);
     }
-    .catalog-row {
-        grid-template-columns: minmax(0, 1fr) auto;
+    .catalog-row.catalog-card {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 7px;
+        padding: 8px;
+    }
+    .catalog-card--folder {
+        grid-template-columns: minmax(0, 1fr) !important;
     }
     .catalog-row .catalog-name {
         min-height: 44px;
-        display: flex;
-        align-items: center;
     }
-    .catalog-row .button {
-        grid-column: 2;
-        grid-row: auto;
-    }
-    .catalog-folders .catalog-row .button {
-        grid-column: 2;
-        grid-row: 1 / span 2;
-    }
-    .catalog-folders .catalog-badge {
-        grid-column: 1;
-        grid-row: 2;
+    .catalog-row .catalog-badge {
         justify-self: start;
     }
-    .catalog-row time {
-        grid-column: 1;
+    .catalog-card-actions {
+        justify-content: flex-start;
+    }
+    .catalog-row .button,
+    .catalog-breadcrumbs button {
+        min-height: 44px;
+        justify-self: start;
+    }
+    .catalog-card-actions .button {
+        padding-inline: 8px;
     }
     .draft-heading h1 {
         font-size: 24px;

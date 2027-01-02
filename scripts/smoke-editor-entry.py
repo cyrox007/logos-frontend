@@ -7,7 +7,7 @@ import ssl
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -32,7 +32,8 @@ def check(origin, editor, observed):
                     editor_requests.append((req.method,path))
                     if not authorized: route.continue_();return
                     def reply(data,status=200): route.fulfill(status=status,json=data,headers={'Cache-Control':'no-store'})
-                    if path=='/api/editor/materials':reply({'items':[{'publication_id':UID,'title':'Учебная глава','version':1,'updated_at':public_smoke.STAMP,'status':'draft'}],'next_before':None})
+                    if path=='/api/editor/materials':
+                        query=parse_qs(urlsplit(req.url).query);direct=query.get('scope')==['direct'];category=query.get('category_id',[None])[0];reply({'items':[{'publication_id':UID,'title':'Учебная глава','version':1,'updated_at':public_smoke.STAMP,'status':'draft',**({'category_id':draft['category_id']} if direct else {})}] if not direct or draft['category_id']==category else [],'next_before':None})
                     elif path=='/api/editor/categories':reply({'items':[public_smoke.CATEGORY]})
                     elif path=='/api/editor/me':reply({'uid':UID,'role':'admin','permissions':['read','write','publish','category','users']})
                     elif path=='/api/editor/drafts/'+UID:reply(draft)
