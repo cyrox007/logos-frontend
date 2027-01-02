@@ -189,6 +189,10 @@ jobs:
         if: matrix.editor == '1'
         run: python scripts/smoke-docx-article-package.py --dist dist --port 19473
 
+      - name: Проверить приватный бинарный DOCX заметки (M13.5.7)
+        if: matrix.editor == '1'
+        run: python scripts/smoke-docx-note-package.py --dist dist --port 19473
+
       - name: Проверить изменение адреса входа из настроек редакции
         if: matrix.editor == '1'
         run: python scripts/smoke-entry-setting.py --dist dist --port 19473

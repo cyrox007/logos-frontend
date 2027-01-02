@@ -213,11 +213,15 @@ export async function openNoteKit(list) {
         }
         const supported =
             meta.target === 'note' &&
-            ['txt', 'html', 'markdown'].includes(meta.source_format) &&
+            FORMATS.includes(meta.source_format) &&
+            (meta.source_format !== 'docx' ||
+                (meta.canonical_format === 'html' &&
+                    meta.conversion?.parser === 'logos-offline-docx/1' &&
+                    meta.conversion.target === 'note')) &&
             meta.media.length === 0 &&
             meta.image_refs.length === 0 &&
             declared.images.length === 0 &&
-            size(meta.original_size, 131072) &&
+            size(meta.original_size, meta.source_format === 'docx' ? DOCX_SOURCE_LIMIT : 131072) &&
             size(meta.canonical_size, 131072);
         const articleSupported =
             meta.target === 'publication-draft' &&
@@ -255,7 +259,7 @@ export async function loadNoteKitUnit(kit, key) {
     const { meta } = item;
     const original = await readFile(
         kit.files.get(item.originalPath),
-        131072,
+        item.format === 'docx' ? DOCX_SOURCE_LIMIT : 131072,
         meta.original_size,
         meta.original_sha256
     );
@@ -265,6 +269,30 @@ export async function loadNoteKitUnit(kit, key) {
         meta.canonical_size,
         meta.canonical_sha256
     );
+    if (item.format === 'docx') {
+        require(meta.conversion?.parser === 'logos-offline-docx/1' &&
+            meta.conversion.target === 'note' &&
+            meta.canonical_format === 'html' &&
+            Array.isArray(meta.conversion.media) &&
+            !meta.conversion.media.length &&
+            Array.isArray(meta.conversion.image_refs) &&
+            !meta.conversion.image_refs.length &&
+            decode(canonical).trim());
+        return {
+            key,
+            title: meta.title,
+            identity: meta.identity,
+            raw: '',
+            format: 'docx',
+            sourceSha: meta.original_sha256,
+            canonicalSha: meta.canonical_sha256,
+            conversionSha: await importFingerprint(meta.conversion),
+            native: meta.conversion,
+            originalSize: meta.original_size,
+            name: meta.original_file,
+            docxFile: new File([original], meta.original_file, { type: DOCX_MIME })
+        };
+    }
     const raw = decode(original);
     require(raw.trim() && (await checksum(new TextEncoder().encode(raw))) === meta.original_sha256);
     if (item.format === 'markdown') {
