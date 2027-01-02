@@ -15,7 +15,7 @@ ENTRY='/staff-logos';API='/api/editor/researches'
 
 
 def check(browser,origin,width):
-    owner,other,rid=str(uuid4()),str(uuid4()),str(uuid4());actor=owner;errors=[];external=[];writes=[];damage=width==390
+    owner,other,rid=str(uuid4()),str(uuid4()),str(uuid4());actor=owner;role_state="admin";hide_foreign=False;errors=[];external=[];writes=[];damage=width==390
     research={'id':rid,'title':'Стендовое исследование','initial_intent':'Замысел','subject':'','motivation':'','overview':'','next_action':'','readiness':'','type_id':None,'priority':None,'status':'idea','previous_status':None,'version':1,'created_at':public_smoke.STAMP,'updated_at':public_smoke.STAMP}
     targets={kind:{'id':str(uuid4()),'label':label} for kind,label in [('work','Произведение fixture'),('publication','Материал fixture'),('note','Заметка fixture'),('research','Другое исследование fixture')]}
     state={'research_id':rid,'version':0,'items':[],'last_change':None};ctx=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
@@ -25,7 +25,7 @@ def check(browser,origin,width):
         if not req.url.startswith(origin+'/'):external.append(req.resource_type);route.abort();return
         if not path.startswith('/api/editor/'):route.continue_();return
         def reply(data,status=200):route.fulfill(status=status,json=data,headers={'Cache-Control':'no-store'})
-        if path=='/api/editor/me':reply({'uid':actor,'role':'author','permissions':['read','write','create']});return
+        if path=='/api/editor/me':reply({'uid':actor,'role':role_state,'permissions':['read','write','create']});return
         if path in ('/api/editor/materials','/api/editor/categories'):reply({'items':[],'next_before':None});return
         if not path.startswith(API):reply({},404);return
         assert req.headers.get('x-logos-research-actor')==owner
@@ -33,8 +33,10 @@ def check(browser,origin,width):
         if path==API and req.method=='GET':reply({'items':[{**research,'label':research['title']}],'before':None});return
         if path==API+'/types':reply({'items':[],'next_before':None});return
         if path==API+'/'+rid and req.method=='GET':reply(research);return
-        if path==API+'/'+rid+'/link-options':reply({'items':[targets[parse_qs(parsed.query)['kind'][0]]],'before':None});return
-        if path==API+'/'+rid+'/links' and req.method=='GET':reply(state);return
+        if path==API+'/'+rid+'/link-options':
+            k=parse_qs(parsed.query)['kind'][0];reply({'items':[] if hide_foreign and k=='publication' else [targets[k]],'before':None});return
+        if path==API+'/'+rid+'/links' and req.method=='GET':
+            reply({**state,'items':[x for x in state['items'] if not (hide_foreign and x['kind']=='publication')]});return
         if path==API+'/'+rid+'/links' and req.method=='PUT':
             value=req.post_data_json;writes.append(value)
             if value['expected_version']!=state['version']:reply({},409);return
@@ -45,18 +47,30 @@ def check(browser,origin,width):
             if damage:damage=False;reply({});return
             reply(state);return
         reply({},404)
-    ctx.route('**/*',intercept);p=ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.on('dialog',lambda d:d.accept())
+    ctx.route('**/*',intercept);p=ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)));dialogs=[];p.on('dialog',lambda d:(dialogs.append(d.type),d.dismiss()))
     try:
         p.goto(origin+ENTRY+'?section=research');p.get_by_role('button',name=research['title'],exact=False).click();panel=p.locator('.research-links');expect(panel.get_by_role('heading',name='Связанные материалы')).to_be_visible();expect(panel.get_by_text('Связей пока нет.',exact=True)).to_be_visible();panel.get_by_text('Добавить связь',exact=True).click()
         def select(kind,role,locator):
             panel.get_by_label('Тип материала').select_option(kind);panel.get_by_label('Существующий материал').select_option(targets[kind]['id']);panel.get_by_label('Назначение связи').select_option(role);panel.get_by_label('Глава / часть / локатор (личная пометка)').fill(locator)
-        select('work','primary','Приватная глава');panel.get_by_role('button',name='Связать',exact=True).click()
+        select('work','primary','Приватная глава')
+        p.get_by_role('button',name='К списку',exact=True).click();assert dialogs
+        expect(panel.get_by_label('Глава / часть / локатор (личная пометка)')).to_have_value('Приватная глава')
+        n=len(dialogs);p.get_by_role('navigation',name='Разделы редакции').get_by_role('button',name='Заметки').click();assert len(dialogs)==n+1
+        expect(panel.get_by_label('Глава / часть / локатор (личная пометка)')).to_have_value('Приватная глава')
+        assert p.evaluate("()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented}")
+        panel.get_by_role('button',name='Связать',exact=True).click()
         if width==390:
-            expect(panel.get_by_role('button',name='Проверить и повторить связь')).to_be_visible();expect(panel.get_by_label('Глава / часть / локатор (личная пометка)')).to_have_value('Приватная глава');expect(panel.get_by_text('Связи сохранены.',exact=True)).to_have_count(0);panel.get_by_role('button',name='Проверить и повторить связь').click();assert len(writes)==2 and writes[0]==writes[1]
-        expect(panel.get_by_text(targets['work']['label'],exact=True)).to_be_visible();assert panel.get_by_label('Существующий материал').locator(f'option[value="{targets["work"]["id"]}"]').count()==0
+            expect(panel.get_by_role('button',name='Проверить и повторить связь')).to_be_visible();expect(panel.get_by_label('Глава / часть / локатор (личная пометка)')).to_have_value('Приватная глава');expect(panel.get_by_text('Связи сохранены.',exact=True)).to_have_count(0);panel.get_by_role('button',name='Проверить и повторить связь').click();expect(panel.get_by_role('button',name='Проверить и повторить связь')).to_have_count(0);assert len(writes)==2 and writes[0]==writes[1]
+        expect(panel.get_by_text(targets['work']['label'],exact=True)).to_be_visible();expect(panel.get_by_label('Глава / часть / локатор (личная пометка)')).to_have_value('');assert panel.get_by_label('Существующий материал').locator(f'option[value="{targets["work"]["id"]}"]').count()==0
         for kind,role in [('note','evidence'),('publication','reference'),('research','continues')]:
             select(kind,role,'Личная связь');panel.get_by_role('button',name='Связать',exact=True).click();expect(panel.get_by_text(targets[kind]['label'],exact=True)).to_be_visible()
         assert p.evaluate('document.documentElement.scrollWidth <= innerWidth+1');panel.get_by_role('button',name='Удалить связь: '+targets['work']['label']).click();expect(panel.get_by_text(targets['work']['label'],exact=True)).to_have_count(0);assert state['version']==5 and len(state['items'])==3
+        panel.get_by_label('Тип материала').select_option('publication')
+        expect(panel.get_by_text(targets['publication']['label'],exact=True)).to_be_visible()
+        hide_foreign=True;role_state='author';panel.get_by_role('button',name='Обновить связи').click()
+        expect(panel.get_by_text(targets['publication']['label'],exact=True)).to_have_count(0)
+        expect(panel.get_by_label('Существующий материал')).to_be_visible()
+        assert panel.get_by_label('Существующий материал').locator(f'option[value="{targets["publication"]["id"]}"]').count()==0
         # Already loaded options remain stale after account change; actor check
         # must retire the form, not write as the other account.
         actor=owner;select('work','primary','Старая форма');actor=other;panel.get_by_role('button',name='Связать',exact=True).click();expect(p.get_by_role('heading',name='Исследования',exact=True)).not_to_be_visible();assert state['version']==5
