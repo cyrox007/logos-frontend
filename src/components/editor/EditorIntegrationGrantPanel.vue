@@ -23,7 +23,13 @@
                     class="integration-grants__fields"
                     :disabled="busy || !!secret || unknown"
                 >
-                    <legend>Новое разрешение</legend>
+                    <legend>
+                        {{
+                            pending
+                                ? 'Прежняя попытка (параметры зафиксированы)'
+                                : 'Новое разрешение'
+                        }}
+                    </legend>
                     <label
                         >Доступ
                         <select v-model="mode" aria-label="Доступ" @change="confirmed = false">
@@ -56,6 +62,33 @@
                         Выдать доступ
                     </button>
                 </fieldset>
+                <section v-if="pending" aria-label="Параметры прежней попытки">
+                    <p>
+                        <strong>Зафиксированное разрешение:</strong>
+                        {{
+                            pending.mode === 'drafts'
+                                ? 'Чтение и сохранение своих черновиков'
+                                : 'Чтение своих черновиков и рубрик'
+                        }}
+                        ·
+                        {{
+                            pending.hours === 1
+                                ? '1 час'
+                                : pending.hours === 4
+                                ? '4 часа'
+                                : '24 часа'
+                        }}
+                    </p>
+                    <p>
+                        Действует до
+                        <time :datetime="pending.expires_at"
+                            >{{ formatDate(pending.expires_at) }} ({{
+                                pending.expires_at
+                            }}
+                            UTC)</time
+                        >. Повтор не меняет права или срок.
+                    </p>
+                </section>
                 <p v-if="unknown && !retryReady && !lostGrant" role="status">
                     Сначала обновите список. Если разрешение создано, но ключ не получен, отзовите
                     его перед повторной выдачей.
@@ -339,12 +372,18 @@ function readPointer() {
     if (!validAttempt(value)) throw Error();
     return value;
 }
+function restoreAttempt(packet) {
+    pending.value = packet;
+    mode.value = packet.mode;
+    hours.value = packet.hours;
+    confirmed.value = false;
+}
 function remember(packet) {
     // Persist only the frozen request UUID/scopes/expiry, never the token.
     // Fail closed if recovery metadata cannot be saved before a POST.
     const existing = readPointer();
     if (existing && !sameAttempt(existing, packet)) {
-        if (!pending.value) pending.value = existing;
+        if (!pending.value) restoreAttempt(existing);
         unknown.value = true;
         retryReady.value = false;
         throw Error();
@@ -352,7 +391,7 @@ function remember(packet) {
     localStorage.setItem(storageKey(owner), JSON.stringify(packet));
     const checked = readPointer();
     if (!checked || !sameAttempt(checked, packet)) throw Error();
-    pending.value = packet;
+    restoreAttempt(packet);
 }
 function clearPointer() {
     const packet = pending.value;
@@ -391,13 +430,14 @@ function reconcile(body) {
             'Не удалось прочитать указатель. Выдача недоступна, существующие разрешения можно отозвать.';
         return;
     }
-    if (stored && !pending.value) pending.value = stored;
+    if (stored && !pending.value) restoreAttempt(stored);
     if (!pending.value) {
         unknown.value = false;
         return;
     }
-    const original = pending.value,
-        found = items.value.find(i => i.request_id === original.request_id);
+    const original = pending.value;
+    restoreAttempt(original);
+    const found = items.value.find(i => i.request_id === original.request_id);
     if (found) {
         if (found.revoked || found.expired) {
             try {

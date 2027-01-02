@@ -1,7 +1,7 @@
 <template>
     <aside
         class="article-aside"
-        :class="{ 'has-open-bookmarks': bookmarksExpanded }"
+        :class="{ 'has-open-bookmarks': bookmarksExpanded, 'has-open-toc': expanded }"
         aria-label="Навигация по материалу"
     >
         <ArticleReadingTools
@@ -11,6 +11,7 @@
             :total="bookmarkTotal"
             :message="bookmarkMessage"
             @toggle="toggleBookmarks"
+            @close="bookmarksExpanded = false"
             @add="$emit('bookmark-add')"
             @jump="jumpBookmark"
             @remove="$emit('bookmark-remove', $event)"

@@ -59,8 +59,8 @@ def check(browser,origin,width):
         page.get_by_role('tab',name='Редакция',exact=True).click();return page.get_by_role('button',name='Внешний помощник (Sites)',exact=True)
     def open_panel():
         section().click();panel=page.locator('#sites-grant-panel');expect(panel).to_be_visible();return panel
-    def issue(panel,mode='drafts'):
-        panel.get_by_label('Доступ',exact=True).select_option(mode);panel.get_by_label('Срок действия').select_option('1');panel.get_by_role('checkbox').check();panel.get_by_role('button',name='Выдать доступ').click()
+    def issue(panel,mode='drafts',hours='1'):
+        panel.get_by_label('Доступ',exact=True).select_option(mode);panel.get_by_label('Срок действия').select_option(hours);panel.get_by_role('checkbox').check();panel.get_by_role('button',name='Выдать доступ').click()
     try:
         page.goto(origin+ENTRY+'/settings');expect(page.get_by_role('heading',name='Настройки сайта')).to_be_visible();section();assert not seen
         panel=open_panel();expect(panel.get_by_text('Подключение пока выключено на сервере.')).to_be_visible();expect(panel.get_by_role('button',name='Выдать доступ')).to_have_count(0);assert not writes
@@ -72,7 +72,7 @@ def check(browser,origin,width):
         panel.get_by_role('button',name='Отозвать').click();expect(panel.get_by_text('Разрешение отозвано.')).to_be_visible();assert items[UID][0]['revoked'] and len(writes)==2
         # Red regression: commit then lose proxy response (all 5xx and malformed success).
         for fault in (502,503,504,'network','malformed'):
-            state['fail']=fault;before=len(writes);count=len(items[UID]);issue(panel,'read')
+            state['fail']=fault;before=len(writes);count=len(items[UID]);issue(panel,'drafts','24') if fault==502 else issue(panel,'read')
             expect(panel.get_by_role('alert')).to_be_visible();expect(panel.get_by_role('button',name='Выдать доступ')).to_be_disabled();assert len(writes)==before+1 and len(items[UID])==count+1
             stored=page.evaluate("actor=>JSON.parse(localStorage.getItem('logos.sites-grant.issue.v1.'+actor))",UID);assert stored==writes[-1][2] and set(stored)=={'request_id','mode','hours','expires_at','confirm'}
             assert KEY not in page.content();expect(panel.get_by_label('Ключ подключения')).to_have_count(0)
@@ -80,12 +80,13 @@ def check(browser,origin,width):
                 state['list_fail']=True;panel.get_by_role('button',name='Обновить список').click();expect(panel.get_by_role('button',name='Выдать доступ')).to_have_count(0);assert len(writes)==before+1;state['list_fail']=False
                 # Fresh page with only owner-scoped pointer: no automatic issue.
                 page.reload();panel=open_panel()
+                expect(panel.get_by_label('Доступ',exact=True)).to_have_value('drafts');expect(panel.get_by_label('Срок действия')).to_have_value('24');summary=panel.get_by_role('region',name='Параметры прежней попытки');expect(summary).to_contain_text('Чтение и сохранение своих черновиков');expect(summary).to_contain_text('24 часа');expect(summary).to_contain_text(stored['expires_at'])
             else:panel.get_by_role('button',name='Обновить список').click()
             expect(panel.get_by_text('Разрешение уже создано; ключ не восстанавливается.',exact=False)).to_be_visible();expect(panel.get_by_role('button',name='Выдать доступ')).to_be_disabled();expect(panel.get_by_role('button',name='Повторить ту же выдачу')).to_have_count(0);assert len(writes)==before+1
             panel.get_by_role('button',name='Отозвать').click();expect(panel.get_by_text('Разрешение отозвано.')).to_be_visible();assert items[UID][0]['revoked'];assert page.evaluate("actor=>localStorage.getItem('logos.sites-grant.issue.v1.'+actor)",UID) is None
         # First dispatch lost before commit; authoritative list absent permits same UUID only.
-        state['fail']='pre';before=len(writes);count=len(items[UID]);issue(panel,'read');expect(panel.get_by_text('Ответ потерян.',exact=False)).to_be_visible();packet=deepcopy(writes[-1][2]);assert len(items[UID])==count
-        panel.get_by_role('button',name='Обновить список').click();expect(panel.get_by_role('button',name='Повторить ту же выдачу')).to_be_enabled();expect(panel.get_by_role('button',name='Выдать доступ')).to_be_disabled()
+        state['fail']='pre';before=len(writes);count=len(items[UID]);issue(panel,'drafts','24');expect(panel.get_by_text('Ответ потерян.',exact=False)).to_be_visible();packet=deepcopy(writes[-1][2]);assert len(items[UID])==count
+        page.reload();panel=open_panel();expect(panel.get_by_role('button',name='Повторить ту же выдачу')).to_be_enabled();expect(panel.get_by_role('button',name='Выдать доступ')).to_be_disabled();expect(panel.get_by_label('Доступ',exact=True)).to_have_value('drafts');expect(panel.get_by_label('Срок действия')).to_have_value('24');summary=panel.get_by_role('region',name='Параметры прежней попытки');expect(summary).to_contain_text('Чтение и сохранение своих черновиков');expect(summary).to_contain_text('24 часа');expect(summary).to_contain_text(packet['expires_at'])
         # Original in-flight request commits after list snapshot; exact retry returns metadata only.
         item={'id':str(uuid4()),'client':'sites-personal','request_id':packet['request_id'],'mode':packet['mode'],'hours':packet['hours'],'created_at':'2027-01-02T09:00:00.000Z','expires_at':packet['expires_at'],'revoked':False,'expired':False,'calls_remaining':300};items[UID].insert(0,item)
         panel.get_by_role('button',name='Повторить ту же выдачу').click();expect(panel.get_by_text('Разрешение уже создано; ключ не восстанавливается.',exact=False)).to_be_visible();assert len(writes)==before+2 and writes[-1][2]==packet and len(items[UID])==count+1 and KEY not in page.content();expect(panel.get_by_label('Ключ подключения')).to_have_count(0)
@@ -99,7 +100,7 @@ def check(browser,origin,width):
         state['actor']=OTHER;before=len(writes);issue(panel);expect(panel.get_by_text('Учётная запись или полномочия изменились.',exact=False)).to_be_visible();assert len(writes)==before and KEY not in page.content()
         section().click();panel=open_panel();expect(panel.get_by_text('Разрешений пока нет.')).to_be_visible()
         # Switch after final /me before mutation: frozen A header rejected by B.
-        state['actor']=UID;section().click();panel=open_panel();expect(panel.get_by_text('Чтение и черновики',exact=True)).to_be_visible();state['switch_me']=3;before=len(writes);issue(panel);expect(panel.get_by_text('Учётная запись или полномочия изменились.',exact=False)).to_be_visible();assert len(writes)==before and seen[-1][2]==UID
+        state['actor']=UID;section().click();panel=open_panel();expect(panel.get_by_text('Чтение и черновики',exact=True)).to_have_count(3);state['switch_me']=3;before=len(writes);issue(panel);expect(panel.get_by_text('Учётная запись или полномочия изменились.',exact=False)).to_be_visible();assert len(writes)==before and seen[-1][2]==UID
         assert not external and not errors,(external,errors);assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
         print(f'PASS AI09 grant UI {width}: off gate, explicit scoped issue, one-time secret, no secret storage, 502/503/504+lost/malformed ACK, durable pointer, exact UUID replay, revoke, frozen actor races')
     finally:ctx.close()
