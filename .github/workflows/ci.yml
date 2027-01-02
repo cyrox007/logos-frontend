@@ -153,6 +153,10 @@ jobs:
         if: matrix.editor == '1'
         run: python scripts/smoke-workspace.py --dist dist --port 19473
 
+      - name: Проверить перенос фрагмента из заметки (M09)
+        if: matrix.editor == '1'
+        run: python scripts/smoke-note-transfer.py --dist dist --port 19473
+
       - name: Проверить изменение адреса входа из настроек редакции
         if: matrix.editor == '1'
         run: python scripts/smoke-entry-setting.py --dist dist --port 19473
