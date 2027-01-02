@@ -251,7 +251,7 @@
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import ResearchPrivateAttachments from './ResearchPrivateAttachments.vue';
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router';
 import VisualArticleEditor from '@/components/article/VisualArticleEditor.vue';
 import { prepareEditorHtml } from '@/domain/editor-html.mjs';
 import {
@@ -268,6 +268,7 @@ const props = defineProps({
 });
 const emit = defineEmits(['session-expired', 'dirty']);
 const base = '/api/editor/notes';
+const route = useRoute();
 const states = { active: 'Входящие', archived: 'Архив', trashed: 'Корзина' };
 const provenance = {
     author: 'Авторская мысль',
@@ -302,7 +303,11 @@ const form = ref(null),
     current = ref(null),
     rows = ref([]),
     before = ref(null),
-    filter = ref('active'),
+    filter = ref(
+        ['active', 'archived', 'trashed'].includes(route.query.note_status)
+            ? route.query.note_status
+            : 'active'
+    ),
     pending = ref(null),
     busy = ref(false),
     error = ref(''),

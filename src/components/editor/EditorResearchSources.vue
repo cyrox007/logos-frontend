@@ -46,8 +46,8 @@
                 Загрузить актуальные поля
             </button>
         </div>
-        <details @toggle="openPanel">
-            <summary>Источники исследования</summary>
+        <details :open="!researchId" @toggle="openPanel">
+            <summary>{{ researchId ? 'Источники исследования' : 'Каталог источников' }}</summary>
             <button
                 type="button"
                 class="button button--outline"
@@ -56,7 +56,7 @@
             >
                 Обновить источники
             </button>
-            <ul>
+            <ul v-if="researchId">
                 <li v-for="use in uses" :key="use.id">
                     {{ use.source_snapshot.description }} · версия {{ use.source_version }} ·
                     {{ verifications[use.verification] }}
@@ -71,7 +71,7 @@
                 </li>
             </ul>
             <button
-                v-if="useBefore"
+                v-if="researchId && useBefore"
                 type="button"
                 class="button button--outline"
                 :disabled="busy || !!pending"
@@ -174,7 +174,7 @@
                     Редактировать источник
                 </button>
                 <button
-                    v-if="editable && !useDraft && !parentArchived"
+                    v-if="researchId && editable && !useDraft && !parentArchived"
                     type="button"
                     class="button button--primary"
                     :disabled="busy || !!pending"
@@ -303,6 +303,7 @@
             </button>
         </details>
         <ResearchPrivateAttachments
+            v-if="researchId"
             :actor="actor"
             kind="research"
             :uid="researchId"
@@ -314,11 +315,12 @@
     </section>
 </template>
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, onBeforeUnmount, onMounted } from 'vue';
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import ResearchPrivateAttachments from './ResearchPrivateAttachments.vue';
 const props = defineProps({
     actor: { type: String, required: true },
-    researchId: { type: String, required: true },
+    researchId: { type: String, default: null },
     editable: Boolean,
     canCreate: Boolean
 });
@@ -595,7 +597,7 @@ const sourceListOk = s =>
 function refresh() {
     return work(async () => {
         await page(base, false, sources, sourceBefore, sourceListOk);
-        await page(useBase, false, uses, useBefore, useOk);
+        if (props.researchId) await page(useBase, false, uses, useBefore, useOk);
         loaded = true;
     });
 }
@@ -934,7 +936,29 @@ function submit() {
         notice.value = 'Сохранено.';
     });
 }
+function leaveGlobal() {
+    return (
+        !!props.researchId ||
+        (!working.value &&
+            (!dirty.value || window.confirm('Отменить несохранённые данные источника?')))
+    );
+}
+onBeforeRouteLeave(leaveGlobal);
+onBeforeRouteUpdate(leaveGlobal);
+function unload(e) {
+    if (!props.researchId && (dirty.value || working.value)) {
+        e.preventDefault();
+        e.returnValue = '';
+    }
+}
+onMounted(() => {
+    if (!props.researchId) {
+        window.addEventListener('beforeunload', unload);
+        if (!loaded) void refresh();
+    }
+});
 onBeforeUnmount(() => {
+    window.removeEventListener('beforeunload', unload);
     alive = false;
     controller.abort();
     emit('dirty', false);
