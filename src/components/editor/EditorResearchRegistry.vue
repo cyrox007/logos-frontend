@@ -194,7 +194,9 @@
                             !pending &&
                             !linkDirty &&
                             !sourceDirty &&
-                            !sourceWorking
+                            !sourceWorking &&
+                            !claimWorking &&
+                            !claimDirty
                         "
                         type="button"
                         class="button button--outline"
@@ -224,6 +226,16 @@
                 :editable="canWrite && current.status !== 'archived' && !changed && !pending"
                 @session-expired="$emit('session-expired')"
                 @working="methodWorking = $event"
+            />
+            <EditorResearchClaims
+                v-if="current"
+                :key="'claims:' + current.id"
+                :actor="actor"
+                :research-id="current.id"
+                :editable="canWrite && current.status !== 'archived' && !changed && !pending"
+                @session-expired="$emit('session-expired')"
+                @working="claimWorking = $event"
+                @dirty="claimDirty = $event"
             />
             <EditorResearchSources
                 v-if="current"
@@ -286,6 +298,7 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import EditorResearchClaims from '@/components/editor/EditorResearchClaims.vue';
 import EditorResearchSources from '@/components/editor/EditorResearchSources.vue';
 import EditorResearchLinks from '@/components/editor/EditorResearchLinks.vue';
 import EditorResearchMethodology from '@/components/editor/EditorResearchMethodology.vue';
@@ -382,13 +395,17 @@ const linkWorking = ref(false),
     linkDirty = ref(false);
 const methodWorking = ref(false),
     sourceWorking = ref(false),
-    sourceDirty = ref(false);
+    sourceDirty = ref(false),
+    claimWorking = ref(false),
+    claimDirty = ref(false);
 const dirty = computed(
     () =>
         changed.value ||
         linkDirty.value ||
         sourceDirty.value ||
         sourceWorking.value ||
+        claimWorking.value ||
+        claimDirty.value ||
         !!pending.value ||
         linkWorking.value ||
         methodWorking.value ||
@@ -542,7 +559,8 @@ function confirmLeave() {
         !linkWorking.value &&
         !methodWorking.value &&
         !sourceWorking.value &&
-        (!(changed.value || linkDirty.value || sourceDirty.value) ||
+        !claimWorking.value &&
+        (!(changed.value || linkDirty.value || sourceDirty.value || claimDirty.value) ||
             window.confirm('Отменить несохранённые изменения исследования?'))
     );
 }
@@ -585,6 +603,8 @@ function lifecycle() {
         linkDirty.value ||
         sourceDirty.value ||
         sourceWorking.value ||
+        claimWorking.value ||
+        claimDirty.value ||
         pending.value ||
         !canWrite.value
     )

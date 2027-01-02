@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master, feat/editor-draft-workspace, feature/editor-category-form, feat/configurable-editor-entry, fix/compact-editor-list-first, feature/visual-html-editor, 'feat/author-workshop-*']
+    branches: [master, feat/editor-draft-workspace, feature/editor-category-form, feat/configurable-editor-entry, fix/compact-editor-list-first, feature/visual-html-editor, 'feat/author-workshop-*', feat/ai09-sites-grants-ui]
   workflow_dispatch:
 
 permissions:
@@ -144,6 +144,10 @@ jobs:
       - name: Проверить приватные источники и свидетельства (M06)
         if: matrix.editor == '1'
         run: python scripts/smoke-research-sources.py --dist dist --port 19473
+
+      - name: Проверить рабочий план и гипотезы (M07)
+        if: matrix.editor == '1'
+        run: python scripts/smoke-research-claims.py --dist dist --port 19473
 
       - name: Проверить изменение адреса входа из настроек редакции
         if: matrix.editor == '1'
