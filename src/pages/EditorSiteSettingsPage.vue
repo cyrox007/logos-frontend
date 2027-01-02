@@ -383,6 +383,10 @@
                             ><input v-model="values.editorial_review_required" type="checkbox" />
                             Обязательная редакционная проверка</label
                         >
+                        <EditorIntegrationGrantPanel
+                            v-if="activeTab === 'editorial'"
+                            @session-changed="editorShell?.invalidate()"
+                        />
                     </section>
                     <button type="submit" class="button button--primary" :disabled="busy">
                         Сохранить настройки
@@ -510,6 +514,7 @@
 <script setup>
 import EditorShell from '@/components/editor/EditorShell.vue';
 import EditorTabs from '@/components/editor/EditorTabs.vue';
+import EditorIntegrationGrantPanel from '@/components/editor/EditorIntegrationGrantPanel.vue';
 import { firstInvalidField, editorValidationMessage } from '@/domain/editor-form-validation.mjs';
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';

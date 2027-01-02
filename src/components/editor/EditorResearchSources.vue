@@ -7,6 +7,25 @@
         </p>
         <p v-if="error" role="alert">{{ error }}</p>
         <p v-if="notice" role="status">{{ notice }}</p>
+        <div v-if="conflict" role="alert">
+            <p>Запись изменена. Актуальная версия {{ conflict.row.version }}. Ваш ввод сохранён.</p>
+            <button
+                type="button"
+                class="button button--outline"
+                :disabled="busy || !editable"
+                @click="resolveConflict(false)"
+            >
+                Продолжить с моим вводом
+            </button>
+            <button
+                type="button"
+                class="button button--outline"
+                :disabled="busy || !editable"
+                @click="resolveConflict(true)"
+            >
+                Загрузить актуальные поля
+            </button>
+        </div>
         <details :open="!researchId" @toggle="openPanel">
             <summary>{{ researchId ? 'Источники исследования' : 'Каталог источников' }}</summary>
             <button
@@ -106,7 +125,7 @@
                     <button
                         type="button"
                         class="button button--primary"
-                        :disabled="!sourceDraft.description.trim()"
+                        :disabled="!!conflict || !sourceDraft.description.trim()"
                         @click="saveSource"
                     >
                         Сохранить источник
@@ -240,7 +259,12 @@
                     >
                         Ещё заметки
                     </button>
-                    <button type="button" class="button button--primary" @click="saveUse">
+                    <button
+                        type="button"
+                        class="button button--primary"
+                        :disabled="!!conflict"
+                        @click="saveUse"
+                    >
                         Сохранить свидетельство
                     </button>
                     <button type="button" class="button button--outline" @click="cancelUse">
@@ -376,6 +400,7 @@ const base = '/api/editor/research-sources',
     useBase = '/api/editor/researches/' + props.researchId + '/sources';
 const busy = ref(false),
     pending = ref(null),
+    conflict = ref(null),
     error = ref(''),
     notice = ref(''),
     sources = ref([]),
@@ -589,13 +614,15 @@ function startEditSource() {
     sourceDraft.value = sourceValues(currentSource.value);
 }
 function cancelSource() {
+    if (conflict.value) return resolveConflict(true);
     if (window.confirm('Отменить несохранённые поля источника?')) sourceDraft.value = null;
 }
 function sourceFormFields() {
     return Object.fromEntries(Object.entries(sourceDraft.value).map(([k, v]) => [k, v.trim()]));
 }
 function saveSource() {
-    if (!sourceDraft.value || !props.editable || busy.value || pending.value) return;
+    if (!sourceDraft.value || !props.editable || busy.value || pending.value || conflict.value)
+        return;
     const fields = sourceFormFields();
     const old = currentSource.value;
     pending.value = {
@@ -658,6 +685,7 @@ function resetLocator() {
     useDraft.value.locator = { type: useDraft.value.locator.type };
 }
 function cancelUse() {
+    if (conflict.value) return resolveConflict(true);
     if (window.confirm('Отменить несохранённые поля свидетельства?')) useDraft.value = null;
 }
 function useFormFields() {
@@ -675,7 +703,7 @@ function useFormFields() {
     };
 }
 function saveUse() {
-    if (!useDraft.value || !props.editable || busy.value || pending.value) return;
+    if (!useDraft.value || !props.editable || busy.value || pending.value || conflict.value) return;
     const fields = useFormFields();
     const old = currentUse.value;
     pending.value = {
@@ -700,6 +728,48 @@ function saveUse() {
         sourceVersion: useSource.value.version
     };
     void submit();
+}
+function validConflictRow(row, attempt) {
+    return attempt.type === 'source'
+        ? sourceOk(row) && row.scope === 'research_private' && row.id === attempt.id
+        : useOk(row) &&
+              row.id === attempt.id &&
+              row.source_id === attempt.sourceId &&
+              row.source_version === attempt.sourceVersion;
+}
+async function currentConflictRow(attempt) {
+    if (attempt.type === 'source') return call(attempt.path);
+    // The existing use API exposes current rows through the bounded list, not GET by ID.
+    let before = null;
+    const visited = new Set();
+    for (let pageIndex = 0; pageIndex < 101; pageIndex++) {
+        const data = await call(useBase + (before ? '?before=' + encodeURIComponent(before) : ''));
+        if (!Array.isArray(data?.items) || !data.items.every(useOk)) throw Error();
+        const found = data.items.find(row => row.id === attempt.id);
+        if (found) return found;
+        if (!uid(data.before) || visited.has(data.before)) throw Error();
+        before = data.before;
+        visited.add(before);
+    }
+    throw Error();
+}
+function resolveConflict(reload) {
+    const value = conflict.value;
+    if (!value || busy.value || !props.editable) return;
+    if (reload && !window.confirm('Заменить ваш несохранённый ввод актуальными полями?')) return;
+    const { type, row } = value;
+    if (type === 'source') {
+        currentSource.value = row;
+        if (reload) sourceDraft.value = sourceValues(row);
+    } else {
+        currentUse.value = row;
+        useSource.value = row.source_snapshot;
+        if (reload) useDraft.value = scalarUse(row);
+    }
+    conflict.value = null;
+    notice.value = reload
+        ? 'Актуальные поля загружены.'
+        : 'Ввод сохранён. Проверьте поля и сохраните явно.';
 }
 function matches(row, attempt) {
     if (attempt.type === 'source')
@@ -733,6 +803,16 @@ function submit() {
         } catch (e) {
             if (e.status === 409 && attempt.version) {
                 row = await call(attempt.path + '/history/' + (attempt.version + 1));
+                if (!validConflictRow(row, attempt) || row.version !== attempt.version + 1)
+                    throw Error();
+                if (!matches(row, attempt)) {
+                    const current = await currentConflictRow(attempt);
+                    if (!validConflictRow(current, attempt) || current.version < row.version)
+                        throw Error();
+                    conflict.value = { type: attempt.type, row: current };
+                    pending.value = null;
+                    return;
+                }
             } else if (
                 [403, 404, 422].includes(e.status) ||
                 (e.status === 409 && !attempt.version)

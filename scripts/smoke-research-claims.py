@@ -13,7 +13,8 @@ def check(browser,origin,width):
     owner,other,rid,nid,useid,sid=str(uuid4()),str(uuid4()),str(uuid4()),str(uuid4()),str(uuid4()),str(uuid4());actor=owner;damage=width==390;errors=[];external=[];writes=[];claim=None;history=[]
     research={'id':rid,'title':'M07 fixture','initial_intent':'Замысел','subject':'','motivation':'','overview':'','next_action':'','readiness':'','type_id':None,'priority':None,'status':'idea','previous_status':None,'version':1,'created_at':public_smoke.STAMP,'updated_at':public_smoke.STAMP}
     note={'id':nid,'title':'Исходная заметка','version':2,'content':'Поздняя мысль','content_format':'text'}
-    use={'id':useid,'research_id':rid,'source_id':sid,'source_snapshot':{'description':'Источник fixture'},'version':1,'verification':'pending'}
+    use={'id':useid,'research_id':rid,'source_id':sid,'source_snapshot':{'description':'Источник fixture'},'version':1,'verification':'pending','locator':{'type':'page','page':'12'},'mode':'quote'}
+    use2={**use,'id':str(uuid4()),'locator':{'type':'page','page':'87'},'mode':'paraphrase'};use_history={1:dict(use)}
     path=API+'/'+rid+'/claims';ctx=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
     def intercept(route):
         nonlocal actor,damage,claim
@@ -32,7 +33,8 @@ def check(browser,origin,width):
         if route_path==API+'/'+rid+'/link-options':reply({'items':[],'before':None});return
         if route_path=='/api/editor/notes':reply({'items':[note],'before':None});return
         if route_path=='/api/editor/notes/'+nid+'/history/1':reply({**note,'version':1,'content':'Первоначальная мысль'});return
-        if route_path==API+'/'+rid+'/sources':reply({'items':[use],'before':None});return
+        if route_path==API+'/'+rid+'/sources':reply({'items':[use,use2],'before':None});return
+        if route_path.startswith(API+'/'+rid+'/sources/'+useid+'/history/'):reply(use_history[int(route_path.rsplit('/',1)[1])]);return
         if route_path==path:
             if req.method=='GET':reply({'items':[claim] if claim else [],'before':None});return
             value=req.post_data_json;writes.append(value)
@@ -43,6 +45,7 @@ def check(browser,origin,width):
             assert writes[0]==value;reply(history[0]);return
         if claim and route_path==path+'/'+claim['id']:
             if req.method=='GET':reply(claim);return
+            if research['status']=='archived':reply({},409);return
             value=req.post_data_json;assert value.pop('expected_version')==claim['version'];claim={**claim,**value,'version':claim['version']+1};history.append(dict(claim));reply(claim);return
         if claim and route_path==path+'/'+claim['id']+'/history':reply({'items':[{'version':r['version'],'created_at':r['created_at']} for r in reversed(history)],'before':None});return
         if claim and route_path==path+'/'+claim['id']+'/history/1':reply(history[0]);return
@@ -60,8 +63,11 @@ def check(browser,origin,width):
         if width==390:
             expect(panel.get_by_role('button',name='Проверить и повторить запрос мысли')).to_be_visible();expect(panel.get_by_label('Результат / ход проверки')).to_have_value('Частичный результат');panel.get_by_role('button',name='Проверить и повторить запрос мысли').click();expect(panel.get_by_role('button',name='Проверить и повторить запрос мысли')).to_have_count(0);assert len(writes)==2 and writes[0]==writes[1]
         expect(panel.get_by_text('Мысль сохранена.',exact=True)).to_be_visible();assert claim['note_version']==1 and claim['verification']=='partial' and claim['evidence'][0]['use_version']==1 and 'Первоначальная мысль' not in str(claim)
-        use.update(version=2,verification='verified');panel.get_by_role('button',name='Закрыть мысль').click();panel.get_by_role('button',name='Проверить гипотезу · В работе').click();panel.get_by_role('button',name='Убрать свидетельство').click();panel.get_by_label('Выбрать свидетельство').select_option(useid);panel.get_by_role('button',name='Закрепить редакцию').click();panel.get_by_label('Состояние мысли').select_option('completed');panel.get_by_label('Проверка мысли').select_option('verified');panel.get_by_label('Результат / ход проверки').fill('Проверено вручную');panel.get_by_role('button',name='Сохранить мысль').click();expect(panel.get_by_role('button',name='Проверить гипотезу · Завершено')).to_be_visible();assert claim['version']==2 and claim['note_version']==1 and claim['evidence'][0]['use_version']==2
-        panel.get_by_text('История мысли',exact=True).click();panel.get_by_role('button',name='Редакция 1',exact=True).click();expect(panel.locator('.claim-origin')).to_contain_text('Частичный результат')
+        expect(panel.get_by_label('Выбрать свидетельство').locator('option',has_text='страница: 87')).to_have_count(1)
+        use.update(version=2,verification='verified',locator={'type':'game','quest':'New'});use_history[2]=dict(use);panel.get_by_role('button',name='Закрыть мысль').click();panel.get_by_role('button',name='Проверить гипотезу · В работе').click();panel.get_by_role('button',name='Убрать свидетельство').click();panel.get_by_label('Выбрать свидетельство').select_option(useid);panel.get_by_role('button',name='Закрепить редакцию').click();panel.get_by_label('Состояние мысли').select_option('completed');panel.get_by_label('Проверка мысли').select_option('verified');panel.get_by_label('Результат / ход проверки').fill('Проверено вручную');panel.get_by_role('button',name='Сохранить мысль').click();expect(panel.get_by_role('button',name='Проверить гипотезу · Завершено')).to_be_visible();assert claim['version']==2 and claim['note_version']==1 and claim['evidence'][0]['use_version']==2
+        panel.get_by_text('История мысли',exact=True).click();panel.get_by_role('button',name='Редакция 1',exact=True).click();expect(panel.locator('.claim-origin')).to_contain_text('Частичный результат');expect(panel.locator('.claim-origin')).to_contain_text('страница: 12');expect(panel.locator('.claim-origin')).not_to_contain_text('New')
+        panel.get_by_label('Результат / ход проверки').fill('Новый локальный ввод');research['status']='archived';panel.get_by_role('button',name='Сохранить мысль').click();expect(panel.get_by_text('Исследование переведено в архив.',exact=False)).to_be_visible();expect(panel.get_by_label('Результат / ход проверки')).to_have_value('Новый локальный ввод');expect(panel.get_by_role('button',name='Проверить и повторить запрос мысли')).to_have_count(0);assert claim['version']==2
+        research['status']='idea';panel.get_by_role('button',name='Проверить состояние исследования').click();expect(panel.get_by_label('Результат / ход проверки')).to_be_enabled();panel.get_by_role('button',name='Сохранить мысль').click();expect(panel.get_by_text('Мысль сохранена.',exact=True)).to_be_visible();assert claim['version']==3 and claim['outcome']=='Новый локальный ввод'
         assert p.evaluate('document.documentElement.scrollWidth <= innerWidth+1');actor=other;panel.get_by_role('button',name='Обновить план').click();expect(panel).not_to_be_visible()
         assert not errors and not external,(errors,external);print(f'M07 HTTPS Chromium {width}: exact note revision, dirty/replay, partial→verified pinned evidence, history, stale actor PASS')
     finally:ctx.close()
