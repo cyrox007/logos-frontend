@@ -19,11 +19,18 @@ const keys = permission =>
         hasRoute: () => true
     }).map(x => x.key);
 test('Navigation uses actual backend role permissions, never a role name guess', () => {
-    assert.deepEqual(keys(roles.admin), ['materials', 'media', 'users', 'settings', 'audit']);
-    assert.deepEqual(keys(roles.chief), ['materials', 'media']);
-    assert.deepEqual(keys(roles.editor), ['materials', 'media']);
-    assert.deepEqual(keys(roles.author), ['materials']);
-    assert.deepEqual(keys(roles.corrector), ['materials', 'media']);
+    assert.deepEqual(keys(roles.admin), [
+        'materials',
+        'research',
+        'media',
+        'users',
+        'settings',
+        'audit'
+    ]);
+    assert.deepEqual(keys(roles.chief), ['materials', 'research', 'media']);
+    assert.deepEqual(keys(roles.editor), ['materials', 'research', 'media']);
+    assert.deepEqual(keys(roles.author), ['materials', 'research']);
+    assert.deepEqual(keys(roles.corrector), ['materials', 'research', 'media']);
     assert.deepEqual(keys(undefined), []);
     assert.deepEqual(keys(['users', 'audit']), []);
 });
@@ -31,6 +38,8 @@ test('Unknown, disallowed, and repeated query sections fail closed', () => {
     for (const section of ['users', 'audit', 'media', '__proto__', ['media'], null])
         assert.equal(editorSection(section, roles.author), 'materials');
     assert.equal(editorSection('media', roles.corrector), 'media');
+    assert.equal(editorSection('research', roles.author), 'research');
+    assert.equal(editorSection('research', []), 'materials');
     assert.equal(editorSection('audit', roles.admin), 'audit');
 });
 test('Named routes preserve configured entry and material filters without raw URLs', () => {
@@ -56,7 +65,7 @@ test('Named routes preserve configured entry and material filters without raw UR
     });
     assert.deepEqual(
         absent.map(x => x.key),
-        ['materials', 'media', 'users', 'audit']
+        ['materials', 'research', 'media', 'users', 'audit']
     );
     assert.equal(absent.find(x => x.key === 'media').active, true);
 });
