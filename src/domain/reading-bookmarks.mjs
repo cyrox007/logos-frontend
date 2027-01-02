@@ -112,3 +112,48 @@ export function locateBookmark(root, entry) {
 export function fractionLabel(entry) {
     return Math.round(entry.fraction / 100) + '% текста';
 }
+
+// Explicit guest cycle position, same bounded host-only functional cookie
+// policy as article bookmarks, but restricted to /projects.
+export const CYCLE_BOOKMARK_COOKIE = '__Secure-logos-cycle-bookmarks';
+const CYCLE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const validCycle = slug => typeof slug === 'string' && slug.length <= 100 && CYCLE_SLUG.test(slug);
+export function readCycleBookmarks(cookie) {
+    const prefix = CYCLE_BOOKMARK_COOKIE + '=';
+    const value = cookie
+        .split(';')
+        .map(part => part.trim())
+        .find(part => part.startsWith(prefix))
+        ?.slice(prefix.length);
+    if (!value || value.length > MAX_BYTES || !value.startsWith('1~')) return [];
+    const rows = value.slice(2).split('~');
+    if (rows.length > BOOKMARK_LIMIT) return [];
+    const seen = new Set(),
+        result = [];
+    for (const row of rows) {
+        const [slug, article, ...rest] = row.split('.');
+        if (rest.length || !validCycle(slug) || !publicationKey(article) || seen.has(slug))
+            continue;
+        seen.add(slug);
+        result.push({ slug, article });
+    }
+    return result;
+}
+export function cycleBookmarkCookie(entries) {
+    if (
+        entries.length > BOOKMARK_LIMIT ||
+        entries.some(e => !validCycle(e.slug) || !publicationKey(e.article)) ||
+        new Set(entries.map(e => e.slug)).size !== entries.length
+    )
+        return '';
+    const payload = '1~' + entries.map(e => e.slug + '.' + e.article).join('~');
+    if (payload.length > MAX_BYTES) return '';
+    return (
+        CYCLE_BOOKMARK_COOKIE +
+        '=' +
+        payload +
+        '; Path=/projects; Max-Age=' +
+        (entries.length ? 15552000 : 0) +
+        '; Secure; SameSite=Lax'
+    );
+}
