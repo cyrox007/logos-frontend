@@ -136,3 +136,123 @@ test('A durable original must verify the exact historical receipt before opening
     ])
         assert(!verifyOriginOriginal({ ...receipt, ...bad }, payload, fingerprint, uid));
 });
+
+test('DOCX manifest digest uses Python lexical Unicode key order including numeric names', async () => {
+    const { importFingerprint } = await import('../src/domain/editor-article-import.mjs');
+    const value = {
+        bookmarks: { 2: 'b', 10: 'a', '😀': 'astral', '\ue000': 'bmp' },
+        list: [1, null, true]
+    };
+    const exact =
+        '{"bookmarks":{"10":"a","2":"b","\ue000":"bmp","😀":"astral"},"list":[1,null,true]}';
+    assert.equal(await importFingerprint(value), await importDigest(exact));
+});
+
+test('DOCX preview and stage require exact native conversion, original size/hash and readiness', async () => {
+    const { importFingerprint, verifyDocxPreview, verifyDocxStage } = await import(
+        '../src/domain/editor-article-import.mjs'
+    );
+    const manifest = {
+        parser: 'logos-offline-docx/1',
+        target: 'publication-draft',
+        counts: { headings: 1 },
+        bookmarks: { 10: 'block', 2: 'block' }
+    };
+    const conversion_sha256 = await importFingerprint(manifest);
+    const binary = {
+        ...payload,
+        origin: { ...payload.origin, format: 'docx', original_size: 8088, conversion_sha256 }
+    };
+    delete binary.origin.original;
+    const nativeFingerprint = await expectedOriginFingerprint(binary);
+    const preview = {
+        ...common,
+        source_format: 'docx',
+        original_size: 8088,
+        policy_version: 3,
+        conversion_sha256,
+        request_fingerprint: nativeFingerprint
+    };
+    assert(verifyOriginPlan(preview, binary, nativeFingerprint));
+    assert(
+        !verifyOriginPlan(
+            { ...preview, conversion_sha256: 'a'.repeat(64) },
+            binary,
+            nativeFingerprint
+        )
+    );
+    const native = {
+        source_sha256: sourceSha,
+        canonical_sha256: sourceSha,
+        canonical_html: raw,
+        original_size: 8088,
+        conversion_sha256,
+        manifest
+    };
+    assert(await verifyDocxPreview(native, binary));
+    assert(!(await verifyDocxPreview({ ...native, canonical_html: raw + ' ' }, binary)));
+    assert(
+        !(await verifyDocxPreview(
+            { ...native, manifest: { ...manifest, bookmarks: { 10: 'other' } } },
+            binary
+        ))
+    );
+    assert(
+        verifyDocxStage(
+            { status: 'uploading', docx_ready: false, docx_sha256: null },
+            binary.origin
+        )
+    );
+    assert(
+        !verifyDocxStage(
+            { status: 'completed', docx_ready: false, docx_sha256: null },
+            binary.origin
+        )
+    );
+    assert(!verifyDocxStage({ status: 'uploading' }, binary.origin));
+    assert(
+        verifyDocxStage(
+            { status: 'completed', docx_ready: true, docx_sha256: sourceSha },
+            binary.origin
+        )
+    );
+    const receipt = {
+        publication_id: uid,
+        target_version: 1,
+        request_fingerprint: nativeFingerprint,
+        original: null,
+        original_size: 8088,
+        source_sha256: sourceSha,
+        canonical_sha256: sourceSha,
+        source_revision: 'r1',
+        source_format: 'docx',
+        conversion_sha256
+    };
+    assert(verifyOriginOriginal(receipt, binary, nativeFingerprint, uid));
+    assert(!verifyOriginOriginal({ ...receipt, original: raw }, binary, nativeFingerprint, uid));
+    assert(
+        !verifyOriginOriginal(
+            { ...receipt, conversion_sha256: 'c'.repeat(64) },
+            binary,
+            nativeFingerprint,
+            uid
+        )
+    );
+});
+test('Binary download stream rejects wrong expected size, type and overlong chunks before click', async () => {
+    const { boundedDocxBytes, DOCX_MIME, DOCX_SOURCE_LIMIT } = await import(
+        '../src/domain/editor-article-import.mjs'
+    );
+    const rawBytes = new Uint8Array([0x50, 0x4b, 1, 2]);
+    const response = () => new Response(rawBytes, { headers: { 'Content-Type': DOCX_MIME } });
+    assert.deepEqual(
+        new Uint8Array(await (await boundedDocxBytes(response(), 4)).arrayBuffer()),
+        rawBytes
+    );
+    await assert.rejects(boundedDocxBytes(response(), 3));
+    await assert.rejects(boundedDocxBytes(response(), 5));
+    await assert.rejects(boundedDocxBytes(response(), DOCX_SOURCE_LIMIT + 1));
+    await assert.rejects(
+        boundedDocxBytes(new Response(rawBytes, { headers: { 'Content-Type': 'text/html' } }), 4)
+    );
+});
