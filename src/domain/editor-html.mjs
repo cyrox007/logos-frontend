@@ -104,7 +104,7 @@ function allowedAttrs(node, allowCitations = true) {
     );
 }
 
-export function prepareEditorHtml(source, { paste = false } = {}) {
+export function prepareEditorHtml(source, { paste = false, allowImages = true } = {}) {
     const template = document.createElement('template');
     template.innerHTML = source;
     const fragment = document.createDocumentFragment();
@@ -123,7 +123,7 @@ export function prepareEditorHtml(source, { paste = false } = {}) {
             return;
         }
         let tag = node.localName;
-        if (blocked.has(tag)) {
+        if (blocked.has(tag) || (!allowImages && tag === 'img')) {
             changed = true;
             return;
         }

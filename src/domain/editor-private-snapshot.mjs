@@ -77,3 +77,77 @@ export function researchMutationMatches(row, current, attempt) {
         return row.status === current.previous_status && row.previous_status === null;
     return false;
 }
+
+const noteFormats = ['text', 'html'];
+const noteProvenance = [
+    'author',
+    'dictation',
+    'quotation',
+    'paraphrase',
+    'editor_suggestion',
+    'ai_suggestion',
+    'unknown'
+];
+const noteKeys = [
+    'title',
+    'content',
+    'content_format',
+    'provenance_kind',
+    'provenance_detail',
+    'observed_at'
+];
+export function validNoteSnapshot(row, id) {
+    return (
+        baseSnapshot(row, id) &&
+        typeof row.title === 'string' &&
+        [...row.title].length <= 255 &&
+        typeof row.content === 'string' &&
+        !!row.content.trim() &&
+        new TextEncoder().encode(row.content).length <= 131072 &&
+        noteFormats.includes(row.content_format) &&
+        (row.provenance_kind === null || noteProvenance.includes(row.provenance_kind)) &&
+        typeof row.provenance_detail === 'string' &&
+        [...row.provenance_detail].length <= 8000 &&
+        (row.observed_at === null || snapshotTime(row.observed_at)) &&
+        ((row.status === 'active' && row.previous_status === null) ||
+            (row.status === 'archived' && row.previous_status === 'active') ||
+            (row.status === 'trashed' && ['active', 'archived'].includes(row.previous_status)))
+    );
+}
+function sameTime(left, right) {
+    return left === null || right === null
+        ? left === right
+        : snapshotTime(left) && snapshotTime(right) && Date.parse(left) === Date.parse(right);
+}
+export function sameNoteFields(row, fields) {
+    return (
+        !!row &&
+        !!fields &&
+        noteKeys.every(k =>
+            k === 'observed_at' ? sameTime(row[k], fields[k]) : row[k] === fields[k]
+        )
+    );
+}
+export function noteMutationMatches(row, current, attempt) {
+    if (
+        !current ||
+        !validNoteSnapshot(row, current.id) ||
+        row.version !== attempt.expected_version + 1 ||
+        row.created_at !== current.created_at ||
+        row.content_format !== current.content_format
+    )
+        return false;
+    if (attempt.operation === 'revise')
+        return row.status === 'active' && sameNoteFields(row, attempt.fields);
+    if (!sameNoteFields(row, current)) return false;
+    if (attempt.operation === 'archive')
+        return row.status === 'archived' && row.previous_status === 'active';
+    if (attempt.operation === 'trash')
+        return row.status === 'trashed' && row.previous_status === current.status;
+    if (attempt.operation === 'restore')
+        return (
+            row.status === current.previous_status &&
+            row.previous_status === (row.status === 'archived' ? 'active' : null)
+        );
+    return false;
+}
