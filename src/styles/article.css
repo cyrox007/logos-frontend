@@ -803,6 +803,27 @@
     height: 18px;
     flex: none;
 }
+.reader-tools__panel-wrap {
+    display: grid;
+    grid-template-rows: 0fr;
+    min-width: 0;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: grid-template-rows 200ms ease, opacity 200ms ease, visibility 0s linear 200ms;
+}
+.reader-tools__panel-wrap.is-expanded {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition-delay: 0s;
+}
+.reader-tools__clip {
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+}
 .reader-tools__panel {
     margin-top: 6px;
     padding: 13px;
@@ -896,21 +917,45 @@
         border-radius: 24px;
         box-shadow: var(--shadow-soft);
     }
-    .reader-tools__panel {
+    .reader-tools__panel-wrap {
         position: absolute;
         bottom: calc(100% + 8px);
         left: 0;
+        grid-template-rows: 1fr;
+        transform: translateY(8px);
+        transition: transform 200ms ease, opacity 200ms ease, visibility 0s linear 200ms;
         width: min(
             320px,
             calc(
                 100vw - max(16px, env(safe-area-inset-left)) - max(16px, env(safe-area-inset-right))
             )
         );
+    }
+    .reader-tools__panel-wrap.is-expanded {
+        transform: translateY(0);
+    }
+    .reader-tools__clip {
+        overflow: visible;
+    }
+    .reader-tools__panel {
+        margin-top: 0;
         max-height: min(55dvh, 360px);
         box-shadow: var(--shadow-soft);
+        touch-action: pan-y;
+    }
+    /* Mirror the TOC's existing immediate outgoing hide when switching panels. */
+    .article-aside.has-open-toc .reader-tools__panel-wrap {
+        visibility: hidden;
+        transition: none;
     }
     .reader-tools__panel button {
         min-height: 44px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .reader-tools__panel-wrap {
+        transition: none !important;
     }
 }
 
