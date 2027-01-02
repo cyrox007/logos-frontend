@@ -218,7 +218,15 @@ export async function openNoteKit(list) {
             declared.images.length === 0 &&
             size(meta.original_size, 131072) &&
             size(meta.canonical_size, 131072);
+        const articleSupported =
+            meta.target === 'publication-draft' &&
+            ['txt', 'html', 'markdown'].includes(meta.source_format) &&
+            meta.canonical_format === 'html' &&
+            (meta.source_format === 'html' ||
+                (!meta.media.length && !meta.image_refs.length && !declared.images.length));
         units.push({
+            articleSupported,
+            declaredImages: declared.images,
             key: row.key,
             title: meta.title,
             target: meta.target,
@@ -272,5 +280,97 @@ export async function loadNoteKitUnit(kit, key) {
         canonicalSha: meta.canonical_sha256,
         originalSize: meta.original_size,
         name: meta.original_file
+    };
+}
+
+/** Preserve the exact canonical source and its L07 keys. No DOCX binary yet. */
+export async function loadArticleKitUnit(kit, key) {
+    const item = kit.units.find(x => x.key === key);
+    require(item?.articleSupported);
+    const { meta } = item;
+    const original = await readFile(
+        kit.files.get(item.originalPath),
+        512 * 1024,
+        meta.original_size,
+        meta.original_sha256
+    );
+    const canonical = await readFile(
+        kit.files.get(item.canonicalPath),
+        512 * 1024,
+        meta.canonical_size,
+        meta.canonical_sha256
+    );
+    const raw = decode(original),
+        html = decode(canonical);
+    require(raw.trim() &&
+        html.trim() &&
+        (await checksum(new TextEncoder().encode(raw))) === meta.original_sha256 &&
+        (await checksum(new TextEncoder().encode(html))) === meta.canonical_sha256);
+    if (item.format === 'markdown') require(meta.conversion?.sha256 === meta.canonical_sha256);
+    else
+        require(meta.conversion === null &&
+            (item.format !== 'html' || meta.original_sha256 === meta.canonical_sha256));
+    const matches = [],
+        seen = new Set(),
+        used = new Set(),
+        cached = new Map();
+    const prefix = 'units/' + key + '/';
+    for (const ref of meta.image_refs) {
+        require(ref &&
+            unitKey(ref.key) &&
+            !seen.has(ref.key) &&
+            hash(ref.sha256) &&
+            typeof ref.alt === 'string' &&
+            [...ref.alt].length <= 300 &&
+            typeof ref.file === 'string');
+        seen.add(ref.key);
+        const declared = item.declaredImages.find(x => x?.key === ref.key);
+        require(declared &&
+            fields(declared, ['key', 'file']) &&
+            fields(declared.file, ['path', 'sha256', 'size']) &&
+            declared.file.sha256 === ref.sha256);
+        const media = meta.media.find(
+            x => x.path === declared.file.path && x.file === ref.file && x.sha256 === ref.sha256
+        );
+        require(media &&
+            media.size === declared.file.size &&
+            ['image/png', 'image/jpeg', 'image/webp'].includes(media.mime) &&
+            typeof media.path === 'string' &&
+            /^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*)*$/.test(media.path));
+        used.add(media.path);
+        let bytes = cached.get(ref.file);
+        if (!bytes) {
+            bytes = await readFile(
+                kit.files.get(prefix + ref.file),
+                4 * MiB,
+                media.size,
+                ref.sha256
+            );
+            cached.set(ref.file, bytes);
+        }
+        const name = media.path.split('/').pop();
+        matches.push({
+            key: ref.key,
+            name,
+            alt: ref.alt,
+            sha256: ref.sha256,
+            file: new File([bytes], name, { type: media.mime })
+        });
+    }
+    require(meta.image_refs.length === item.declaredImages.length &&
+        used.size === meta.media.length &&
+        meta.media.every(x => used.has(x.path)));
+    return {
+        key,
+        title: meta.title,
+        html,
+        matches,
+        origin: {
+            ...meta.identity,
+            format: item.format === 'txt' ? 'text' : item.format,
+            original: raw,
+            source_sha256: meta.original_sha256,
+            canonical_sha256: meta.canonical_sha256
+        }
     };
 }
