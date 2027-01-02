@@ -804,29 +804,45 @@
                         "
                     />
                     <label for="editor-body">Текст</label>
-                    <VisualArticleEditor
-                        :key="uid || 'new'"
-                        ref="editorBody"
-                        v-model="content"
-                        @blur="rememberImageParagraph"
-                        @tool="openVisualTool"
-                        @source-invalid="sourceInvalid = $event"
-                        :invalid-source="sourceInvalid"
-                        :block-enabled="
-                            !busy && !flowEditing && !articleBlockEditing && !sourceInvalid
-                        "
-                        :media-enabled="!!draft && hasPermission('media_write') && canEditImage"
-                        :note-enabled="canEditImage"
-                        :existing-tools="existingBlockTools"
-                        :readonly="
-                            (createMode && (busy || creationLocked)) ||
-                            publishing ||
-                            publicationUnknown ||
-                            restoring ||
-                            restoreUnknown ||
-                            editorLocked
-                        "
-                    />
+                    <div class="note-transfer-layout">
+                        <EditorNoteTransfer
+                            v-if="draft && authorized && hasPermission('write') && capability?.uid"
+                            :key="capability.uid + ':' + draft.publication_id"
+                            :actor="capability.uid"
+                            :role="capability.role"
+                            :permissions="capability.permissions"
+                            :draft="draft"
+                            :paragraph-end="imageSpot?.source === content ? imageSpot.end : null"
+                            :available="canUseSavedVersion && !sourceInvalid"
+                            @locked="transferLocked = $event"
+                            @saved="acceptNoteTransfer"
+                            @conflict="conflict = $event"
+                            @session-expired="askForKey"
+                        />
+                        <VisualArticleEditor
+                            :key="uid || 'new'"
+                            ref="editorBody"
+                            v-model="content"
+                            @blur="rememberImageParagraph"
+                            @tool="openVisualTool"
+                            @source-invalid="sourceInvalid = $event"
+                            :invalid-source="sourceInvalid"
+                            :block-enabled="
+                                !busy && !flowEditing && !articleBlockEditing && !sourceInvalid
+                            "
+                            :media-enabled="!!draft && hasPermission('media_write') && canEditImage"
+                            :note-enabled="canEditImage"
+                            :existing-tools="existingBlockTools"
+                            :readonly="
+                                (createMode && (busy || creationLocked)) ||
+                                publishing ||
+                                publicationUnknown ||
+                                restoring ||
+                                restoreUnknown ||
+                                editorLocked
+                            "
+                        />
+                    </div>
                     <details
                         v-show="noteOpen"
                         ref="footnoteDetails"
@@ -1563,6 +1579,9 @@ const EditorResearchSources = defineAsyncComponent(() =>
 const EditorMethodology = defineAsyncComponent(() =>
     import('@/components/editor/EditorMethodology.vue')
 );
+const EditorNoteTransfer = defineAsyncComponent(() =>
+    import('@/components/editor/EditorNoteTransfer.vue')
+);
 const EditorAuthorNotes = defineAsyncComponent(() =>
     import('@/components/editor/EditorAuthorNotes.vue')
 );
@@ -1780,8 +1799,10 @@ const publicationState = ref('draft');
 const lifecycleAvailable = ref(false);
 const editorialWorkflow = ref(null);
 const stateVersion = ref(0);
+const transferLocked = ref(false);
 const editorLocked = computed(
     () =>
+        transferLocked.value ||
         publicationState.value === 'archived' ||
         (!lifecycleAvailable.value && publishedVersion.value !== null)
 );
@@ -1976,7 +1997,7 @@ const conflictHasLocalChanges = computed(
 );
 const mayLoseDraft = computed(() =>
     draftNeedsExitWarning({
-        dirty: dirty.value || metadataDirty.value,
+        dirty: dirty.value || metadataDirty.value || transferLocked.value,
         saving: saving.value,
         uncertainSave: uncertainSave.value,
         conflict: conflict.value,
@@ -2388,6 +2409,19 @@ function accept(result) {
     autosavePaused.value = false;
 }
 
+function acceptNoteTransfer(result) {
+    if (
+        draft.value !== result.old ||
+        title.value !== result.old.title ||
+        content.value !== result.old.content ||
+        metadataDirty.value ||
+        sourceInvalid.value
+    ) {
+        conflict.value = result.draft.version;
+        return;
+    }
+    accept(result.draft);
+}
 function readResult(result) {
     const item = result.body;
     if (
@@ -4399,6 +4433,26 @@ onBeforeUnmount(() => {
     }
     .draft-heading h1 {
         font-size: 24px;
+    }
+}
+/* Keep the same editor instance and cursor while an optional private note panel is open. */
+.note-transfer-layout {
+    min-width: 0;
+    display: grid;
+    gap: 8px;
+}
+@media (min-width: 1150px) {
+    .note-transfer-layout:has(.note-transfer[open]) {
+        grid-template-columns: minmax(0, 1fr) minmax(240px, 30%);
+        align-items: start;
+    }
+    .note-transfer-layout:has(.note-transfer[open]) > .note-transfer {
+        grid-column: 2;
+        grid-row: 1;
+    }
+    .note-transfer-layout:has(.note-transfer[open]) > :not(.note-transfer) {
+        grid-column: 1;
+        grid-row: 1;
     }
 }
 </style>
