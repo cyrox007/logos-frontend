@@ -4,14 +4,81 @@
         <p v-if="!visible" role="status">Проверяем редакторскую сессию…</p>
         <template v-else>
             <p>
-                Локальный исходник сохраняется в личной мастерской. Ничего не публикуется. DOCX,
-                Markdown, ZIP и иллюстрации сюда пока не загружаются.
+                Локальный исходник сохраняется в личной мастерской. Ничего не публикуется. DOCX, ZIP
+                и иллюстрации напрямую сюда пока не загружаются.
             </p>
             <p v-if="error" role="alert">{{ error }}</p>
             <p v-if="notice" role="status">{{ notice }}</p>
+            <section v-if="canImport" aria-label="Подготовленный исследовательский пакет">
+                <button
+                    v-if="!packageMode && !dirty && !receipt"
+                    type="button"
+                    class="button button--outline"
+                    :disabled="busy"
+                    @click="packageMode = true"
+                >
+                    Выбрать подготовленный пакет
+                </button>
+                <template v-if="packageMode">
+                    <label v-if="!packageData"
+                        >Локальная папка подготовленного пакета<input
+                            type="file"
+                            webkitdirectory
+                            multiple
+                            :disabled="busy"
+                            @change="choosePackage"
+                    /></label>
+                    <p v-if="!packageData">
+                        Выберите папку, созданную проверкой M13.4. ZIP не распаковывается в браузере
+                        или на сервере. На устройствах без выбора папки используйте обычный импорт
+                        одного исходника.
+                    </p>
+                    <template v-if="packageData">
+                        <p>
+                            Проверено единиц пакета: {{ packageData.units.length }}. Выберите одну
+                            заметку для отдельного подтверждения. Другие материалы не загружаются.
+                        </p>
+                        <label
+                            >Единица пакета<select
+                                v-model="selectedPackageKey"
+                                :disabled="busy || dirty || !!receipt"
+                            >
+                                <option value="">Не выбрана</option>
+                                <option
+                                    v-for="unit in packageData.units"
+                                    :key="unit.key"
+                                    :value="unit.key"
+                                    :disabled="!unit.supported"
+                                >
+                                    {{ unit.title || unit.key }} · {{ unit.format
+                                    }}{{ unit.supported ? '' : ' — отдельный этап импорта' }}
+                                </option>
+                            </select></label
+                        >
+                        <button
+                            v-if="!packageUnit && !receipt"
+                            type="button"
+                            class="button button--outline"
+                            :disabled="busy || dirty || !selectedPackageKey"
+                            @click="selectPackageUnit"
+                        >
+                            Подготовить выбранную заметку
+                        </button>
+                    </template>
+                    <button
+                        v-if="!dirty && !receipt"
+                        type="button"
+                        class="button button--outline"
+                        :disabled="busy"
+                        @click="reset"
+                    >
+                        Закрыть пакет
+                    </button>
+                </template>
+            </section>
             <fieldset v-if="canImport" :disabled="busy || !!pending || !!receipt">
                 <legend>1. Исходный файл и его постоянная идентичность</legend>
-                <label
+                <label v-if="!packageMode"
                     >Файл UTF-8 (до 128 КиБ)<input
                         type="file"
                         accept=".txt,.html,.htm,.md,.markdown,text/plain,text/html,text/markdown"
@@ -21,7 +88,11 @@
                     {{ fileName }} · {{ originalSize }} байт · SHA-256 <code>{{ sourceSha }}</code>
                 </p>
                 <label
-                    >Происхождение<select v-model="provider" aria-label="Происхождение импорта">
+                    >Происхождение<select
+                        v-model="provider"
+                        :disabled="!!packageUnit"
+                        aria-label="Происхождение импорта"
+                    >
                         <option value="local">Локальный файл</option>
                         <option value="google_docs_export">Локальный экспорт Google Docs</option>
                     </select></label
@@ -29,14 +100,33 @@
                 <label
                     >Постоянный ключ документа<input
                         v-model="documentKey"
+                        :disabled="!!packageUnit"
                         maxlength="160"
                         placeholder="например, research-notes-01"
                 /></label>
-                <label>Ключ вкладки / части<input v-model="tabKey" maxlength="160" /></label>
-                <label>Роль исходника<input v-model="logicalRole" maxlength="80" /></label>
-                <label>Редакция источника<input v-model="sourceRevision" maxlength="160" /></label>
                 <label
-                    >Название заметки (необязательно)<input v-model="title" maxlength="255"
+                    >Ключ вкладки / части<input
+                        v-model="tabKey"
+                        :disabled="!!packageUnit"
+                        maxlength="160"
+                /></label>
+                <label
+                    >Роль исходника<input
+                        v-model="logicalRole"
+                        :disabled="!!packageUnit"
+                        maxlength="80"
+                /></label>
+                <label
+                    >Редакция источника<input
+                        v-model="sourceRevision"
+                        :disabled="!!packageUnit"
+                        maxlength="160"
+                /></label>
+                <label
+                    >Название заметки (необязательно)<input
+                        v-model="title"
+                        :disabled="!!packageUnit"
+                        maxlength="255"
                 /></label>
                 <label
                     >Происхождение текста<select
@@ -173,7 +263,7 @@
                     type="button"
                     class="button button--outline"
                     :disabled="busy"
-                    @click="reset"
+                    @click="nextImport"
                 >
                     Следующий импорт
                 </button>
@@ -227,7 +317,8 @@
     </details>
 </template>
 <script setup>
-import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount } from 'vue';
+import { openNoteKit, loadNoteKitUnit } from '@/domain/private-note-package.mjs';
 import { canonicalUUID, snapshotVersion } from '@/domain/editor-private-snapshot.mjs';
 import { prepareEditorHtml } from '@/domain/editor-html.mjs';
 const props = defineProps({
@@ -257,12 +348,17 @@ const raw = ref(''),
     title = ref(''),
     provenanceKind = ref('unknown'),
     provenanceDetail = ref('');
+const packageMode = ref(false),
+    packageData = shallowRef(null),
+    packageUnit = shallowRef(null),
+    selectedPackageKey = ref('');
 const plan = ref(null),
     pending = ref(null),
     receipt = ref(null),
     history = ref([]),
     historyBefore = ref(null);
-let alive = true,
+let readingPackage = false,
+    alive = true,
     generation = 0,
     controller = null,
     attemptUid = null,
@@ -357,6 +453,10 @@ function clearPrivate() {
     controller?.abort();
     controller = null;
     busy.value = false;
+    packageMode.value = false;
+    packageData.value = null;
+    packageUnit.value = null;
+    selectedPackageKey.value = '';
     raw.value = '';
     fileName.value = '';
     sourceSha.value = '';
@@ -383,6 +483,87 @@ function reset() {
     clearPrivate();
     error.value = '';
     notice.value = '';
+}
+async function nextImport() {
+    if (!packageData.value || !receipt.value) {
+        reset();
+        return;
+    }
+    const kit = packageData.value;
+    void work(async (token, signal) => {
+        await verify(token, signal);
+        own(token);
+        clearPrivate();
+        packageMode.value = true;
+        packageData.value = kit;
+        notice.value = 'Выберите следующую единицу пакета.';
+    });
+}
+function readLocalPackage(read, apply, errorMessage) {
+    // The native directory picker can restore window focus before or after
+    // change. It must not drop a selected folder or expose pre-check names.
+    if (busy.value) {
+        if (readingPackage || dirty.value || pending.value || receipt.value) return;
+        controller?.abort();
+        generation++;
+        busy.value = false;
+    }
+    readingPackage = true;
+    conceal();
+    void work(async (token, signal) => {
+        await verify(token, signal);
+        let value,
+            invalid = false;
+        try {
+            value = await read();
+        } catch {
+            invalid = true;
+        }
+        await verify(token, signal);
+        own(token);
+        visible.value = expanded.value && document.visibilityState === 'visible';
+        if (invalid) throw { safe: errorMessage };
+        apply(value);
+    }).finally(() => {
+        readingPackage = false;
+    });
+}
+function choosePackage(event) {
+    const files = [...event.target.files];
+    event.target.value = '';
+    if (!files.length || dirty.value || receipt.value) return;
+    readLocalPackage(
+        () => openNoteKit(files),
+        kit => {
+            packageData.value = kit;
+            selectedPackageKey.value = '';
+        },
+        'Пакет не прошёл проверку манифеста или файлов. Ничего не загружено.'
+    );
+}
+function selectPackageUnit() {
+    if (!packageData.value || dirty.value || receipt.value || !selectedPackageKey.value) return;
+    const kit = packageData.value,
+        key = selectedPackageKey.value;
+    readLocalPackage(
+        () => loadNoteKitUnit(kit, key),
+        unit => {
+            packageUnit.value = unit;
+            raw.value = unit.raw;
+            fileName.value = unit.name;
+            originalSize.value = unit.originalSize;
+            sourceSha.value = unit.sourceSha;
+            format.value = unit.format;
+            provider.value = unit.identity.provider;
+            documentKey.value = unit.identity.document_key;
+            tabKey.value = unit.identity.tab_key;
+            logicalRole.value = unit.identity.logical_role;
+            sourceRevision.value = unit.identity.source_revision;
+            title.value = unit.title;
+            provenanceKind.value = 'unknown';
+        },
+        'Байты выбранной единицы не совпали с манифестом пакета. Ничего не загружено.'
+    );
 }
 function toggle(e) {
     expanded.value = e.target.open;
@@ -641,6 +822,14 @@ function preview() {
         if (result.status !== 200 || !validPlan(result.data, attempt))
             throw { safe: previewError(result) };
         await verifyConversion(result.data, token, signal);
+        if (
+            packageUnit.value &&
+            attempt.format === 'markdown' &&
+            result.data.conversion.sha256 !== packageUnit.value.canonicalSha
+        )
+            throw {
+                safe: 'Преобразованный текст не совпал с проверенным пакетом. Ничего не сохранено.'
+            };
         prepared = attempt;
         plan.value = result.data;
     });
@@ -836,6 +1025,7 @@ function conceal() {
 function focus() {
     if (!expanded.value) return;
     conceal();
+    if (readingPackage) return;
     if (busy.value) {
         controller?.abort();
         generation++;
