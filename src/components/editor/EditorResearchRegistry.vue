@@ -76,8 +76,10 @@
                 </label>
             </div>
             <p v-if="busy" role="status">Загрузка…</p>
-            <p v-else-if="!rows.length">Исследований пока нет.</p>
-            <ul class="research__list">
+            <p v-else-if="!rows.length && !error && !route.query.research">
+                Исследований пока нет.
+            </p>
+            <ul v-if="!route.query.research" class="research__list">
                 <li v-for="row in rows" :key="row.id">
                     <button
                         class="research__item"
@@ -547,7 +549,8 @@ const dirty = computed(
         (busy.value && !!form.value)
 );
 watch(dirty, v => emit('dirty', v), { flush: 'sync' });
-const controller = new AbortController();
+let controller = new AbortController();
+const routeLoading = ref(false);
 let generation = 0,
     alive = true,
     creationUid = null;
@@ -608,6 +611,10 @@ async function verifyWorkspaceActor(own = generation, actor = props.actor) {
 function showError(failure) {
     if (failure.status === 401 || failure.code === 'research_actor_mismatch') {
         generation++;
+        controller.abort();
+        controller = new AbortController();
+        busy.value = false;
+        routeLoading.value = false;
         form.value = null;
         current.value = null;
         rows.value = [];
@@ -626,10 +633,11 @@ function showError(failure) {
             422: 'Проверьте поля и допустимые значения.'
         }[failure.status] || 'Не удалось получить подтверждение от сервера. Повторите проверку.';
 }
-async function work(fn) {
+async function work(fn, routeRead = false) {
     if (busy.value || !alive) return;
     const own = generation;
     busy.value = true;
+    routeLoading.value = routeRead;
     error.value = '';
     notice.value = '';
     try {
@@ -637,15 +645,22 @@ async function work(fn) {
     } catch (f) {
         if (alive && own === generation) showError(f);
     } finally {
-        if (alive && own === generation) busy.value = false;
+        if (alive && own === generation) {
+            busy.value = false;
+            routeLoading.value = false;
+        }
     }
 }
-function loadList(more = false) {
+function loadList(more = false, routeRead = false) {
     return work(async () => {
+        const previous = more ? rows.value : [],
+            cursor = more ? before.value : null;
+        rows.value = [];
+        before.value = null;
         const query = new URLSearchParams();
         if (filterStatus.value) query.set('status', filterStatus.value);
         if (filterPriority.value !== '') query.set('priority', String(filterPriority.value));
-        if (more && before.value) query.set('before', before.value);
+        if (cursor) query.set('before', cursor);
         const result = await call('?' + query.toString());
         if (
             !Array.isArray(result?.items) ||
@@ -664,10 +679,10 @@ function loadList(more = false) {
         )
             throw new Error('invalid list');
         rows.value = more
-            ? [...rows.value, ...result.items.filter(r => !rows.value.some(x => x.id === r.id))]
+            ? [...previous, ...result.items.filter(r => !previous.some(x => x.id === r.id))]
             : result.items;
         before.value = result.before;
-    });
+    }, routeRead);
 }
 async function typesPage(more = false) {
     const data = await call(
@@ -702,7 +717,7 @@ function start() {
     clearHistory();
     void loadTypes();
 }
-function open(id) {
+function open(id, routeRead = false) {
     return work(async () => {
         const row = await call('/' + id);
         if (
@@ -712,7 +727,7 @@ function open(id) {
             throw new Error('invalid snapshot');
         apply(row);
         await typesPage();
-    });
+    }, routeRead);
 }
 function resetPanes() {
     activePane.value = 'overview';
@@ -795,26 +810,27 @@ async function syncRoute() {
         await verifyPane(q.pane);
         return;
     }
+    // A route read is cancellable; its finally belongs only to its generation.
+    // Hide the old private list before removing the card, including a failed/503 reload.
+    generation++;
+    controller.abort();
+    controller = new AbortController();
+    busy.value = false;
+    routeLoading.value = false;
+    rows.value = [];
+    before.value = null;
+    types.value = [];
+    typeBefore.value = null;
+    form.value = null;
+    current.value = null;
+    pending.value = null;
+    clearHistory();
+    resetPanes();
     if (q.research) {
-        // Never render another research's old fields while loading a deep link.
-        generation++;
-        form.value = null;
-        current.value = null;
-        pending.value = null;
-        clearHistory();
-        resetPanes();
         activePane.value = q.pane;
         visited.value = { overview: true, [q.pane]: true };
-        await open(q.research);
-    } else {
-        generation++;
-        form.value = null;
-        current.value = null;
-        pending.value = null;
-        clearHistory();
-        resetPanes();
-        await loadList();
-    }
+        await open(q.research, true);
+    } else await loadList(false, true);
 }
 watch(
     () => [route.query.section, route.query.research, route.query.pane],
@@ -980,7 +996,7 @@ function openRevision(version) {
         snapshot.value = row;
     });
 }
-onBeforeRouteLeave(() => !busy.value && confirmLeave());
+onBeforeRouteLeave(() => (!busy.value || routeLoading.value) && confirmLeave());
 onBeforeRouteUpdate((to, from) => {
     if (
         sameWorkspaceResearch(to, from) ||
@@ -990,7 +1006,7 @@ onBeforeRouteUpdate((to, from) => {
             !workspaceQuery(from.query).research)
     )
         return true;
-    return !busy.value && confirmLeave();
+    return (!busy.value || routeLoading.value) && confirmLeave();
 });
 function beforeUnload(event) {
     if (dirty.value) {
