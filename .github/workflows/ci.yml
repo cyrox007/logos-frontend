@@ -82,6 +82,15 @@ jobs:
       - name: Проверить длинное публичное меню рубрик на реальном Chromium
         run: python scripts/smoke-public-menu.py --dist dist --port 19473
 
+      - name: Проверить три уровня рубрик и компактные фильтры до и после Vue
+        run: python scripts/smoke-child-rubrics.py --dist dist --port 19473 --screenshots child-rubric-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.editor == '0' && success()
+        with:
+          name: child-rubric-synthetic-screenshots
+          path: child-rubric-screenshots
+
       - name: Проверить сохранение публичных абзацев и схем до и после Vue
         run: python scripts/smoke-public-reading.py --dist dist --port 19473
 
