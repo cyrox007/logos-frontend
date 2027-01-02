@@ -813,7 +813,20 @@
                         "
                     />
                     <label for="editor-body">Текст</label>
-                    <div class="note-transfer-layout">
+                    <EditorChangeProposals
+                        v-if="draft && authorized && hasPermission('write') && capability?.uid"
+                        :key="capability.uid + ':' + draft.publication_id"
+                        :actor="capability.uid"
+                        :role="capability.role"
+                        :permissions="capability.permissions"
+                        :draft="draft"
+                        :available="canUseSavedVersion && !sourceInvalid"
+                        @active="proposalActive = $event"
+                        @saved="acceptNoteTransfer"
+                        @conflict="conflict = $event"
+                        @session-expired="askForKey"
+                    />
+                    <div v-show="!proposalActive" class="note-transfer-layout">
                         <EditorNoteTransfer
                             v-if="draft && authorized && hasPermission('write') && capability?.uid"
                             :key="capability.uid + ':' + draft.publication_id"
@@ -853,7 +866,7 @@
                         />
                     </div>
                     <details
-                        v-show="noteOpen"
+                        v-show="noteOpen && !proposalActive"
                         ref="footnoteDetails"
                         class="draft-blocks"
                         @toggle="noteClosed"
@@ -1588,6 +1601,9 @@ const EditorResearchSources = defineAsyncComponent(() =>
 const EditorMethodology = defineAsyncComponent(() =>
     import('@/components/editor/EditorMethodology.vue')
 );
+const EditorChangeProposals = defineAsyncComponent(() =>
+    import('@/components/editor/EditorChangeProposals.vue')
+);
 const EditorNoteTransfer = defineAsyncComponent(() =>
     import('@/components/editor/EditorNoteTransfer.vue')
 );
@@ -1809,9 +1825,11 @@ const lifecycleAvailable = ref(false);
 const editorialWorkflow = ref(null);
 const stateVersion = ref(0);
 const transferLocked = ref(false);
+const proposalActive = ref(false);
 const editorLocked = computed(
     () =>
         transferLocked.value ||
+        proposalActive.value ||
         publicationState.value === 'archived' ||
         (!lifecycleAvailable.value && publishedVersion.value !== null)
 );
@@ -2006,7 +2024,7 @@ const conflictHasLocalChanges = computed(
 );
 const mayLoseDraft = computed(() =>
     draftNeedsExitWarning({
-        dirty: dirty.value || metadataDirty.value || transferLocked.value,
+        dirty: dirty.value || metadataDirty.value || transferLocked.value || proposalActive.value,
         saving: saving.value,
         uncertainSave: uncertainSave.value,
         conflict: conflict.value,

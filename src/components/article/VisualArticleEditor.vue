@@ -114,7 +114,7 @@
                     type="button"
                     aria-label="Формат"
                     title="Форматирование"
-                    aria-controls="visual-format-menu"
+                    :aria-controls="instancePrefix + 'visual-format-menu'"
                     :aria-expanded="formatOpen"
                     :aria-pressed="Object.values(active).some(Boolean)"
                     :disabled="locked || sourceMode"
@@ -128,7 +128,7 @@
             <div
                 v-if="formatOpen"
                 ref="formatMenu"
-                id="visual-format-menu"
+                :id="instancePrefix + 'visual-format-menu'"
                 class="visual-insert-menu visual-format-menu"
                 :style="popupStyle"
                 role="group"
@@ -202,7 +202,7 @@
                     ref="insertTrigger"
                     type="button"
                     aria-label="Вставить"
-                    aria-controls="visual-insert-menu"
+                    :aria-controls="instancePrefix + 'visual-insert-menu'"
                     :aria-expanded="insertOpen"
                     :disabled="toolLocked || !blockEnabled"
                     @mousedown.prevent
@@ -224,7 +224,7 @@
             </div>
             <div
                 v-if="insertOpen"
-                id="visual-insert-menu"
+                :id="instancePrefix + 'visual-insert-menu'"
                 ref="insertMenu"
                 class="visual-insert-menu"
                 :style="popupStyle"
@@ -260,9 +260,9 @@
             </div>
         </div>
         <div v-if="linkOpen" class="visual-link-panel">
-            <label for="visual-link-target">Внутренняя ссылка</label>
+            <label :for="instancePrefix + 'visual-link-target'">Внутренняя ссылка</label>
             <input
-                id="visual-link-target"
+                :id="instancePrefix + 'visual-link-target'"
                 ref="linkInput"
                 v-model="linkTarget"
                 placeholder="#раздел или /catalog/рубрика/статья"
@@ -283,7 +283,7 @@
         </p>
         <textarea
             v-if="sourceMode"
-            id="editor-body-source"
+            :id="instancePrefix + 'editor-body-source'"
             ref="sourceInput"
             class="visual-source"
             aria-label="HTML-исходник текста"
@@ -295,7 +295,7 @@
         />
         <div
             v-show="!sourceMode"
-            id="editor-body"
+            :id="instancePrefix + 'editor-body'"
             ref="surface"
             class="visual-surface"
             role="textbox"
@@ -333,6 +333,7 @@ import {
 import { escapeBlockText } from '@/domain/editor-blocks.mjs';
 const props = defineProps({
     modelValue: { type: String, default: '' },
+    instancePrefix: { type: String, default: '' },
     readonly: Boolean,
     blockEnabled: Boolean,
     mediaEnabled: Boolean,
