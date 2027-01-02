@@ -65,6 +65,18 @@
                     <input type="checkbox" v-model="imageConsent" :disabled="!canAct" />
                     Подтверждаю публикацию копий иллюстраций проверенной редакции.
                 </label>
+                <p
+                    v-if="
+                        available.includes('schedule') &&
+                        readability?.requires_review &&
+                        !state.readability_reviewed
+                    "
+                    class="muted"
+                    role="status"
+                >
+                    Для расписания отзовите прежнее решение и утвердите точную редакцию с основанием
+                    проверки читабельности.
+                </p>
                 <div class="workflow-buttons">
                     <button
                         v-for="action in available"
@@ -73,6 +85,12 @@
                         class="button button--outline"
                         :disabled="
                             !canAct ||
+                            (action === 'approve' &&
+                                readability?.requires_review &&
+                                !readabilityReason.trim()) ||
+                            (action === 'schedule' &&
+                                readability?.requires_review &&
+                                !state.readability_reviewed) ||
                             (action === 'reject' && !note.trim()) ||
                             (action === 'schedule' && !scheduleTime) ||
                             (imageCount &&
@@ -117,6 +135,8 @@ const props = defineProps({
     actorUid: { type: String, default: null },
     ready: { type: Boolean, default: false },
     imageCount: { type: Number, default: 0 },
+    readability: { type: Object, default: null },
+    readabilityReason: { type: String, default: '' },
     request: { type: Function, required: true }
 });
 const emit = defineEmits(['state', 'expired']);
@@ -134,6 +154,7 @@ const labels = {
 const actions = {
     submit: 'Отправить на проверку',
     approve: 'Утвердить редакцию',
+    readability_ack_v1: 'Проверка читабельности',
     reject: 'Отклонить редакцию',
     withdraw: 'Отозвать решение',
     schedule: 'Запланировать публикацию',
@@ -231,6 +252,8 @@ async function submit(operation) {
         expected_workflow_version: state.value.workflow_version,
         note: note.value.trim()
     };
+    if (operation === 'approve' && props.readabilityReason.trim())
+        body.readability_reason = props.readabilityReason.trim();
     if (['approve', 'schedule'].includes(operation))
         body.include_images = !!props.imageCount && imageConsent.value;
     if (operation === 'schedule') {
@@ -258,6 +281,10 @@ async function submit(operation) {
         if (generation !== serial) return;
         if (response.status === 401) {
             emit('expired');
+            return;
+        }
+        if (response.status === 422 && response.body?.code === 'readability_review_required') {
+            error.value = response.body.detail;
             return;
         }
         if (response.status !== 200)

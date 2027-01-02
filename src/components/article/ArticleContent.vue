@@ -566,6 +566,21 @@ export default {
         buildToc() {
             return buildArticleToc(this.$refs.contentRoot);
         },
+        goToReadabilityRegion(id) {
+            if (!/^r[0-9]+$/.test(id || '')) return;
+            const element = this.$refs.contentRoot?.querySelector(
+                '[data-logos-readability="' + id + '"]'
+            );
+            if (!element) return;
+            if (!element.hasAttribute('tabindex')) {
+                element.setAttribute('tabindex', '-1');
+                element.addEventListener('blur', () => element.removeAttribute('tabindex'), {
+                    once: true
+                });
+            }
+            element.focus({ preventScroll: true });
+            element.scrollIntoView({ block: 'center', behavior: 'instant' });
+        },
         goToSection(id) {
             const heading = Array.from(this.$refs.contentRoot.querySelectorAll('h2, h3')).find(
                 element => element.id === id
