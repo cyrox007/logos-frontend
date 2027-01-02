@@ -1,94 +1,113 @@
 <template>
-    <details class="note-transfer" @toggle="opened">
-        <summary>Перенести фрагмент из заметки</summary>
-        <p>
-            Только выделенный текст. Источник, ссылки и история заметки остаются приватными.
-            Сохраняется новая версия черновика, без публикации.
-        </p>
-        <p v-if="error" role="alert">{{ error }}</p>
-        <p v-if="notice" role="status">{{ notice }}</p>
-        <fieldset :disabled="busy || !!pending || !available">
-            <label
-                >Собственная заметка
-                <select v-model="selected" aria-label="Заметка для переноса" @change="choose">
-                    <option value="">Не выбрана</option>
-                    <option v-for="note in notes" :key="note.id" :value="note.id">
-                        {{ note.title || 'Без названия' }} · v{{ note.version }}
-                    </option>
-                </select>
-            </label>
-            <button type="button" class="button button--outline" @click="load(false)">
-                Обновить заметки
+    <details class="note-transfer" :open="panelOpen">
+        <summary @click.prevent="togglePanel">Перенести фрагмент из заметки</summary>
+        <p v-if="panelOpen && checking" role="status">Проверяем доступ…</p>
+        <div v-if="panelOpen && !panelVerified && !checking">
+            <p v-if="error" role="alert">{{ error }}</p>
+            <button type="button" class="button button--outline" @click="verifyOpen">
+                Проверить доступ
             </button>
-            <button v-if="before" type="button" class="button button--outline" @click="load(true)">
-                Ещё заметки
-            </button>
-            <label v-if="selected"
-                >Редакция заметки
-                <input
-                    v-model.number="version"
-                    aria-label="Редакция заметки для переноса"
-                    type="number"
-                    min="1"
-                    :max="maxVersion"
-                    @input="clearPreview"
-                />
-            </label>
-            <button v-if="selected" type="button" class="button button--outline" @click="preview">
-                Показать текст заметки
-            </button>
-            <template v-if="source">
+        </div>
+        <template v-if="panelOpen && panelVerified">
+            <p>
+                Только выделенный текст. Источник, ссылки и история заметки остаются приватными.
+                Сохраняется новая версия черновика, без публикации.
+            </p>
+            <p v-if="error" role="alert">{{ error }}</p>
+            <p v-if="notice" role="status">{{ notice }}</p>
+            <fieldset :disabled="busy || !!pending || !available">
                 <label
-                    >Выделите нужный текст
-                    <textarea
-                        ref="selection"
-                        readonly
-                        :value="source.text"
-                        rows="5"
-                        aria-label="Текст заметки для переноса"
-                        @select="capture"
-                        @keyup="capture"
-                        @mouseup="capture"
-                    />
-                </label>
-                <label
-                    >Место вставки
-                    <select v-model="position" aria-label="Место вставки заметки">
-                        <option value="end">В конец черновика</option>
-                        <option v-if="paragraphEnd !== null" value="paragraph">
-                            После выбранного абзаца
+                    >Собственная заметка
+                    <select v-model="selected" aria-label="Заметка для переноса" @change="choose">
+                        <option value="">Не выбрана</option>
+                        <option v-for="note in notes" :key="note.id" :value="note.id">
+                            {{ note.title || 'Без названия' }} · v{{ note.version }}
                         </option>
                     </select>
                 </label>
-                <label v-if="fragment"
-                    >Будет вставлено ровно это
-                    <textarea
-                        readonly
-                        :value="fragment"
-                        rows="3"
-                        aria-label="Предпросмотр фрагмента"
+                <button type="button" class="button button--outline" @click="load(false)">
+                    Обновить заметки
+                </button>
+                <button
+                    v-if="before"
+                    type="button"
+                    class="button button--outline"
+                    @click="load(true)"
+                >
+                    Ещё заметки
+                </button>
+                <label v-if="selected"
+                    >Редакция заметки
+                    <input
+                        v-model.number="version"
+                        aria-label="Редакция заметки для переноса"
+                        type="number"
+                        min="1"
+                        :max="maxVersion"
+                        @input="clearPreview"
                     />
                 </label>
                 <button
+                    v-if="selected"
                     type="button"
-                    class="button button--primary"
-                    :disabled="!fragment.trim()"
-                    @click="start"
+                    class="button button--outline"
+                    @click="preview"
                 >
-                    Перенести выделенный текст
+                    Показать текст заметки
                 </button>
-            </template>
-        </fieldset>
-        <p v-if="!available && !pending">Сначала сохраните текущие изменения черновика.</p>
-        <button
-            v-if="pending"
-            type="button"
-            class="button button--primary"
-            :disabled="busy"
-            @click="submit"
-        >
-            Проверить и повторить перенос
-        </button>
+                <template v-if="source">
+                    <label
+                        >Выделите нужный текст
+                        <textarea
+                            ref="selection"
+                            readonly
+                            :value="source.text"
+                            rows="5"
+                            aria-label="Текст заметки для переноса"
+                            @select="capture"
+                            @keyup="capture"
+                            @mouseup="capture"
+                        />
+                    </label>
+                    <label
+                        >Место вставки
+                        <select v-model="position" aria-label="Место вставки заметки">
+                            <option value="end">В конец черновика</option>
+                            <option v-if="paragraphEnd !== null" value="paragraph">
+                                После выбранного абзаца
+                            </option>
+                        </select>
+                    </label>
+                    <label v-if="fragment"
+                        >Будет вставлено ровно это
+                        <textarea
+                            readonly
+                            :value="fragment"
+                            rows="3"
+                            aria-label="Предпросмотр фрагмента"
+                        />
+                    </label>
+                    <button
+                        type="button"
+                        class="button button--primary"
+                        :disabled="!fragment.trim()"
+                        @click="start"
+                    >
+                        Перенести выделенный текст
+                    </button>
+                </template>
+            </fieldset>
+            <p v-if="!available && !pending">Сначала сохраните текущие изменения черновика.</p>
+            <button
+                v-if="pending"
+                type="button"
+                class="button button--primary"
+                :disabled="busy"
+                @click="submit"
+            >
+                Проверить и повторить перенос
+            </button>
+        </template>
     </details>
 </template>
 <script setup>
@@ -116,12 +135,16 @@ const notes = ref([]),
     busy = ref(false),
     pending = ref(null),
     error = ref(''),
-    notice = ref('');
+    notice = ref(''),
+    panelOpen = ref(false),
+    panelVerified = ref(false),
+    checking = ref(false);
 const locked = computed(() => !!pending.value || busy.value);
 watch(locked, v => emit('locked', v), { flush: 'sync' });
 let alive = true,
     loaded = false,
-    generation = 0;
+    generation = 0,
+    openEpoch = 0;
 const controller = new AbortController();
 const uid = v => typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
 const digest = async text =>
@@ -133,14 +156,22 @@ const digest = async text =>
 const escape = text =>
     text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
 const path = () => '/api/editor/drafts/' + props.draft.publication_id + '/note-transfer';
-function invalidate() {
-    generation++;
+function clearPrivateFields() {
     notes.value = [];
     before.value = null;
     selected.value = '';
+    version.value = maxVersion.value = null;
     clearPreview();
-    pending.value = null;
     loaded = false;
+}
+function invalidate() {
+    generation++;
+    openEpoch++;
+    panelOpen.value = false;
+    panelVerified.value = false;
+    checking.value = false;
+    clearPrivateFields();
+    pending.value = null;
     emit('session-expired');
 }
 watch(
@@ -246,8 +277,39 @@ function load(more) {
         loaded = true;
     });
 }
-function opened(e) {
-    if (e.target.open && !loaded && props.available) void load(false);
+function togglePanel() {
+    if (panelOpen.value) {
+        openEpoch++;
+        panelOpen.value = false;
+        panelVerified.value = false;
+        checking.value = false;
+        return;
+    }
+    panelOpen.value = true;
+    panelVerified.value = false;
+    void verifyOpen();
+}
+async function verifyOpen() {
+    if (!panelOpen.value) return;
+    const token = ++openEpoch,
+        stamp = generation;
+    panelVerified.value = false;
+    checking.value = true;
+    error.value = '';
+    try {
+        await verify(stamp);
+        if (!alive || stamp !== generation || token !== openEpoch || !panelOpen.value) return;
+        panelVerified.value = true;
+        if (!loaded && props.available) await load(false);
+    } catch {
+        if (alive && stamp === generation && token === openEpoch) {
+            clearPrivateFields();
+            panelVerified.value = false;
+            error.value = 'Не удалось подтвердить доступ. Закрытые заметки не показаны.';
+        }
+    } finally {
+        if (alive && token === openEpoch) checking.value = false;
+    }
 }
 function clearPreview() {
     source.value = null;
@@ -314,6 +376,7 @@ async function start() {
             body: {
                 uid: crypto.randomUUID(),
                 expected_version: old.version,
+                expected_state_version: old.state_version,
                 note_id: source.value.note_id,
                 note_version: source.value.version,
                 start_offset: startOffset.value,
@@ -344,12 +407,19 @@ async function submitAttempt() {
         if (!alive || pending.value !== attempt) throw e;
         if (
             e.status === 409 &&
-            e.data?.code === 'draft_version_conflict' &&
-            Number.isInteger(e.data.current_version) &&
-            e.data.current_version > attempt.old.version
+            Number.isInteger(e.data?.current_version) &&
+            ((e.data.code === 'draft_version_conflict' &&
+                e.data.current_version > attempt.old.version) ||
+                (e.data.code === 'draft_state_conflict' &&
+                    e.data.current_version === attempt.old.version &&
+                    Number.isInteger(e.data.current_state_version) &&
+                    e.data.current_state_version >= attempt.old.state_version))
         ) {
             pending.value = null;
             emit('conflict', e.data.current_version);
+            notice.value =
+                'Черновик или состояние публикации изменились. Выделение сохранено; проверьте актуальную версию.';
+            return;
         } else if ([403, 404, 422].includes(e.status)) pending.value = null;
         throw e;
     }
@@ -361,6 +431,7 @@ async function submitAttempt() {
         r.id !== b.uid ||
         r.publication_id !== attempt.old.publication_id ||
         r.base_version !== b.expected_version ||
+        r.base_state_version !== b.expected_state_version ||
         r.new_version !== b.expected_version + 1 ||
         r.note_id !== b.note_id ||
         r.note_version !== b.note_version ||
@@ -369,13 +440,20 @@ async function submitAttempt() {
         r.insert_offset !== b.insert_offset ||
         r.fragment_sha256 !== b.fragment_sha256 ||
         !Number.isInteger(result.current_version) ||
-        result.current_version < r.new_version
+        result.current_version < r.new_version ||
+        !Number.isInteger(result.current_state_version) ||
+        result.current_state_version < r.base_state_version ||
+        !['draft', 'published', 'pending', 'withdrawn', 'archived'].includes(result.current_status)
     )
         throw Error();
-    if (result.current_version > r.new_version && d === null) {
+    if (
+        (result.current_version > r.new_version ||
+            result.current_state_version !== r.base_state_version) &&
+        d === null
+    ) {
         pending.value = null;
         emit('conflict', result.current_version);
-        notice.value = 'Перенос сохранён в истории; есть более новая редакция.';
+        notice.value = 'Перенос сохранён в истории; редакция или состояние публикации изменились.';
         return;
     }
     if (
@@ -385,6 +463,8 @@ async function submitAttempt() {
         d.title !== attempt.old.title ||
         d.content !== attempt.content ||
         d.status !== attempt.old.status ||
+        d.status !== result.current_status ||
+        d.state_version !== result.current_state_version ||
         d.state_version !== attempt.old.state_version ||
         d.published_version !== attempt.old.published_version ||
         d.category_id !== attempt.old.category_id ||

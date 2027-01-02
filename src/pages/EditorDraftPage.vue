@@ -656,6 +656,15 @@
                     <details v-if="serverDraft" open>
                         <summary>Версия {{ serverDraft.version }} на сервере</summary>
                         <strong>{{ serverDraft.title }}</strong>
+                        <p
+                            v-if="
+                                materialStatusLabels[serverDraft.status] &&
+                                Number.isInteger(serverDraft.state_version)
+                            "
+                        >
+                            Состояние: {{ materialStatusLabels[serverDraft.status] }} · версия
+                            состояния {{ serverDraft.state_version }}
+                        </p>
                         <pre>{{ serverDraft.content }}</pre>
                         <button
                             class="button button--outline"
