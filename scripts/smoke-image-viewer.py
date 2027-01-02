@@ -18,9 +18,20 @@ base = importlib.util.module_from_spec(spec); spec.loader.exec_module(base)
 PATH = '/catalog/samples/gallery-fixture'
 IMAGES = [f'{base.API}/publications/{base.UID}/images/00000000-0000-4000-8000-{i+100:012d}' for i in range(41)]
 LONG = 'Подпись к синтетической иллюстрации. Источник: учебный стенд. ' * 35
-BODY = '<h2 id="first">Синтетическая галерея</h2>' + ''.join(
-    f'<figure><img loading="lazy" src="{src}" alt="Стендовый кадр {i+1}"><figcaption>{LONG if i==1 else f"Кадр {i+1}. Источник: учебный стенд."}</figcaption></figure>'
-    for i,src in enumerate(IMAGES))
+def illustration(i,src):
+    image=f'<img loading="lazy" src="{src}" alt="Стендовый кадр {i+1}">'
+    # Author navigation remains intact even when the linked picture is part of the gallery.
+    if i==40:image=f'<a href="/catalog/samples/linked-target">{image}</a>'
+    if i==2:
+        # Legacy import may carry heading formatting on image-only blocks.
+        # It must not leak into the image control or create a visible label.
+        return '<h3 id="image-only">'+image+'</h3><h3 id="caption-only">Рис. 3. Синтетическая подпись</h3><h3 id="after-figure">Следующая глава</h3>'
+    caption=LONG if i==1 else f"Кадр {i+1}. Источник: учебный стенд."
+    if i==0:caption+=' <a href="/catalog/samples/caption-target">Источник</a>'
+    return '<figure>'+image+'<figcaption>'+caption+'</figcaption></figure>'
+BODY = '<h2 id="first">Синтетическая галерея</h2>' + ''.join(illustration(i,src) for i,src in enumerate(IMAGES))
+# Exact SSR display contract; the backend HTTPS/PG test independently proves its generated link.
+SSR_BODY=BODY.replace(f'<img loading="lazy" src="{IMAGES[0]}" alt="Стендовый кадр 1">',f'<a class="article-image-zoom" href="{IMAGES[0]}" aria-label="Открыть изображение: Стендовый кадр 1"><img loading="lazy" src="{IMAGES[0]}" alt="Стендовый кадр 1"></a>',1)
 
 
 def png(w,h):
@@ -55,8 +66,17 @@ def check(browser,origin,width,screenshots):
         else:external.append(route.request.url);route.abort()
     ctx.route('**/*',allow);page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(origin+PATH,wait_until='domcontentloaded')
+    expect(page.locator('.public-prerender')).to_have_count(0)
     root=page.locator('.article-sheet__content');expect(root).to_be_visible()
-    triggers=root.get_by_role('button',name='Увеличить изображение',exact=False);expect(triggers).to_have_count(41)
+    triggers=root.get_by_role('button',name='Увеличить изображение',exact=False);expect(triggers).to_have_count(40)
+    assert triggers.evaluate_all('els=>els.every(e=>e.childElementCount===1 && e.firstElementChild.tagName==="IMG" && !e.textContent.trim() && e.getAttribute("aria-haspopup")==="dialog")')
+    expect(root.locator('figure').last.locator('a')).to_have_attribute('href','/catalog/samples/linked-target')
+    expect(root.locator('figcaption a').first).to_have_attribute('href','/catalog/samples/caption-target')
+    assert root.locator('figure').last.locator('button').count()==0
+    malformed=root.locator('#image-only button');malformed.scroll_into_view_if_needed()
+    page.wait_for_function('document.querySelector("#image-only img").naturalWidth>0')
+    assert malformed.evaluate('b=>getComputedStyle(b).fontSize==="13px" && getComputedStyle(b).fontWeight==="400" && b.getBoundingClientRect().height===b.firstElementChild.getBoundingClientRect().height')
+    assert root.locator('#caption-only').evaluate('e=>e.tagName==="H3" && +parseFloat(getComputedStyle(e).fontSize)>=24')
     trigger=triggers.nth(4);trigger.scroll_into_view_if_needed();trigger.focus();page.wait_for_timeout(100)
     previous=page.evaluate('({x:scrollX,y:scrollY,body:document.body.style.cssText,root:document.documentElement.style.cssText})')
     trigger.press('Enter');dialog=page.get_by_role('dialog',name='Просмотр иллюстраций');expect(dialog).to_be_visible()
@@ -69,6 +89,7 @@ def check(browser,origin,width,screenshots):
         assert g['fit']=='contain' and g['scroll']<=g['client']+1,g
         vals=[int(x) for x in g['bg'].removeprefix('rgb(').removesuffix(')').split(',')[:3]];assert max(vals)<60,g
     shape()
+    assert dialog.evaluate('d=>getComputedStyle(d).animationName')=='none'
     close=dialog.get_by_role('button',name='Закрыть',exact=True)
     back=dialog.get_by_role('button',name='Предыдущее изображение')
     next_=dialog.get_by_role('button',name='Следующее изображение')
@@ -115,13 +136,75 @@ def check(browser,origin,width,screenshots):
         if width<650:
             triggers.nth(4).scroll_into_view_if_needed();triggers.nth(4).click();count(5)
             page.set_viewport_size({'width':820,'height':width});page.wait_for_function('Math.abs(document.querySelector(".article-gallery").getBoundingClientRect().height - innerHeight) <= 2');close.click();expect(dialog).not_to_be_visible();expect(triggers.nth(4)).to_be_focused()
-            box=triggers.nth(4).bounding_box();assert box and box['y']>=-1 and box['y']+box['height']<=width+1,box
+            box=triggers.nth(4).bounding_box();assert box and box['y']>=-1 and box['y']<width-44 and box['y']+box['height']>box['y']+44,box
             assert page.evaluate('document.body.style.cssText')==previous['body']
             page.set_viewport_size({'width':width,'height':820})
-        expect(root.locator('figure')).to_have_count(41);expect(root.locator('figcaption').nth(1)).to_have_text(LONG.strip())
+        expect(root.locator('figure')).to_have_count(40);expect(root.locator('figcaption').nth(1)).to_have_text(LONG.strip())
         assert not errors and not external,(errors,external)
         print(f'PASS gallery {width}: fullscreen dark contain, 41-order/caption, icon bounds, keyboard/focus/scroll, {"touch swipe/orientation" if width<650 else "desktop"}',flush=True)
     finally:ctx.close()
+
+
+def check_interaction(browser,origin,width,screenshots):
+    ctx=browser.new_context(viewport={'width':width,'height':820},ignore_https_errors=True,has_touch=width<650,reduced_motion='no-preference')
+    page=ctx.new_page()
+    page.goto(origin+PATH,wait_until='domcontentloaded')
+    expect(page.locator('.public-prerender')).to_have_count(0)
+    root=page.locator('.article-sheet__content');trigger=root.get_by_role('button',name='Увеличить изображение 1:',exact=False)
+    expect(trigger).to_be_visible()
+    img=trigger.locator('img');img.scroll_into_view_if_needed();page.wait_for_function('document.querySelector(".article-image-zoom img").naturalWidth>0')
+    prior=page.evaluate('scrollY')
+    bounds=trigger.bounding_box();ib=img.bounding_box();assert bounds and ib and abs(bounds['width']-ib['width'])<=1 and abs(bounds['height']-ib['height'])<=1,(bounds,ib)
+    assert img.evaluate('e=>getComputedStyle(e).cursor')=='zoom-in'
+    assert root.locator('figure').first.get_by_role('button').count()==1
+    assert root.locator('figure').first.locator('figcaption').evaluate('c=>getComputedStyle(c).fontSize==="13px"')
+    assert root.locator('figure').first.evaluate('f=>{const i=f.querySelector("img").getBoundingClientRect(),c=f.querySelector("figcaption").getBoundingClientRect();return c.top-i.bottom<40}')
+    if screenshots:page.screenshot(path=str(screenshots/f'image-tap-{width}-article.png'))
+    # Real target is the image itself, not a row next to it.
+    if width<650:img.tap()
+    else:img.click()
+    dialog=page.get_by_role('dialog',name='Просмотр иллюстраций');expect(dialog).to_be_visible()
+    expect(dialog.locator('img')).to_have_attribute('src',IMAGES[0])
+    assert dialog.evaluate('d=>getComputedStyle(d).animationDuration')=='0.18s'
+    page.wait_for_function('document.querySelector(".article-gallery").getAnimations().every(a=>a.playState==="finished")')
+    if screenshots:page.screenshot(path=str(screenshots/f'image-tap-{width}-open.png'))
+    # Click inside the displayed picture does not close it. Unused contain
+    # letterbox space acts as the backdrop, including a real mobile touch.
+    stage=dialog.locator('.article-gallery__stage')
+    box=stage.bounding_box();assert box
+    center=(box['x']+box['width']/2,box['y']+box['height']/2)
+    point=stage.evaluate('e=>{let i=e.querySelector("img"),r=i.getBoundingClientRect(),s=Math.min(r.width/i.naturalWidth,r.height/i.naturalHeight);return r.height-i.naturalHeight*s>10?[r.left+r.width/2,r.top+2]:[r.left+2,r.top+r.height/2]}')
+    if width<650:page.touchscreen.tap(*center)
+    else:page.mouse.click(*center)
+    expect(dialog).to_be_visible()
+    # Observe the actual outgoing animation before the native close event.
+    dialog.evaluate('d=>{window.galleryMotion=[];d.addEventListener("animationstart",e=>window.galleryMotion.push(e.animationName));d.addEventListener("close",()=>window.galleryMotion.push("closed"))}')
+    if width<650:page.touchscreen.tap(*point)
+    else:page.mouse.click(*point)
+    expect(dialog).not_to_be_visible();expect(trigger).to_be_focused()
+    page.wait_for_function('window.galleryMotion.includes("closed")')
+    assert page.evaluate('window.galleryMotion')==['article-gallery-out','closed'],page.evaluate('window.galleryMotion')
+    assert abs(page.evaluate('scrollY')-prior)<=2,(prior,page.evaluate('scrollY'))
+    # Reopen by keyboard then X with the same smooth close/focus.
+    trigger.press('Space');expect(dialog).to_be_visible()
+    # Invoke X while entering (same JavaScript frame), preserving the current
+    # opacity rather than snapping to opaque before the outgoing transition.
+    dialog.evaluate('d=>{const before=getComputedStyle(d).opacity;d.querySelector(".article-gallery__control").click();window.rapidFade=[before,d.style.getPropertyValue("--article-gallery-close-opacity")]}')
+    assert page.evaluate('window.rapidFade[0]===window.rapidFade[1] && Number(window.rapidFade[1])>=0 && Number(window.rapidFade[1])<=1')
+    expect(dialog).not_to_be_visible();expect(trigger).to_be_focused()
+    assert page.locator('dialog.article-gallery').evaluate('d=>!d.style.getPropertyValue("--article-gallery-close-opacity")')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+    ctx.close()
+    # No JS: a real same-origin image URL is directly reachable by tapping the
+    # native fallback link. Authored links still navigate to authored targets.
+    ctx=browser.new_context(viewport={'width':width,'height':820},ignore_https_errors=True,java_script_enabled=False)
+    page=ctx.new_page();page.goto(origin+PATH,wait_until='domcontentloaded')
+    link=page.get_by_role('link',name='Открыть изображение: Стендовый кадр 1');expect(link).to_have_attribute('href',IMAGES[0]);expect(link.locator('img')).to_be_visible()
+    assert link.evaluate('e=>getComputedStyle(e).cursor')=='zoom-in'
+    expect(page.locator('.article-sheet__content figure').last.locator('a')).to_have_attribute('href','/catalog/samples/linked-target')
+    link.focus();link.press('Enter');expect(page).to_have_url(origin+IMAGES[0])
+    ctx.close()
+    print(f'PASS tap {width}: image hit target, native noJS URL, preserved linked image/caption, smooth close/backdrop, focus/scroll',flush=True)
 
 
 def main():
@@ -136,6 +219,11 @@ def main():
     class Handler(handler):
         def do_GET(self):
             path=urlsplit(self.path).path
+            if path==PATH:
+                raw=(args.dist/'index.html').read_text(encoding='utf-8')
+                body='<div class="site-shell public-prerender"><main class="container"><article class="article-sheet"><div class="article-sheet__reading"><div class="article-sheet__content">'+SSR_BODY+'</div></div></article></main></div>'
+                data=raw.replace('<div id="app"></div>','<div id="app">'+body+'</div>',1).encode()
+                self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
             if path in IMAGES:
                 b=PORT if IMAGES.index(path)==1 else LAND
                 self.send_response(200);self.send_header('Content-Type','image/png');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b);return
@@ -148,7 +236,9 @@ def main():
                 with sync_playwright() as pw:
                     browser=pw.chromium.launch()
                     try:
-                        for width in (320,390,1280):check(browser,origin,width,args.screenshots)
+                        for width in (320,390,1280):
+                            check(browser,origin,width,args.screenshots)
+                            check_interaction(browser,origin,width,args.screenshots)
                     finally:browser.close()
             finally:server.shutdown();t.join()
 if __name__=='__main__':main()

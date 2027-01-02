@@ -22,11 +22,11 @@ ENTRY = '/staff-logos'
 UID = public_smoke.UID
 ALL = ['read', 'write', 'create', 'publish', 'category', 'media_read', 'media_write']
 ROLES = {
-    'admin': (ALL + ['users','audit','review'], ['Статьи и разделы','Медиатека','Пользователи','Настройки сайта','Журнал']),
-    'chief': (ALL + ['review'], ['Статьи и разделы','Медиатека']),
-    'editor': (ALL, ['Статьи и разделы','Медиатека']),
-    'author': (['read','write','create'], ['Статьи и разделы']),
-    'corrector': (['read','write','media_read'], ['Статьи и разделы','Медиатека']),
+    'admin': (ALL + ['users','audit','review'], ['Статьи и разделы','Исследования','Медиатека','Пользователи','Настройки сайта','Журнал']),
+    'chief': (ALL + ['review'], ['Статьи и разделы','Исследования','Медиатека']),
+    'editor': (ALL, ['Статьи и разделы','Исследования','Медиатека']),
+    'author': (['read','write','create'], ['Статьи и разделы','Исследования']),
+    'corrector': (['read','write','media_read'], ['Статьи и разделы','Исследования','Медиатека']),
 }
 
 

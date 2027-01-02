@@ -14,6 +14,7 @@
                 type="button"
                 :disabled="
                     busy ||
+                    researchDirty ||
                     importDialog?.working ||
                     mayLoseDraft ||
                     creationDirty ||
@@ -141,6 +142,22 @@
             >
                 Повторить проверку полномочий
             </button>
+            <EditorResearchRegistry
+                v-if="
+                    authorized &&
+                    listMode &&
+                    adminSection === 'research' &&
+                    hasPermission('read') &&
+                    capability?.uid
+                "
+                :key="
+                    capability.uid + ':' + capability.role + ':' + capability.permissions.join(',')
+                "
+                :actor="capability.uid"
+                :permissions="capability.permissions"
+                @session-expired="askForKey"
+                @dirty="researchDirty = $event"
+            />
             <EditorMediaPanel
                 v-if="
                     authorized &&
@@ -1427,7 +1444,15 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+    computed,
+    defineAsyncComponent,
+    nextTick,
+    onBeforeUnmount,
+    onMounted,
+    ref,
+    watch
+} from 'vue';
 import EditorShell from '@/components/editor/EditorShell.vue';
 import ArticleImportDialog from '@/components/editor/ArticleImportDialog.vue';
 import EditorTabs from '@/components/editor/EditorTabs.vue';
@@ -1479,6 +1504,9 @@ import {
     updateDraftImageCaption
 } from '@/domain/editor-blocks.mjs';
 
+const EditorResearchRegistry = defineAsyncComponent(() =>
+    import('@/components/editor/EditorResearchRegistry.vue')
+);
 const props = defineProps({ uid: { type: String, default: null } });
 const uidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const router = useRouter();
@@ -1704,6 +1732,7 @@ const publicationNotice = ref('');
 const needsLogin = ref(false);
 const authorized = ref(false);
 const capability = ref(null);
+const researchDirty = ref(false);
 watch(
     [
         authorized,
@@ -1756,8 +1785,9 @@ const pageHeading = computed(() =>
         ? 'Черновик материала'
         : createMode.value
         ? 'Новая статья'
-        : { media: 'Медиатека', users: 'Пользователи', audit: 'Журнал' }[adminSection.value] ||
-          'Статьи и разделы'
+        : { research: 'Исследования', media: 'Медиатека', users: 'Пользователи', audit: 'Журнал' }[
+              adminSection.value
+          ] || 'Статьи и разделы'
 );
 const creationDirty = computed(
     () =>
