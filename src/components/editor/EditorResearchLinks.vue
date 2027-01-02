@@ -36,9 +36,9 @@
                 </button>
             </li>
         </ul>
-        <details v-if="editable && current" @toggle="onOpen">
+        <details v-if="editable" v-show="current" @toggle="onOpen">
             <summary>Добавить связь</summary>
-            <fieldset :disabled="busy || !!pending">
+            <fieldset :disabled="busy || !!pending || !current">
                 <label
                     >Тип материала
                     <select v-model="kind" aria-label="Тип материала" @change="changeKind">
@@ -116,7 +116,7 @@ const props = defineProps({
     researchId: { type: String, required: true },
     editable: Boolean
 });
-const emit = defineEmits(['session-expired', 'working']);
+const emit = defineEmits(['session-expired', 'working', 'dirty']);
 const base = '/api/editor/researches/' + props.researchId;
 const current = ref(null),
     busy = ref(false),
@@ -136,7 +136,54 @@ const available = computed(() =>
     )
 );
 const working = computed(() => busy.value || !!pending.value);
-watch(working, v => emit('working', v));
+watch(working, v => emit('working', v), { flush: 'sync' });
+watch(locator, v => emit('dirty', v !== ''), { flush: 'sync' });
+let scope = null,
+    minimumVersion = 0;
+function clearOptions() {
+    options.value = [];
+    before.value = null;
+    target.value = '';
+}
+function clearPrivileged() {
+    current.value = null;
+    clearOptions();
+}
+async function access() {
+    const response = await fetch('/api/editor/me', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: controller.signal
+    });
+    const me = await response.json().catch(() => null);
+    if (!alive) throw new Error('stale');
+    if (
+        response.status === 401 ||
+        (response.ok && typeof me?.uid === 'string' && me.uid !== props.actor)
+    )
+        throw new Denied(401, 'research_actor_mismatch');
+    if (
+        !response.ok ||
+        me?.uid !== props.actor ||
+        typeof me.role !== 'string' ||
+        !Array.isArray(me.permissions) ||
+        !me.permissions.includes('read')
+    ) {
+        clearPrivileged();
+        throw new Denied(response.ok ? 403 : response.status);
+    }
+    const signature = JSON.stringify([me.role, [...me.permissions].sort()]);
+    if (scope !== null && scope !== signature) clearPrivileged();
+    scope = signature;
+    return signature;
+}
+async function guardedCall(path, method = 'GET', body) {
+    const before = await access();
+    const result = await call(path, method, body);
+    if ((await access()) !== before) throw new Error('authorization changed');
+    return result;
+}
 let alive = true;
 const controller = new AbortController();
 class Denied extends Error {
@@ -167,8 +214,7 @@ async function call(path, method = 'GET', body) {
 }
 function fail(f) {
     if (f.status === 401 || f.code === 'research_actor_mismatch') {
-        current.value = null;
-        options.value = [];
+        clearPrivileged();
         pending.value = null;
         emit('session-expired');
         return;
@@ -195,22 +241,32 @@ async function work(fn) {
     }
 }
 function apply(row) {
-    if (
-        !validLinkSet(row, props.researchId) ||
-        (current.value && row.version < current.value.version)
-    )
+    if (!validLinkSet(row, props.researchId) || row.version < minimumVersion)
         throw new Error('invalid links');
     current.value = row;
+    minimumVersion = row.version;
     pending.value = null;
 }
 function load() {
-    return work(async () => apply(await call('/links')));
+    if (busy.value || pending.value) return;
+    clearPrivileged();
+    return work(async () => {
+        const signature = await access();
+        const row = await call('/links');
+        const data = await call('/link-options?' + new URLSearchParams({ kind: kind.value }));
+        if ((await access()) !== signature || !validLinkOptions(data))
+            throw new Error('invalid refresh');
+        apply(row);
+        options.value = data.items;
+        before.value = data.before;
+    });
 }
 function optionsPage(more = false) {
     return work(async () => {
         const q = new URLSearchParams({ kind: kind.value });
         if (more && before.value) q.set('before', before.value);
-        const data = await call('/link-options?' + q);
+        const data = await guardedCall('/link-options?' + q);
+        if (!current.value) throw new Error('authorization changed; refresh');
         if (!validLinkOptions(data)) throw new Error('invalid options');
         options.value = more
             ? [...options.value, ...data.items.filter(x => !options.value.some(o => o.id === x.id))]
@@ -267,20 +323,24 @@ function submit() {
         const attempt = pending.value;
         if (!attempt) return;
         try {
-            const row = await call('/links', 'PUT', attempt);
+            const row = await guardedCall('/links', 'PUT', attempt);
             if (!confirmsLinkMutation(row, props.researchId, attempt))
                 throw new Error('invalid acknowledgement');
             apply(row);
             target.value = '';
+            if (attempt.operation === 'link' && locator.value === attempt.locator)
+                locator.value = '';
             notice.value = 'Связи сохранены.';
         } catch (f) {
             if (f instanceof Denied && f.status === 409 && f.code !== 'research_actor_mismatch') {
-                const row = await call('/links');
-                if (!validLinkSet(row, props.researchId) || row.version < current.value.version)
+                const row = await guardedCall('/links');
+                if (!validLinkSet(row, props.researchId) || row.version < minimumVersion)
                     throw new Error('invalid reconciliation');
                 if (confirmsLinkMutation(row, props.researchId, attempt)) {
                     apply(row);
                     target.value = '';
+                    if (attempt.operation === 'link' && locator.value === attempt.locator)
+                        locator.value = '';
                     notice.value = 'Изменение связи подтверждено.';
                     return;
                 }
@@ -296,6 +356,7 @@ onBeforeUnmount(() => {
     alive = false;
     controller.abort();
     emit('working', false);
+    emit('dirty', false);
 });
 </script>
 <style scoped>
