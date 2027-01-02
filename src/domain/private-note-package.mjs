@@ -1,4 +1,5 @@
 /** M13.5.1: verify an offline prepared kit, never unzip or upload automatically. */
+import { importFingerprint, DOCX_MIME, DOCX_SOURCE_LIMIT } from './editor-article-import.mjs';
 const MiB = 1024 * 1024;
 const hash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const unitKey = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
@@ -220,10 +221,15 @@ export async function openNoteKit(list) {
             size(meta.canonical_size, 131072);
         const articleSupported =
             meta.target === 'publication-draft' &&
-            ['txt', 'html', 'markdown'].includes(meta.source_format) &&
             meta.canonical_format === 'html' &&
-            (meta.source_format === 'html' ||
-                (!meta.media.length && !meta.image_refs.length && !declared.images.length));
+            (meta.source_format === 'docx'
+                ? size(meta.original_size, DOCX_SOURCE_LIMIT) &&
+                  declared.images.length === 0 &&
+                  meta.conversion?.parser === 'logos-offline-docx/1' &&
+                  meta.conversion.target === 'publication-draft'
+                : ['txt', 'html', 'markdown'].includes(meta.source_format) &&
+                  (meta.source_format === 'html' ||
+                      (!meta.media.length && !meta.image_refs.length && !declared.images.length)));
         units.push({
             articleSupported,
             declaredImages: declared.images,
@@ -283,14 +289,15 @@ export async function loadNoteKitUnit(kit, key) {
     };
 }
 
-/** Preserve the exact canonical source and its L07 keys. No DOCX binary yet. */
+/** Preserve exact source/manifest and the existing L07 keys. */
 export async function loadArticleKitUnit(kit, key) {
     const item = kit.units.find(x => x.key === key);
     require(item?.articleSupported);
-    const { meta } = item;
+    const { meta } = item,
+        docx = item.format === 'docx';
     const original = await readFile(
         kit.files.get(item.originalPath),
-        512 * 1024,
+        docx ? DOCX_SOURCE_LIMIT : 512 * 1024,
         meta.original_size,
         meta.original_sha256
     );
@@ -300,21 +307,64 @@ export async function loadArticleKitUnit(kit, key) {
         meta.canonical_size,
         meta.canonical_sha256
     );
-    const raw = decode(original),
-        html = decode(canonical);
-    require(raw.trim() &&
-        html.trim() &&
-        (await checksum(new TextEncoder().encode(raw))) === meta.original_sha256 &&
+    const html = decode(canonical);
+    require(html.trim() &&
         (await checksum(new TextEncoder().encode(html))) === meta.canonical_sha256);
-    if (item.format === 'markdown') require(meta.conversion?.sha256 === meta.canonical_sha256);
-    else
-        require(meta.conversion === null &&
-            (item.format !== 'html' || meta.original_sha256 === meta.canonical_sha256));
+    let origin,
+        docxFile = null;
+    if (docx) {
+        require(meta.conversion?.parser === 'logos-offline-docx/1' &&
+            meta.conversion.target === 'publication-draft' &&
+            Array.isArray(meta.conversion.media) &&
+            Array.isArray(meta.conversion.image_refs) &&
+            (await importFingerprint(meta.conversion.media)) ===
+                (await importFingerprint(meta.media)) &&
+            (await importFingerprint(meta.conversion.image_refs)) ===
+                (await importFingerprint(meta.image_refs)));
+        origin = {
+            ...meta.identity,
+            format: 'docx',
+            original_size: meta.original_size,
+            source_sha256: meta.original_sha256,
+            canonical_sha256: meta.canonical_sha256,
+            conversion_sha256: await importFingerprint(meta.conversion)
+        };
+        docxFile = new File([original], meta.original_file, { type: DOCX_MIME });
+    } else {
+        const raw = decode(original);
+        require(raw.trim() &&
+            (await checksum(new TextEncoder().encode(raw))) === meta.original_sha256);
+        if (item.format === 'markdown') require(meta.conversion?.sha256 === meta.canonical_sha256);
+        else
+            require(meta.conversion === null &&
+                (item.format !== 'html' || meta.original_sha256 === meta.canonical_sha256));
+        origin = {
+            ...meta.identity,
+            format: item.format === 'txt' ? 'text' : item.format,
+            original: raw,
+            source_sha256: meta.original_sha256,
+            canonical_sha256: meta.canonical_sha256
+        };
+    }
     const matches = [],
         seen = new Set(),
         used = new Set(),
-        cached = new Map();
-    const prefix = 'units/' + key + '/';
+        cached = new Map(),
+        prefix = 'units/' + key + '/';
+    async function bytesFor(media) {
+        let bytes = cached.get(media.file);
+        if (!bytes) {
+            bytes = await readFile(
+                kit.files.get(prefix + media.file),
+                4 * MiB,
+                media.size,
+                media.sha256
+            );
+            cached.set(media.file, bytes);
+        }
+        require(bytes.byteLength === media.size && media.file.slice(6, 70) === media.sha256);
+        return bytes;
+    }
     for (const ref of meta.image_refs) {
         require(ref &&
             unitKey(ref.key) &&
@@ -324,9 +374,11 @@ export async function loadArticleKitUnit(kit, key) {
             [...ref.alt].length <= 300 &&
             typeof ref.file === 'string');
         seen.add(ref.key);
-        const declared = item.declaredImages.find(x => x?.key === ref.key);
+        const declared = docx
+            ? { file: { path: ref.path, size: ref.size, sha256: ref.sha256 } }
+            : item.declaredImages.find(x => x?.key === ref.key);
         require(declared &&
-            fields(declared, ['key', 'file']) &&
+            (docx || fields(declared, ['key', 'file'])) &&
             fields(declared.file, ['path', 'sha256', 'size']) &&
             declared.file.sha256 === ref.sha256);
         const media = meta.media.find(
@@ -337,18 +389,10 @@ export async function loadArticleKitUnit(kit, key) {
             ['image/png', 'image/jpeg', 'image/webp'].includes(media.mime) &&
             typeof media.path === 'string' &&
             /^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*)*$/.test(media.path));
+        if (docx) require(media.referenced === true && media.mime === ref.mime);
         used.add(media.path);
-        let bytes = cached.get(ref.file);
-        if (!bytes) {
-            bytes = await readFile(
-                kit.files.get(prefix + ref.file),
-                4 * MiB,
-                media.size,
-                ref.sha256
-            );
-            cached.set(ref.file, bytes);
-        }
-        const name = media.path.split('/').pop();
+        const bytes = await bytesFor(media),
+            name = media.path.split('/').pop();
         matches.push({
             key: ref.key,
             name,
@@ -357,20 +401,18 @@ export async function loadArticleKitUnit(kit, key) {
             file: new File([bytes], name, { type: media.mime })
         });
     }
-    require(meta.image_refs.length === item.declaredImages.length &&
-        used.size === meta.media.length &&
-        meta.media.every(x => used.has(x.path)));
-    return {
-        key,
-        title: meta.title,
-        html,
-        matches,
-        origin: {
-            ...meta.identity,
-            format: item.format === 'txt' ? 'text' : item.format,
-            original: raw,
-            source_sha256: meta.original_sha256,
-            canonical_sha256: meta.canonical_sha256
-        }
-    };
+    if (docx) {
+        require(item.declaredImages.length === 0 &&
+            new Set(meta.media.map(x => x.path)).size === meta.media.length &&
+            meta.media.every(
+                x => typeof x.referenced === 'boolean' && x.referenced === used.has(x.path)
+            ));
+        // Unused native images are preserved only in the exact original/kit,
+        // never sent to the media library; independently verify their kit bytes.
+        for (const media of meta.media) await bytesFor(media);
+    } else
+        require(meta.image_refs.length === item.declaredImages.length &&
+            used.size === meta.media.length &&
+            meta.media.every(x => used.has(x.path)));
+    return { key, title: meta.title, html, matches, origin, docxFile };
 }

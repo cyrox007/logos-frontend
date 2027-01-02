@@ -2,6 +2,8 @@ import { escapeBlockText } from './editor-blocks.mjs';
 import { prepareEditorHtml, serializeEditor } from './editor-html.mjs';
 
 export const IMPORT_BODY_LIMIT = 512 * 1024;
+export const DOCX_SOURCE_LIMIT = 8 * 1024 * 1024;
+export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 export const IMPORT_IMAGE_LIMIT = 48;
 export const IMPORT_FILE_LIMIT = 4 * 1024 * 1024;
 export const IMPORT_TOTAL_LIMIT = 64 * 1024 * 1024;
@@ -299,20 +301,36 @@ export async function importDigest(value) {
     return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-// The manifest uses ASCII property names, integers, strings and arrays only.
-// This mirrors the server's UTF-8 sorted-key, no-whitespace JSON digest.
+// Match Python sorted-key UTF-8 JSON literally. Native DOCX bookmark names
+// can be Unicode or integer-like keys; rebuilding an object then stringify
+// would reorder numeric keys in JS and change an otherwise exact manifest SHA.
 export async function importFingerprint(payload) {
-    function ordered(value) {
-        if (Array.isArray(value)) return value.map(ordered);
-        if (value && typeof value === 'object')
-            return Object.fromEntries(
-                Object.keys(value)
-                    .sort()
-                    .map(key => [key, ordered(value[key])])
-            );
-        return value;
+    function compare(a, b) {
+        const aa = [...a],
+            bb = [...b];
+        for (let i = 0; i < Math.min(aa.length, bb.length); i++) {
+            const diff = aa[i].codePointAt(0) - bb[i].codePointAt(0);
+            if (diff) return diff;
+        }
+        return aa.length - bb.length;
     }
-    return importDigest(JSON.stringify(ordered(payload)));
+    function ordered(value) {
+        if (Array.isArray(value)) return '[' + value.map(ordered).join(',') + ']';
+        if (value && typeof value === 'object')
+            return (
+                '{' +
+                Object.keys(value)
+                    .sort(compare)
+                    .map(key => JSON.stringify(key) + ':' + ordered(value[key]))
+                    .join(',') +
+                '}'
+            );
+        const raw = JSON.stringify(value);
+        if (raw === undefined || (typeof value === 'number' && !Number.isSafeInteger(value)))
+            throw Error('Manifest value is not canonical.');
+        return raw;
+    }
+    return importDigest(ordered(payload));
 }
 
 export async function buildImportPayload({ uid, title, slug, categoryId, plan }) {
@@ -403,8 +421,10 @@ export function verifyOriginPlan(value, payload, fingerprint) {
         value.canonical_sha256 !== src.canonical_sha256 ||
         value.source_revision !== src.source_revision ||
         value.source_format !== src.format ||
-        value.original_size !== encoder.encode(src.original).length ||
-        value.policy_version !== (src.format === 'markdown' ? 2 : 1)
+        value.original_size !==
+            (src.format === 'docx' ? src.original_size : encoder.encode(src.original).length) ||
+        value.policy_version !== (src.format === 'docx' ? 3 : src.format === 'markdown' ? 2 : 1) ||
+        (src.format === 'docx' && value.conversion_sha256 !== src.conversion_sha256)
     )
         return false;
     const noPublication = ['new'].includes(value.state) || value.reason === 'current_owner_changed';
@@ -445,11 +465,73 @@ export function verifyOriginOriginal(value, payload, fingerprint, publicationId)
         value.publication_id === publicationId &&
         value.target_version === 1 &&
         value.request_fingerprint === fingerprint &&
-        value.original === src.original &&
-        value.original_size === encoder.encode(src.original).length &&
+        (src.format === 'docx'
+            ? value.original === null &&
+              value.conversion_sha256 === src.conversion_sha256 &&
+              value.original_size === src.original_size
+            : value.original === src.original &&
+              value.original_size === encoder.encode(src.original).length) &&
         value.source_sha256 === src.source_sha256 &&
         value.canonical_sha256 === src.canonical_sha256 &&
         value.source_revision === src.source_revision &&
         value.source_format === src.format
     );
+}
+
+export async function verifyDocxPreview(value, payload) {
+    const src = payload.origin;
+    return !!(
+        value &&
+        src?.format === 'docx' &&
+        value.source_sha256 === src.source_sha256 &&
+        value.original_size === src.original_size &&
+        value.canonical_sha256 === src.canonical_sha256 &&
+        value.canonical_html === payload.content &&
+        value.conversion_sha256 === src.conversion_sha256 &&
+        value.manifest?.parser === 'logos-offline-docx/1' &&
+        value.manifest.target === 'publication-draft' &&
+        (await importFingerprint(value.manifest)) === src.conversion_sha256
+    );
+}
+export function verifyDocxStage(value, origin = null) {
+    if (
+        origin?.format !== 'docx' &&
+        !Object.prototype.hasOwnProperty.call(value || {}, 'docx_ready')
+    )
+        return true;
+    if (typeof value?.docx_ready !== 'boolean') return false;
+    return value.docx_ready
+        ? shaPattern.test(value.docx_sha256 || '') &&
+              (origin?.format !== 'docx' || value.docx_sha256 === origin.source_sha256)
+        : value.docx_sha256 === null && value.status !== 'completed';
+}
+export async function boundedDocxBytes(response, expectedSize) {
+    if (!Number.isSafeInteger(expectedSize) || expectedSize < 1 || expectedSize > DOCX_SOURCE_LIMIT)
+        throw Error('Размер DOCX недопустим.');
+    if (response.headers.get('Content-Type')?.toLowerCase() !== DOCX_MIME)
+        throw Error('Формат DOCX не подтверждён.');
+    const length = response.headers.get('Content-Length');
+    if (length !== null && Number(length) !== expectedSize) throw Error('Размер DOCX не совпал.');
+    if (!response.body?.getReader) throw Error('Браузер не поддерживает ограниченное чтение DOCX.');
+    const reader = response.body.getReader(),
+        chunks = [];
+    let size = 0;
+    try {
+        let finished = false;
+        while (!finished) {
+            const { done, value } = await reader.read();
+            finished = done;
+            if (finished) break;
+            size += value.byteLength;
+            if (size > expectedSize || size > DOCX_SOURCE_LIMIT) {
+                await reader.cancel();
+                throw Error('Размер DOCX превышен.');
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+    if (size !== expectedSize) throw Error('Размер DOCX не совпал.');
+    return new Blob(chunks, { type: DOCX_MIME });
 }

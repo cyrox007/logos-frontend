@@ -87,6 +87,11 @@
                                 Подготовить выбранную статью
                             </button>
                         </template>
+                        <p v-if="packageUnit?.origin.format === 'docx'">
+                            Исходный DOCX: {{ formatSize(packageUnit.origin.original_size) }};
+                            проверяется строгая серверная конверсия до отдельного сохранения.
+                            Оригинальные байты будут сохранены в закрытой квитанции.
+                        </p>
                         <p v-if="packageUnit">
                             Ключ документа, вкладки, редакция и исходные файлы зафиксированы
                             манифестом. Выберите адрес и рубрику, проверьте происхождение перед
@@ -311,6 +316,19 @@
                         >
                             Открыть найденную статью
                         </button>
+                        <button
+                            v-if="
+                                originPlan.value.state === 'already_imported' &&
+                                packageUnit.origin.format === 'docx' &&
+                                !attempt
+                            "
+                            type="button"
+                            class="button button--outline"
+                            :disabled="working"
+                            @click="downloadKnownDocx"
+                        >
+                            Скачать исходный DOCX
+                        </button>
                     </template>
                 </section>
                 <div
@@ -412,7 +430,12 @@ import {
     verifyImportStatus,
     expectedOriginFingerprint,
     verifyOriginPlan,
-    verifyOriginOriginal
+    verifyOriginOriginal,
+    verifyDocxPreview,
+    verifyDocxStage,
+    boundedDocxBytes,
+    importDigest,
+    DOCX_MIME
 } from '@/domain/editor-article-import.mjs';
 import { openNoteKit, loadArticleKitUnit } from '@/domain/private-note-package.mjs';
 
@@ -762,6 +785,10 @@ const failureText = result =>
         import_incomplete: 'Не все изображения загружены. Повторите проверку.',
         import_quota: 'Недостаточно места в медиатеке. Освободите место или отмените импорт.',
         import_origin_quota: 'Достигнут лимит хранения исходников исследовательских статей.',
+        import_docx_unsupported:
+            'DOCX содержит неподдерживаемую структуру. Проверьте офлайн-диагностику.',
+        import_docx_incomplete: 'Сначала необходимо загрузить проверенный исходный DOCX.',
+        import_docx_busy: 'Проверка DOCX занята. Повторите немного позже.',
         import_invalid: 'Сервер отклонил данные. Проверьте разметку, имена и файлы.',
         import_not_found:
             'Состояние импорта недоступно. Повторите тот же запрос либо выберите «Исправить данные» или «Отменить импорт» для безопасной проверки результата.',
@@ -773,7 +800,11 @@ const failureText = result =>
         : 'Не удалось подтвердить результат. Проверьте состояние и продолжите тот же импорт.'));
 function acceptStatus(result, uid, keys, token) {
     if (denied(result, token)) return false;
-    if (![200, 201].includes(result.status) || !verifyImportStatus(result.body, uid, keys)) {
+    if (
+        ![200, 201].includes(result.status) ||
+        !verifyImportStatus(result.body, uid, keys) ||
+        !verifyDocxStage(result.body, attempt.value?.payload.origin)
+    ) {
         error.value = failureText(result);
         return false;
     }
@@ -916,7 +947,36 @@ async function previewOrigin() {
         });
         payload.origin = packageUnit.value.origin;
         const result = await requestOriginPlan(payload, token);
-        if (result && current(token)) originPlan.value = result;
+        if (!result || !current(token)) return;
+        if (payload.origin.format === 'docx' && result.value.state === 'new') {
+            const checked = await request(
+                base + '/docx-preview',
+                token,
+                'POST',
+                packageUnit.value.docxFile,
+                true
+            );
+            if (denied(checked, token) || !current(token)) return;
+            if (!(await confirmActor(token)) || !current(token)) return;
+            if (checked.status !== 200) {
+                const reason = checked.body?.reason;
+                error.value =
+                    failureText(checked) +
+                    (typeof reason === 'string' && /^[a-z0-9_]{1,80}$/.test(reason)
+                        ? ' (' + reason + ')'
+                        : '');
+                return;
+            }
+            if (!(await verifyDocxPreview(checked.body, payload))) {
+                error.value =
+                    'Серверная конверсия DOCX не совпала с исходным проверенным пакетом. Ничего не сохранено.';
+                return;
+            }
+            // Manifest hashing is asynchronous: recheck the same account
+            // again immediately before revealing a confirmed new preview.
+            if (!(await confirmActor(token)) || !current(token)) return;
+        }
+        originPlan.value = result;
     });
 }
 async function openKnownOrigin() {
@@ -938,6 +998,72 @@ async function openKnownOrigin() {
         if (!(await readOriginReceipt(checked, token))) return;
         completedUid.value = checked.value.publication_id;
         finishCompleted();
+    });
+}
+async function downloadKnownDocx() {
+    if (
+        originPlan.value?.value.state !== 'already_imported' ||
+        packageUnit.value?.origin.format !== 'docx' ||
+        attempt.value
+    )
+        return;
+    await run(async token => {
+        const prior = originPlan.value;
+        const checked = await requestOriginPlan(prior.packet, token);
+        if (
+            !checked ||
+            checked.value.state !== 'already_imported' ||
+            checked.value.publication_id !== prior.value.publication_id ||
+            !(await readOriginReceipt(checked, token))
+        )
+            return;
+        const uid = checked.value.publication_id,
+            src = checked.packet.origin,
+            actor = operationActor;
+        if (!(await confirmActor(token)) || !current(token)) return;
+        const response = await fetch(
+            base + '/origins/' + encodeURIComponent(uid) + '/docx-original',
+            {
+                credentials: 'same-origin',
+                cache: 'no-store',
+                redirect: 'error',
+                signal: controller?.signal,
+                headers: { 'X-Logos-Import-Actor': actor }
+            }
+        );
+        if (!current(token)) return;
+        if (response.status !== 200) {
+            const result = {
+                status: response.status,
+                body: await response.json().catch(() => null)
+            };
+            if (denied(result, token) || !(await confirmActor(token)) || !current(token)) return;
+            error.value = 'Не удалось подтвердить скачивание исходного DOCX. Повторите позже.';
+            return;
+        }
+        let blob;
+        try {
+            if (response.headers.get('X-Logos-Source-Sha256') !== src.source_sha256) throw Error();
+            blob = await boundedDocxBytes(response, src.original_size);
+            if (
+                blob.type !== DOCX_MIME ||
+                (await importDigest(await blob.arrayBuffer())) !== src.source_sha256
+            )
+                throw Error();
+        } catch {
+            if ((await confirmActor(token)) && current(token))
+                error.value =
+                    'Размер или контрольная сумма исходного DOCX не совпали. Файл не скачан.';
+            return;
+        }
+        // No await or mutable state between this final owner check and click.
+        if (!(await confirmActor(token)) || !current(token) || operationActor !== actor) return;
+        const url = URL.createObjectURL(blob),
+            a = document.createElement('a');
+        a.href = url;
+        a.download = 'original-' + uid + '.docx';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
 }
 async function completeOriginAttempt(token, uid) {
@@ -1005,6 +1131,7 @@ async function discover() {
             (result.body !== null &&
                 (result.body.status !== 'uploading' ||
                     !verifyImportStatus(result.body, result.body.uid) ||
+                    !verifyDocxStage(result.body) ||
                     !/^[a-f0-9]{64}$/.test(result.body.fingerprint || '')))
         ) {
             error.value = 'Не удалось проверить незавершённые импорты. Повторите проверку.';
@@ -1070,6 +1197,7 @@ async function save() {
                 owner: operationActor,
                 payload,
                 matches: nextPlan.matches,
+                docxFile: packageUnit.value?.docxFile || null,
                 dispatched: !!resumeRecord.value,
                 needsReplay: !!resumeRecord.value
             };
@@ -1142,6 +1270,20 @@ async function save() {
             return;
         }
         if (!current(token) || status.value?.status !== 'uploading') return;
+        if (a.payload.origin?.format === 'docx' && !status.value.docx_ready) {
+            if (!a.docxFile) {
+                error.value = 'Выберите прежний исходный DOCX из точного пакета.';
+                return;
+            }
+            phase.value = 'Загружаем и проверяем исходный DOCX…';
+            response = await request(path + '/docx-original', token, 'PUT', a.docxFile, true);
+            if (denied(response, token) || !(await confirmActor(token)) || !current(token)) return;
+            if (!acceptStatus(response, uid, keys, token)) return;
+            if (!status.value.docx_ready) {
+                error.value = 'Исходный DOCX не подтверждён; повторите проверку.';
+                return;
+            }
+        }
         for (const match of a.matches) {
             if (!current(token)) return;
             if (status.value.images.find(i => i.key === match.key)?.status === 'uploaded') continue;
@@ -1254,6 +1396,7 @@ async function terminateImport(token, uid, keepFields) {
         next.jsonValid &&
         next.body?.status === 'uploading' &&
         verifyImportStatus(next.body, next.body.uid) &&
+        verifyDocxStage(next.body) &&
         /^[a-f0-9]{64}$/.test(next.body.fingerprint || '')
     ) {
         writePointer({
