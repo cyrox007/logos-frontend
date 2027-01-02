@@ -2,6 +2,8 @@ const sections = {
     materials: 'read',
     research: 'read',
     notes: 'read',
+    methodology: 'read',
+    sources: 'read',
     media: 'media_read',
     users: 'users',
     audit: 'audit'
@@ -43,7 +45,9 @@ export function editorNavigation({ permissions, routeName, section, query, hasRo
     const entries = [
         sectionEntry('materials', 'Статьи и разделы'),
         sectionEntry('research', 'Исследования'),
-        sectionEntry('notes', 'Заметки')
+        sectionEntry('notes', 'Заметки'),
+        sectionEntry('methodology', 'Методология'),
+        sectionEntry('sources', 'Источники')
     ];
     if (permissions.includes('media_read')) entries.push(sectionEntry('media', 'Медиатека'));
     if (permissions.includes('users')) {

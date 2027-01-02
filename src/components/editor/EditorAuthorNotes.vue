@@ -146,7 +146,15 @@
                     Проверить и повторить запрос
                 </button>
                 <button
-                    v-if="current && canWrite && !dirty && !pending && current.status === 'active'"
+                    v-if="
+                        current &&
+                        canWrite &&
+                        !dirty &&
+                        !pending &&
+                        !attachmentDirty &&
+                        !attachmentWorking &&
+                        current.status === 'active'
+                    "
                     class="button button--outline"
                     :disabled="busy"
                     @click="transition('archive')"
@@ -154,7 +162,15 @@
                     В архив
                 </button>
                 <button
-                    v-if="current && canWrite && !dirty && !pending && current.status !== 'trashed'"
+                    v-if="
+                        current &&
+                        canWrite &&
+                        !dirty &&
+                        !pending &&
+                        !attachmentDirty &&
+                        !attachmentWorking &&
+                        current.status !== 'trashed'
+                    "
                     class="button button--outline"
                     :disabled="busy"
                     @click="transition('trash')"
@@ -162,7 +178,15 @@
                     В корзину
                 </button>
                 <button
-                    v-if="current && canWrite && !dirty && !pending && current.status !== 'active'"
+                    v-if="
+                        current &&
+                        canWrite &&
+                        !dirty &&
+                        !pending &&
+                        !attachmentDirty &&
+                        !attachmentWorking &&
+                        current.status !== 'active'
+                    "
                     class="button button--outline"
                     :disabled="busy"
                     @click="transition('restore')"
@@ -178,6 +202,17 @@
                     Обновить с сервера
                 </button>
             </div>
+            <ResearchPrivateAttachments
+                v-if="current"
+                :key="'files:' + current.id"
+                :actor="actor"
+                kind="note"
+                :uid="current.id"
+                :editable="editable && !formLocked"
+                @dirty="attachmentDirty = $event"
+                @working="attachmentWorking = $event"
+                @session-expired="$emit('session-expired')"
+            />
             <details v-if="current" :key="current.id + ':' + current.version" @toggle="historyOpen">
                 <summary>Исходная запись и история</summary>
                 <ul class="author-notes__list">
@@ -215,7 +250,8 @@
 </template>
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import ResearchPrivateAttachments from './ResearchPrivateAttachments.vue';
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router';
 import VisualArticleEditor from '@/components/article/VisualArticleEditor.vue';
 import { prepareEditorHtml } from '@/domain/editor-html.mjs';
 import {
@@ -232,6 +268,7 @@ const props = defineProps({
 });
 const emit = defineEmits(['session-expired', 'dirty']);
 const base = '/api/editor/notes';
+const route = useRoute();
 const states = { active: 'Входящие', archived: 'Архив', trashed: 'Корзина' };
 const provenance = {
     author: 'Авторская мысль',
@@ -266,7 +303,11 @@ const form = ref(null),
     current = ref(null),
     rows = ref([]),
     before = ref(null),
-    filter = ref('active'),
+    filter = ref(
+        ['active', 'archived', 'trashed'].includes(route.query.note_status)
+            ? route.query.note_status
+            : 'active'
+    ),
     pending = ref(null),
     busy = ref(false),
     error = ref(''),
@@ -341,8 +382,17 @@ const dirty = computed(
                     current.value ? fields(current.value) : blank(form.value.content_format)
                 ))
 );
-const routeBusy = computed(() => dirty.value || !!pending.value || (busy.value && !!form.value));
-watch(routeBusy, v => emit('dirty', v));
+const attachmentDirty = ref(false),
+    attachmentWorking = ref(false);
+const routeBusy = computed(
+    () =>
+        attachmentDirty.value ||
+        attachmentWorking.value ||
+        dirty.value ||
+        !!pending.value ||
+        (busy.value && !!form.value)
+);
+watch(routeBusy, v => emit('dirty', v), { flush: 'sync' });
 let creationUid = null,
     alive = true,
     generation = 0,
@@ -526,7 +576,9 @@ function open(id) {
 function confirmLeave() {
     return (
         !pending.value &&
-        (!dirty.value || window.confirm('Отменить несохранённые изменения заметки?'))
+        !attachmentWorking.value &&
+        (!(dirty.value || attachmentDirty.value) ||
+            window.confirm('Отменить несохранённые изменения заметки?'))
     );
 }
 function close() {
@@ -573,7 +625,16 @@ function save() {
 }
 function transition(operation) {
     clearTimer();
-    if (!current.value || dirty.value || pending.value || busy.value || !canWrite.value) return;
+    if (
+        !current.value ||
+        dirty.value ||
+        attachmentDirty.value ||
+        attachmentWorking.value ||
+        pending.value ||
+        busy.value ||
+        !canWrite.value
+    )
+        return;
     pending.value = {
         path: '/' + current.value.id,
         method: 'PUT',

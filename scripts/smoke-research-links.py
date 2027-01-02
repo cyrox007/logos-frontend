@@ -37,6 +37,7 @@ def check(browser,origin,width):
             k=parse_qs(parsed.query)['kind'][0];reply({'items':[] if hide_foreign and k=='publication' else [targets[k]],'before':None});return
         if path==API+'/'+rid+'/links' and req.method=='GET':
             reply({**state,'items':[x for x in state['items'] if not (hide_foreign and x['kind']=='publication')]});return
+        if path==API+'/'+rid+'/methodology' and req.method=='GET':reply({'research_id':rid,'version':0,'items':[],'last_change':None});return
         if path==API+'/'+rid+'/links' and req.method=='PUT':
             value=req.post_data_json;writes.append(value)
             if value['expected_version']!=state['version']:reply({},409);return
@@ -49,7 +50,7 @@ def check(browser,origin,width):
         reply({},404)
     ctx.route('**/*',intercept);p=ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)));dialogs=[];p.on('dialog',lambda d:(dialogs.append(d.type),d.dismiss()))
     try:
-        p.goto(origin+ENTRY+'?section=research');p.get_by_role('button',name=research['title'],exact=False).click();panel=p.locator('.research-links');expect(panel.get_by_role('heading',name='Связанные материалы')).to_be_visible();expect(panel.get_by_text('Связей пока нет.',exact=True)).to_be_visible();panel.get_by_text('Добавить связь',exact=True).click()
+        p.goto(origin+ENTRY+'?section=research');p.get_by_role('button',name=research['title'],exact=False).click();p.get_by_role('tab',name='Материалы и заметки',exact=True).click();panel=p.locator('.research-links');expect(panel.get_by_role('heading',name='Связанные материалы')).to_be_visible();expect(panel.get_by_text('Связей пока нет.',exact=True)).to_be_visible();panel.get_by_text('Добавить связь',exact=True).click()
         def select(kind,role,locator):
             panel.get_by_label('Тип материала').select_option(kind);panel.get_by_label('Существующий материал').select_option(targets[kind]['id']);panel.get_by_label('Назначение связи').select_option(role);panel.get_by_label('Глава / часть / локатор (личная пометка)').fill(locator)
         select('work','primary','Приватная глава')

@@ -23,15 +23,44 @@ test('Navigation uses actual backend role permissions, never a role name guess',
         'materials',
         'research',
         'notes',
+        'methodology',
+        'sources',
         'media',
         'users',
         'settings',
         'audit'
     ]);
-    assert.deepEqual(keys(roles.chief), ['materials', 'research', 'notes', 'media']);
-    assert.deepEqual(keys(roles.editor), ['materials', 'research', 'notes', 'media']);
-    assert.deepEqual(keys(roles.author), ['materials', 'research', 'notes']);
-    assert.deepEqual(keys(roles.corrector), ['materials', 'research', 'notes', 'media']);
+    assert.deepEqual(keys(roles.chief), [
+        'materials',
+        'research',
+        'notes',
+        'methodology',
+        'sources',
+        'media'
+    ]);
+    assert.deepEqual(keys(roles.editor), [
+        'materials',
+        'research',
+        'notes',
+        'methodology',
+        'sources',
+        'media'
+    ]);
+    assert.deepEqual(keys(roles.author), [
+        'materials',
+        'research',
+        'notes',
+        'methodology',
+        'sources'
+    ]);
+    assert.deepEqual(keys(roles.corrector), [
+        'materials',
+        'research',
+        'notes',
+        'methodology',
+        'sources',
+        'media'
+    ]);
     assert.deepEqual(keys(undefined), []);
     assert.deepEqual(keys(['users', 'audit']), []);
 });
@@ -41,6 +70,8 @@ test('Unknown, disallowed, and repeated query sections fail closed', () => {
     assert.equal(editorSection('media', roles.corrector), 'media');
     assert.equal(editorSection('research', roles.author), 'research');
     assert.equal(editorSection('research', []), 'materials');
+    assert.equal(editorSection('sources', roles.author), 'sources');
+    assert.equal(editorSection('sources', []), 'materials');
     assert.equal(editorSection('audit', roles.admin), 'audit');
 });
 test('Named routes preserve configured entry and material filters without raw URLs', () => {
@@ -66,7 +97,7 @@ test('Named routes preserve configured entry and material filters without raw UR
     });
     assert.deepEqual(
         absent.map(x => x.key),
-        ['materials', 'research', 'notes', 'media', 'users', 'audit']
+        ['materials', 'research', 'notes', 'methodology', 'sources', 'media', 'users', 'audit']
     );
     assert.equal(absent.find(x => x.key === 'media').active, true);
 });

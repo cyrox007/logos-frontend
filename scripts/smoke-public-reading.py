@@ -19,6 +19,7 @@ from playwright.sync_api import expect, sync_playwright
 spec=importlib.util.spec_from_file_location('public_smoke',Path(__file__).with_name('smoke-build.py'))
 public_smoke=importlib.util.module_from_spec(spec);spec.loader.exec_module(public_smoke)
 CATEGORY_PATH='/catalog/samples'
+from parallel_lane_fixture import TOPOLOGY, full_scale_parallel
 ARTICLE_PATH=CATEGORY_PATH+'/sample'
 DESCRIPTION='Первый абзац. '+('Синтетическое предложение. '*24)+'\n\nВторой абзац <script>NO_EXECUTE</script>.\n\nТретий абзац. Последнее слово.'
 SEO='Отдельное краткое поисковое описание'
@@ -44,7 +45,7 @@ DIAGRAMS=(
     '<li><strong>Вторая</strong><ol data-logos-block="flow-lane" role="list"><li>Шаг 3</li><li>Шаг 4</li></ol></li>'
     '<li><strong>Третья</strong><ol data-logos-block="flow-lane" role="list"><li>Шаг 5</li><li><b>↓</b> Шаг 6</li></ol></li></ol></figure>'
 
-)
+)+full_scale_parallel(role=True)
 
 
 def fixture_handler(dist,origin):
@@ -126,7 +127,7 @@ def check_diagrams(page,width,hydrated):
             region.press('ArrowRight')
             region.evaluate('el=>el.scrollTo(el.scrollWidth,0)')
             assert region.evaluate('el=>el.scrollLeft>0')
-    for caption,count,arrows in [('Две независимые ветви',2,2),('Три независимые группы',3,2)]:
+    for caption,count,arrows in [('Две независимые ветви',2,2),('Три независимые группы',3,2)] + [(f'Синтетическая схема {n}',len(lanes),sum(len(a) for _,a in lanes)) for n,_,lanes in TOPOLOGY]:
         figure=content.locator('figure').filter(has_text=caption)
         outer=figure.locator('ol[data-logos-block="flow-lanes"]')
         expect(outer).to_have_attribute('role','list')
@@ -141,6 +142,21 @@ def check_diagrams(page,width,hydrated):
             assert all(abs(r['y']-rects[0]['y'])<1 for r in rects) and all(a['x']<b['x'] for a,b in zip(rects,rects[1:]))
         assert outer.locator('ol[data-logos-block="flow-lane"] > li').evaluate_all("nodes=>nodes.every(e=>e.innerText.trim() && e.scrollWidth<=e.clientWidth+1 && getComputedStyle(e,'::before').content==='none')")
         assert outer.locator('ol[data-logos-block="flow-lane"] > li > b').evaluate_all("nodes=>nodes.every(e=>e.textContent==='↓' && getComputedStyle(e).position==='absolute')")
+    # Full-scale synthetic fixture: three figures, 36 nodes/cells incl. shared
+    # top, 21 literal arrows, exact per-lane counts, no injected edges.
+    cells=arrows=0
+    for number,shared,lanes in TOPOLOGY:
+        figure=content.locator('figure').filter(has_text=f'Синтетическая схема {number}')
+        expect(figure.locator(':scope > p')).to_have_count(int(shared))
+        outer=figure.locator('ol[data-logos-block="flow-lanes"]')
+        for lane,(steps,expected_arrows) in enumerate(lanes):
+            inner=outer.locator('ol[data-logos-block="flow-lane"]').nth(lane)
+            expect(inner.locator(':scope > li')).to_have_count(steps)
+            expect(inner.locator(':scope > li > b')).to_have_count(len(expected_arrows))
+            assert inner.locator(':scope > li').evaluate_all("nodes=>nodes.map((e,i)=>e.querySelector(':scope > b')?i+1:null).filter(Boolean)")==list(expected_arrows)
+            cells+=steps;arrows+=len(expected_arrows)
+        cells+=int(shared)
+    assert (cells,arrows)==(36,21)
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
 
 
@@ -173,7 +189,7 @@ def check(browser,origin,dist,width,screens=None):
         expect(page.locator('link[rel=canonical]')).to_have_attribute('href',origin+ARTICLE_PATH)
         if screens:
             page.screenshot(path=str(screens/f'figures-no-js-{width}.png'))
-            for label,n in [('Две независимые ветви',2),('Три независимые группы',3)]:
+            for label,n in [('Две независимые ветви',2),('Три независимые группы',3)]+[(f'Синтетическая схема {n}',n+10) for n,_,_ in TOPOLOGY]:
                 page.locator('.article-sheet__content figure').filter(has_text=label).screenshot(path=str(screens/f'parallel-{n}-nojs-{width}.png'))
         assert not outside and not editor
     finally:ctx.close()
@@ -186,7 +202,7 @@ def check(browser,origin,dist,width,screens=None):
         expect(page.locator('.site-header')).to_have_count(1);expect(page.locator('.footer')).to_have_count(1)
         if screens:
             page.screenshot(path=str(screens/f'figures-hydrated-{width}.png'))
-            for label,n in [('Две независимые ветви',2),('Три независимые группы',3)]:
+            for label,n in [('Две независимые ветви',2),('Три независимые группы',3)]+[(f'Синтетическая схема {n}',n+10) for n,_,_ in TOPOLOGY]:
                 page.locator('.article-sheet__content figure').filter(has_text=label).screenshot(path=str(screens/f'parallel-{n}-mounted-{width}.png'))
         assert not outside and not editor and not errors,(outside,editor,errors)
     finally:ctx.close()
