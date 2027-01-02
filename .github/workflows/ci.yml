@@ -94,6 +94,9 @@ jobs:
       - name: Проверить мобильную ширину чтения без обрезки текста и иллюстраций
         run: python scripts/smoke-reading-inset.py --dist dist --port 19473
 
+      - name: Проверить компактную мобильную шапку читателя и переходы по якорям
+        run: python scripts/smoke-reading-header.py --dist dist --port 19473
+
       - name: Проверить начальный маршрут без вспышки публичной оболочки
         run: python scripts/smoke-initial-route.py --dist dist --editor ${{ matrix.editor }} --port 19473 --screenshots initial-route-screenshots
 

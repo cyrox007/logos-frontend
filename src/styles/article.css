@@ -408,6 +408,15 @@
     }
 }
 
+/* The non-scripted header keeps native navigation links in a bounded second
+   row. Give native hash navigation enough space below that taller sticky bar.
+   The mounted reader retains its existing anchor margin and measured line. */
+@media screen and (max-width: 650px) {
+    .public-prerender .article-sheet__content [id] {
+        scroll-margin-top: calc(100px + min(132px, 25vh) + env(safe-area-inset-top, 0px));
+    }
+}
+
 @media (max-width: 650px) {
     .article-page {
         padding: 25px 0 70px;
