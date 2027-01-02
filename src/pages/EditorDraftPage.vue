@@ -297,6 +297,19 @@
                         required
                         autocomplete="current-password"
                     />
+                    <label class="remember-device">
+                        <input
+                            v-model="rememberDevice"
+                            type="checkbox"
+                            :disabled="busy"
+                            aria-describedby="remember-device-note"
+                        />
+                        <span>Запомнить это устройство</span>
+                    </label>
+                    <p id="remember-device-note" class="muted remember-device-note">
+                        До 30 дней, если заходить не реже раза в 7 дней. Только на личном
+                        устройстве.
+                    </p>
                     <button class="button button--primary" :disabled="busy" type="submit">
                         {{ busy ? 'Входим…' : 'Войти' }}
                     </button>
@@ -1742,6 +1755,7 @@ const key = ref('');
 const keyInput = ref(null);
 const loginName = ref('');
 const password = ref('');
+const rememberDevice = ref(false);
 const loginInput = ref(null);
 const useKey = ref(false);
 const qrPhoneId = ref('');
@@ -2446,6 +2460,7 @@ function readResult(result) {
 }
 
 async function askForKey() {
+    rememberDevice.value = false;
     draftRows.value = [];
     draftBefore.value = null;
     draftListLoaded.value = false;
@@ -3029,6 +3044,7 @@ const createDraft = () =>
     });
 
 async function toggleLoginMode() {
+    rememberDevice.value = false;
     useKey.value = !useKey.value;
     password.value = key.value = '';
     error.value = '';
@@ -3133,7 +3149,11 @@ const login = () =>
         cancelDesktopQr();
         const credential = useKey.value
             ? { access_key: key.value.trim() }
-            : { login: loginName.value.trim(), password: password.value };
+            : {
+                  login: loginName.value.trim(),
+                  password: password.value,
+                  ...(rememberDevice.value ? { remember: true } : {})
+              };
         key.value = password.value = '';
         const result = await request(
             useKey.value ? sessionPath : sessionPath + '/password',
@@ -3151,6 +3171,7 @@ const login = () =>
                     : 'Не удалось войти в редакцию.'
             );
         }
+        rememberDevice.value = false;
         needsLogin.value = false;
         if (qrPhoneId.value) return previewPhone();
         authorized.value = true;
@@ -4243,6 +4264,24 @@ onBeforeUnmount(() => {
 .draft-login form {
     display: grid;
     gap: 10px;
+}
+.remember-device {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    cursor: pointer;
+}
+.remember-device input {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    margin: 0;
+}
+.remember-device-note {
+    margin: -4px 0 4px;
+    font-size: 0.875rem;
 }
 .editor-qr {
     display: grid;
