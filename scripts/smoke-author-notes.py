@@ -15,10 +15,21 @@ ENTRY='/staff-logos';API='/api/editor/notes'
 
 
 def check(browser,origin,width):
-    owner,other=str(uuid4()),str(uuid4());actor=owner;row=None;history=[];creates=[];updates=[];errors=[];external=[];media=[];lost=width==360;late=width==390;p=None
+    owner,other=str(uuid4()),str(uuid4());actor=owner;row=None;history=[];creates=[];updates=[];errors=[];external=[];media=[];lost=width==360;late=width==390;p=None;reload_check=False;switch_after=False;locked=[]
     ctx=browser.new_context(viewport={'width':width,'height':900},ignore_https_errors=True)
+    def attempt_locked(operation):
+        locked.append(operation)
+        title=p.get_by_label('Название (необязательно)');kind=p.get_by_label('Тип происхождения');detail=p.get_by_label('Источник и обстоятельства (необязательно)');date=p.get_by_label('Дата и время наблюдения (необязательно)')
+        for field in (title,kind,detail,date):expect(field).to_be_disabled()
+        for field,value,event in ((title,'НЕ ПРИНИМАТЬ','input'),(kind,'quotation','change'),(detail,'НЕ ПРИНИМАТЬ','input'),(date,'2027-01-03T11:00:00','input')):
+            field.evaluate('(el,args)=>{el.value=args[0];el.dispatchEvent(new Event(args[1],{bubbles:true}))}',[value,event])
+        if width!=1280:
+            field=p.get_by_label('Текст заметки');expect(field).to_be_disabled();field.evaluate("el=>{el.value='НЕ ПРИНИМАТЬ';el.dispatchEvent(new Event('input',{bubbles:true}))}")
+        elif p.locator('#editor-body-source').is_visible():
+            field=p.locator('#editor-body-source');expect(field).to_have_attribute('readonly','');field.evaluate("el=>{el.value='<p>НЕ ПРИНИМАТЬ</p>';el.dispatchEvent(new Event('input',{bubbles:true}))}")
+        else:expect(p.locator('#editor-body')).to_have_attribute('contenteditable','false')
     def intercept(route):
-        nonlocal row,lost,late
+        nonlocal row,lost,late,reload_check,switch_after,actor
         req=route.request;path=urlsplit(req.url).path
         if not req.url.startswith(origin+'/'):external.append(req.resource_type);route.abort();return
         if path.startswith('/api/editor/media/'):media.append(path)
@@ -37,7 +48,9 @@ def check(browser,origin,width):
                 if lost:lost=False;reply({},201);return
             else:assert creates[0]==value
             reply(row,200 if len(creates)>1 else 201);return
-        if path==API+'/'+row['id'] and req.method=='GET':reply(row);return
+        if path==API+'/'+row['id'] and req.method=='GET':
+            if reload_check:reload_check=False;attempt_locked('reload')
+            reply(row);return
         if path==API+'/'+row['id'] and req.method=='PUT':
             value=req.post_data_json;updates.append(value)
             if value['expected_version']!=row['version']:reply({'detail':'Conflict'},409);return
@@ -49,6 +62,9 @@ def check(browser,origin,width):
             else:raise AssertionError(op)
             row['version']+=1;history.append(dict(row,operation=op))
             if late and op=='revise':late=False;p.get_by_label('Текст заметки').fill('Поздняя ручная правка');reply(prior);return
+            if op in ('archive','trash','restore'):
+                attempt_locked(op)
+                if switch_after:switch_after=False;actor=other
             reply(row);return
         if path==API+'/'+row['id']+'/history':reply({'items':[{'version':r['version'],'operation':r['operation'],'created_at':r['created_at']} for r in reversed(history)],'before':None});return
         if path.startswith(API+'/'+row['id']+'/history/'):reply(history[int(path.rsplit('/',1)[1])-1]);return
@@ -72,10 +88,15 @@ def check(browser,origin,width):
         if width==390:expect(p.get_by_label('Текст заметки')).to_have_value('Поздняя ручная правка');assert len(updates)==3 and updates[0]==updates[1] and updates[2]['expected_version']==2
         p.get_by_text('Исходная запись и история',exact=True).click();p.get_by_role('button',name='Версия 1 · Исходная запись').click();expect(p.locator('.author-notes__snapshot')).to_contain_text('Первоначальная');assert p.locator('#editor-body').count()==(1 if rich else 0)
         p.get_by_role('button',name='В архив',exact=True).click();expect(p.get_by_role('button',name='Восстановить',exact=True)).to_be_visible();p.get_by_role('button',name='В корзину',exact=True).click();expect(p.get_by_role('button',name='В корзину',exact=True)).to_have_count(0);p.get_by_role('button',name='Восстановить',exact=True).click();expect(p.get_by_role('button',name='В корзину',exact=True)).to_be_visible();p.get_by_role('button',name='Восстановить',exact=True).click();expect(p.get_by_role('button',name='В архив',exact=True)).to_be_visible();assert row['status']=='active'
+        if rich:p.get_by_role('button',name='HTML-исходник',exact=True).click();expect(p.locator('#editor-body-source')).to_be_visible()
+        reload_check=True;p.get_by_role('button',name='Обновить с сервера').click();expect(p.get_by_role('button',name='Обновить с сервера')).to_be_enabled();assert locked==['archive','trash','restore','restore','reload'],locked
+        assert row['title']=='' and row['provenance_kind']=='dictation' and row['provenance_detail']=='Исходная диктовка' and row['observed_at'] is None and 'НЕ ПРИНИМАТЬ' not in row['content']
+        expect(p.get_by_label('Название (необязательно)')).to_have_value('');expect(p.get_by_label('Тип происхождения')).to_have_value('dictation');expect(p.get_by_label('Источник и обстоятельства (необязательно)')).to_have_value('Исходная диктовка');expect(p.get_by_label('Дата и время наблюдения (необязательно)')).to_have_value('')
+        if rich:expect(p.locator('#editor-body-source')).to_have_value(row['content']);switch_after=True;p.get_by_role('button',name='В архив',exact=True).click();expect(p.get_by_role('heading',name='Заметки',exact=True)).not_to_be_visible();assert row['status']=='archived'
         if width==390:
             actor=other;p.get_by_label('Текст заметки').fill('Старая форма чужой сессии');p.get_by_role('button',name='Сохранить сейчас').click();expect(p.get_by_role('heading',name='Заметки',exact=True)).not_to_be_visible();assert row['content']=='Поздняя ручная правка'
         assert not errors and not external and not media,(errors,external,media)
-        print(f'M03 HTTPS Chromium {width}: title optional, original, autosave, no media, archive/trash/restore, actor/replay PASS')
+        print(f'M03 HTTPS Chromium {width}: title optional, original, autosave, no media, archive/trash/restore, actor/replay, lifecycle/reload lock PASS')
     finally:ctx.close()
 
 
